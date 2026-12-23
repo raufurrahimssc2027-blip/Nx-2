@@ -4,7 +4,6 @@ import {
   Bookmark,
   BookOpen,
   ChevronLeft,
-  ChevronRight,
   Columns2,
   Download,
   ExternalLink,
@@ -76,6 +75,7 @@ import { buildApiUrl } from '../../lib/apiConfig';
 import { enterFirebaseReadingIsolation } from '../../lib/firebaseReadingIsolation';
 import { isValidEbookDriveFileId } from '../../lib/ebookDriveUtils';
 import { clearEbookPdfCacheForBook } from '../../lib/ebookPdfCache';
+import { pushBackHandler } from '../../lib/backHandler';
 import type { Ebook, EbookBookmark, EbookReadingProgress } from '../../types/ebook';
 
 interface NexoraEbookReaderProps {
@@ -88,6 +88,7 @@ interface NexoraEbookReaderProps {
   isOwned: boolean;
   isPreviewRequest: boolean;
   initialProgress: EbookReadingProgress | null;
+  initialFullscreen?: boolean;
   onBack: () => void;
   onProgressSaved?: (progress: EbookReadingProgress) => void;
   onToast?: (message: string, type?: 'success' | 'info' | 'error' | 'warning') => void;
@@ -135,6 +136,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
   isOwned,
   isPreviewRequest,
   initialProgress,
+  initialFullscreen = false,
   onBack,
   onProgressSaved,
   onToast,
@@ -242,9 +244,32 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
   // UI panels
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(Boolean(initialFullscreen));
   const [jumpOpen, setJumpOpen] = useState(false);
   const [jumpInput, setJumpInput] = useState('');
+
+  useEffect(() => {
+    if (initialFullscreen) {
+      setIsFullscreen(true);
+      onFullscreenChange?.(true);
+    }
+  }, [initialFullscreen, onFullscreenChange]);
+
+  // Close open reader panels on Android/hardware Back before leaving the book
+  useEffect(() => {
+    if (!thumbnailsOpen && !settingsOpen) return;
+    return pushBackHandler(() => {
+      if (thumbnailsOpen) {
+        setThumbnailsOpen(false);
+        return true;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      return false;
+    });
+  }, [thumbnailsOpen, settingsOpen]);
 
   // Bookmarks (strictly localStorage — 0 Firestore reads/writes)
   const [bookmarks, setBookmarks] = useState<EbookBookmark[]>(() =>
@@ -725,32 +750,17 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, [onFullscreenChange]);
 
+  // Use instant, freeze-free CSS viewport fullscreen (never hangs waiting on WebView/iframe Fullscreen API)
   const toggleFullscreen = useCallback(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    if (!isFullscreen) {
-      if (el.requestFullscreen) {
-        el.requestFullscreen()
-          .then(() => {
-            setIsFullscreen(true);
-            onFullscreenChange?.(true);
-          })
-          .catch(() => {
-            setIsFullscreen(true);
-            onFullscreenChange?.(true);
-          });
-      } else {
-        setIsFullscreen(true);
-        onFullscreenChange?.(true);
-      }
-    } else {
-      if (document.fullscreenElement && document.exitFullscreen) {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      onFullscreenChange?.(next);
+      if (!next && document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
-      setIsFullscreen(false);
-      onFullscreenChange?.(false);
-    }
-  }, [isFullscreen, onFullscreenChange]);
+      return next;
+    });
+  }, [onFullscreenChange]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -983,8 +993,10 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
     if (e.touches.length === 0) panDragRef.current.active = false;
   };
 
-  const handleExit = async () => {
-    await Promise.allSettled([flushReadingProgress(), flushReadingSession()]);
+  const handleExit = () => {
+    // Fire-and-forget local persistence so exiting the reader is ALWAYS instant and never hangs
+    void flushReadingProgress();
+    void flushReadingSession();
     releaseEbookAudio();
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
@@ -1040,12 +1052,12 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
           : 'h-[80dvh] sm:h-[84dvh] min-h-[540px] rounded-2xl border'
       } ${rootBg}`}
     >
-      {/* Clean Reader Header */}
-      <header className={`relative z-20 flex items-center justify-between gap-1.5 px-2.5 sm:px-4 h-14 shrink-0 border-b ${chromeBg}`}>
+      {/* Clean Reader Header (kept above stage overlays so top controls never freeze or get blocked) */}
+      <header className={`relative z-40 flex items-center justify-between gap-1.5 px-2.5 sm:px-4 h-14 shrink-0 border-b ${chromeBg}`}>
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <button
             type="button"
-            onClick={() => void handleExit()}
+            onClick={handleExit}
             aria-label={language === 'bn' ? 'ফিরে যান' : 'Back'}
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${btnHover}`}
           >
@@ -1328,7 +1340,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
               type="button"
               aria-label="Close settings"
               onClick={() => setSettingsOpen(false)}
-              className="fixed inset-0 z-30 bg-black/25 cursor-default"
+              className="absolute inset-0 z-30 bg-black/25 cursor-default"
             />
             <aside
               role="dialog"
@@ -1680,7 +1692,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
         )}
       </div>
 
-      {/* Compact One-Handed Bottom Reading Controls */}
+      {/* Minimal Swipe-First Reading Footer (NO page-turn arrow buttons — swipe left/right to turn pages) */}
       {!isEmbedMode && (
         <footer className={`relative z-20 shrink-0 border-t ${chromeBg}`}>
           {/* Reading progress hairline */}
@@ -1691,21 +1703,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-2 px-2.5 sm:px-4 h-14 pb-[env(safe-area-inset-bottom,0px)]">
-            <button
-              type="button"
-              disabled={loadingPdf || !canGoPrev}
-              aria-label={language === 'bn' ? 'আগের পৃষ্ঠা' : 'Previous page'}
-              onClick={() => {
-                unlockEbookAudio();
-                if (readingMode === 'book') curlRef.current?.turnPage('prev');
-                else jumpToPage(currentPage - 1);
-              }}
-              className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors disabled:opacity-35 cursor-pointer ${btnHover}`}
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-
+          <div className="flex items-center justify-center gap-3 px-4 h-11 pb-[env(safe-area-inset-bottom,0px)]">
             {jumpOpen ? (
               <form
                 onSubmit={(e) => {
@@ -1724,7 +1722,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                   value={jumpInput}
                   onChange={(e) => setJumpInput(e.target.value)}
                   onBlur={() => setJumpOpen(false)}
-                  className={`w-16 h-9 rounded-lg px-2 text-center text-xs font-semibold tabular-nums border outline-none ${
+                  className={`w-16 h-8 rounded-lg px-2 text-center text-xs font-semibold tabular-nums border outline-none ${
                     isDark
                       ? 'bg-[#101115] border-indigo-400/50 text-white'
                       : 'bg-white border-blue-500/60 text-zinc-900'
@@ -1740,40 +1738,25 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                   setJumpInput(String(currentPage));
                   setJumpOpen(true);
                 }}
-                className={`min-h-10 rounded-xl px-3.5 text-xs sm:text-sm font-medium tabular-nums transition-colors cursor-pointer ${btnHover}`}
+                className={`min-h-8 rounded-lg px-3 text-xs font-medium tabular-nums transition-colors cursor-pointer ${btnHover}`}
               >
                 <span>{pageDisplayLabel}</span>
                 <span className="opacity-55"> / {totalPages}</span>
-                <span className="hidden sm:inline opacity-45 ml-2 text-[11px]">({progressPct}%)</span>
+                <span className="opacity-45 ml-2 text-[11px]">{progressPct}%</span>
               </button>
             )}
 
-            <div className="flex items-center gap-1">
-              {zoom !== 1 && (
-                <button
-                  type="button"
-                  onClick={() => updateZoom(1)}
-                  className={`hidden sm:inline-flex h-9 items-center rounded-lg px-2 text-[11px] font-medium tabular-nums cursor-pointer ${
-                    isDark ? 'bg-white/[0.06] hover:bg-white/[0.1]' : 'bg-black/[0.05] hover:bg-black/[0.08]'
-                  }`}
-                >
-                  {Math.round(zoom * 100)}%
-                </button>
-              )}
+            {zoom !== 1 && (
               <button
                 type="button"
-                disabled={loadingPdf || !canGoNext}
-                aria-label={language === 'bn' ? 'পরের পৃষ্ঠা' : 'Next page'}
-                onClick={() => {
-                  unlockEbookAudio();
-                  if (readingMode === 'book') curlRef.current?.turnPage('next');
-                  else jumpToPage(currentPage + 1);
-                }}
-                className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors disabled:opacity-35 cursor-pointer ${btnHover}`}
+                onClick={() => updateZoom(1)}
+                className={`inline-flex h-7 items-center rounded-lg px-2 text-[11px] font-medium tabular-nums cursor-pointer ${
+                  isDark ? 'bg-white/[0.06] hover:bg-white/[0.1]' : 'bg-black/[0.05] hover:bg-black/[0.08]'
+                }`}
               >
-                <ChevronRight className="h-5 w-5" />
+                {Math.round(zoom * 100)}%
               </button>
-            </div>
+            )}
           </div>
         </footer>
       )}

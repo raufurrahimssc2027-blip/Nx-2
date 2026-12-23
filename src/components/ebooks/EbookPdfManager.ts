@@ -59,6 +59,7 @@ export class EbookPdfManager {
   private thumbCache = new Map<number, string>(); // pageNumber -> dataURL (small lightweight jpeg/png)
   private thumbLru: number[] = [];
   private thumbInFlight = new Map<number, Promise<string>>();
+  private thumbQueueTail: Promise<void> = Promise.resolve();
 
   private aspectRatioCache = new Map<number, number>();
   private destroyed = false;
@@ -105,16 +106,19 @@ export class EbookPdfManager {
 
   getEffectiveDpr(): number {
     const raw = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    return Math.max(1, Math.min(this.profile.maxDpr, raw));
+    // Always supersample at least 2.0x (up to maxDpr) so small text & Bengali script stay razor-sharp even on 1x displays
+    return Math.max(2.0, Math.min(this.profile.maxDpr, raw));
   }
 
   computeTargetBucketWidth(targetCssWidth: number, zoom = 1): number {
     const dpr = this.getEffectiveDpr();
     const clampedZoom = Math.max(0.75, Math.min(3.2, zoom));
     const desiredPx = Math.round(targetCssWidth * clampedZoom * dpr);
+    // Keep main reading pages crisp with a generous minimum width floor
+    const minFloor = targetCssWidth <= 360 && zoom <= 1 ? 640 : this.profile.lowMemory ? 1024 : 1280;
     // Bucket to 64px increments so tiny resize jitter doesn't thrash PDF.js re-renders
-    const bucket = Math.ceil(desiredPx / 64) * 64;
-    return Math.max(320, Math.min(this.profile.maxRenderPxWidth, bucket));
+    const bucket = Math.ceil(Math.max(desiredPx, minFloor) / 64) * 64;
+    return Math.max(minFloor, Math.min(this.profile.maxRenderPxWidth, bucket));
   }
 
   /**
@@ -344,56 +348,68 @@ export class EbookPdfManager {
     const pending = this.thumbInFlight.get(clampedPage);
     if (pending) return pending;
 
-    const job = (async () => {
-      const page = await this.doc!.getPage(clampedPage);
-      if (this.destroyed) throw new Error('PDF manager destroyed.');
+    const job = new Promise<string>((resolve, reject) => {
+      const run = async () => {
+        if (this.destroyed || !this.doc) {
+          reject(new Error('PDF manager destroyed.'));
+          return;
+        }
+        try {
+          const page = await this.doc.getPage(clampedPage);
+          if (this.destroyed) throw new Error('PDF manager destroyed.');
 
-      const baseVp = page.getViewport({ scale: 1 });
-      const aspectRatio = baseVp.height / Math.max(1, baseVp.width);
-      this.aspectRatioCache.set(clampedPage, aspectRatio);
+          const baseVp = page.getViewport({ scale: 1 });
+          const aspectRatio = baseVp.height / Math.max(1, baseVp.width);
+          this.aspectRatioCache.set(clampedPage, aspectRatio);
 
-      const safeW = Math.max(96, Math.min(280, Math.round(targetWidth)));
-      const scale = safeW / Math.max(1, baseVp.width);
-      const viewport = page.getViewport({ scale });
+          const safeW = Math.max(96, Math.min(200, Math.round(targetWidth)));
+          const scale = safeW / Math.max(1, baseVp.width);
+          const viewport = page.getViewport({ scale });
 
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.floor(viewport.width));
-      canvas.height = Math.max(1, Math.floor(viewport.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.floor(viewport.width));
+          canvas.height = Math.max(1, Math.floor(viewport.height));
 
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) {
-        canvas.width = 0;
-        canvas.height = 0;
-        throw new Error('Could not create thumbnail canvas context.');
-      }
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+          const ctx = canvas.getContext('2d', { alpha: false });
+          if (!ctx) {
+            canvas.width = 0;
+            canvas.height = 0;
+            throw new Error('Could not create thumbnail canvas context.');
+          }
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      await page.render({
-        canvas,
-        canvasContext: ctx,
-        viewport,
-        intent: 'display',
-      }).promise;
+          await page.render({
+            canvas,
+            canvasContext: ctx,
+            viewport,
+            intent: 'display',
+          }).promise;
 
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-      // Release thumbnail canvas immediately — keep only small encoded string
-      canvas.width = 0;
-      canvas.height = 0;
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+          canvas.width = 0;
+          canvas.height = 0;
 
-      if (this.destroyed) {
-        throw new Error('PDF manager destroyed.');
-      }
+          if (this.destroyed) {
+            throw new Error('PDF manager destroyed.');
+          }
 
-      this.thumbCache.set(clampedPage, dataUrl);
-      this.thumbLru.push(clampedPage);
-      while (this.thumbLru.length > this.profile.maxThumbnailCache) {
-        const oldest = this.thumbLru.shift();
-        if (oldest !== undefined) this.thumbCache.delete(oldest);
-      }
+          this.thumbCache.set(clampedPage, dataUrl);
+          this.thumbLru.push(clampedPage);
+          while (this.thumbLru.length > this.profile.maxThumbnailCache) {
+            const oldest = this.thumbLru.shift();
+            if (oldest !== undefined) this.thumbCache.delete(oldest);
+          }
 
-      return dataUrl;
-    })();
+          resolve(dataUrl);
+        } catch (err) {
+          reject(err);
+        }
+      };
+
+      // Serialize thumbnail renders (1 at a time) so opening All Pages never freezes the PDF.js worker
+      this.thumbQueueTail = this.thumbQueueTail.then(run, run);
+    });
 
     this.thumbInFlight.set(clampedPage, job);
     try {

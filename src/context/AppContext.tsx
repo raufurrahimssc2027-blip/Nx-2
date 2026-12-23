@@ -286,7 +286,8 @@ interface AppContextType {
   selectedEbookId: string | null;
   selectedEbookSnapshot: Ebook | null;
   ebookDetailsPreviewMode: boolean;
-  openEbookDetails: (ebookId: string, options?: { preview?: boolean; ebook?: Ebook }) => void;
+  ebookDetailsAutoFullscreen: boolean;
+  openEbookDetails: (ebookId: string, options?: { preview?: boolean; ebook?: Ebook; fullscreen?: boolean }) => void;
   accountSubTab: 'profile' | 'performance';
   setAccountSubTab: (subTab: 'profile' | 'performance') => void;
   openAccountPerformance: () => void;
@@ -380,6 +381,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedEbookId, setSelectedEbookId] = useState<string | null>(null);
   const [selectedEbookSnapshot, setSelectedEbookSnapshot] = useState<Ebook | null>(null);
   const [ebookDetailsPreviewMode, setEbookDetailsPreviewMode] = useState<boolean>(false);
+  const [ebookDetailsAutoFullscreen, setEbookDetailsAutoFullscreen] = useState<boolean>(false);
   const [accountSubTab, setAccountSubTab] = useState<'profile' | 'performance'>('profile');
   const [selectedCombo, setSelectedCombo] = useState<ComboCourse | null>(null);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
@@ -2182,12 +2184,13 @@ const resolveUserAdminStatus = async (
     }
   }, [activeTab, currentView]);
 
-  const openEbookDetails = useCallback((ebookId: string, options?: { preview?: boolean; ebook?: Ebook }) => {
+  const openEbookDetails = useCallback((ebookId: string, options?: { preview?: boolean; ebook?: Ebook; fullscreen?: boolean }) => {
     const cleanId = (ebookId || '').trim();
     if (!cleanId) return;
     setSelectedEbookId(cleanId);
     setSelectedEbookSnapshot(options?.ebook && options.ebook.id === cleanId ? options.ebook : null);
     setEbookDetailsPreviewMode(Boolean(options?.preview));
+    setEbookDetailsAutoFullscreen(Boolean(options?.fullscreen));
     navigateTo('ebook_details');
   }, [navigateTo]);
 
@@ -5615,6 +5618,7 @@ const resolveUserAdminStatus = async (
       selectedEbookId,
       selectedEbookSnapshot,
       ebookDetailsPreviewMode,
+      ebookDetailsAutoFullscreen,
       openEbookDetails,
       accountSubTab,
       setAccountSubTab,
@@ -5720,6 +5724,7 @@ const resolveUserAdminStatus = async (
       selectedEbookId,
       selectedEbookSnapshot,
       ebookDetailsPreviewMode,
+      ebookDetailsAutoFullscreen,
       openEbookDetails,
       accountSubTab,
       setAccountSubTab,

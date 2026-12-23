@@ -47,7 +47,7 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
           observer.disconnect();
         }
       },
-      { rootMargin: '260px 0px' }
+      { rootMargin: '120px 0px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -57,7 +57,7 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
     if (!visible || src) return;
     let cancelled = false;
     void pdfManager
-      .renderThumbnail(pageNumber, 160)
+      .renderThumbnail(pageNumber, 140)
       .then((url) => {
         if (!cancelled) setSrc(url);
       })
@@ -167,7 +167,7 @@ export const EbookThumbnailsDrawer: React.FC<EbookThumbnailsDrawerProps> = ({
         type="button"
         aria-label="Close thumbnails"
         onClick={onClose}
-        className="fixed inset-0 z-30 bg-black/30 cursor-default"
+        className="absolute inset-0 z-30 bg-black/30 cursor-default"
       />
       <aside
         role="dialog"

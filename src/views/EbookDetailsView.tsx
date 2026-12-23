@@ -47,6 +47,7 @@ export const EbookDetailsView: React.FC = () => {
     selectedEbookId,
     selectedEbookSnapshot,
     ebookDetailsPreviewMode,
+    ebookDetailsAutoFullscreen,
     openEbookDetails,
     goBack,
     showToast,
@@ -78,7 +79,11 @@ export const EbookDetailsView: React.FC = () => {
   const [resolvedSource, setResolvedSource] = useState<ResolvedEbookSource | null>(null);
   const [resolvingSource, setResolvingSource] = useState<boolean>(Boolean(selectedEbookId));
   const [resolveError, setResolveError] = useState<string | null>(null);
-  const [readerFullscreen, setReaderFullscreen] = useState(false);
+  const [readerFullscreen, setReaderFullscreen] = useState(Boolean(ebookDetailsAutoFullscreen));
+
+  useEffect(() => {
+    setReaderFullscreen(Boolean(ebookDetailsAutoFullscreen));
+  }, [selectedEbookId, ebookDetailsAutoFullscreen]);
 
   // Purchase modal state
   const [showPurchaseModal, setShowPurchaseModal] = useState(false);
@@ -364,13 +369,14 @@ export const EbookDetailsView: React.FC = () => {
         {canOpenReader ? (
           activeResolvedSource ? (
             <NexoraEbookReader
-              key={`${activeResolvedSource.ebookId}_${activeResolvedSource.previewMode ? 'p' : 'f'}`}
+              key={`${activeResolvedSource.ebookId}_${activeResolvedSource.previewMode ? 'p' : 'f'}_${ebookDetailsAutoFullscreen ? 'fs' : 'std'}`}
               ebook={ebook}
               resolvedSource={activeResolvedSource}
               studentUid={studentUid || 'guest'}
               isOwned={isOwned || isFree || (activeResolvedSource.accessType === 'paid' && !activeResolvedSource.previewMode)}
               isPreviewRequest={activeResolvedSource.previewMode}
               initialProgress={progress}
+              initialFullscreen={ebookDetailsAutoFullscreen}
               onBack={goBack}
               onProgressSaved={(saved) => setProgress(saved)}
               onToast={(msg, type) => showToast(msg, type)}
@@ -378,9 +384,13 @@ export const EbookDetailsView: React.FC = () => {
               onRequestFreshSource={handleRequestFreshSource}
             />
           ) : resolvingSource || !resolveError ? (
-            <div className="flex flex-col items-center justify-center gap-3 w-full h-[78dvh] sm:h-[82dvh] min-h-[540px] rounded-2xl border border-black/[0.08] dark:border-white/[0.08] bg-[#F4F4F6] dark:bg-[#121215] px-6 text-center">
-              <Loader2 className="h-7 w-7 animate-spin text-blue-600 dark:text-indigo-400" />
-              <p className="text-xs sm:text-sm font-medium text-zinc-600 dark:text-zinc-400">
+            <div className={`flex flex-col items-center justify-center gap-3 w-full px-6 text-center glass-panel ${
+              ebookDetailsAutoFullscreen
+                ? 'fixed inset-0 z-[90] h-[100dvh]'
+                : 'h-[78dvh] sm:h-[82dvh] min-h-[540px] rounded-2xl'
+            }`}>
+              <Loader2 className="h-7 w-7 animate-spin text-[var(--brand-primary)]" />
+              <p className="text-xs sm:text-sm font-medium text-[var(--text-secondary)]">
                 {language === 'bn' ? 'বই খোলা হচ্ছে...' : 'Opening book...'}
               </p>
             </div>
@@ -418,7 +428,7 @@ export const EbookDetailsView: React.FC = () => {
             </div>
           )
         ) : (
-          <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#18181D] p-5 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-6">
+          <section className="rounded-3xl glass-panel border border-[var(--border-color)] p-5 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-6 shadow-sm">
             <div className="w-40 sm:w-44 shrink-0">
               <EbookCover ebook={ebook} size="md" />
             </div>
@@ -501,7 +511,7 @@ export const EbookDetailsView: React.FC = () => {
           <div className={`${canOpenReader ? 'px-2 sm:px-0' : ''} space-y-5`}>
             {/* Purchase Banner only for unowned paid books (never prompt to save free books) */}
             {!isOwned && !isFree && !isUserAdmin && (
-              <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#18181D] p-4 sm:p-5">
+              <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl glass-panel border border-[var(--border-color)] p-4 sm:p-5">
                 <div className="space-y-0.5">
                   <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
                     {language === 'bn' ? 'প্রিভিউ ভালো লেগেছে?' : 'Enjoyed the preview?'}
@@ -534,7 +544,7 @@ export const EbookDetailsView: React.FC = () => {
             )}
 
             {/* About This Book */}
-            <section className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#18181D] p-5 space-y-3">
+            <section className="rounded-2xl glass-panel border border-[var(--border-color)] p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
                   {language === 'bn' ? 'বইটি সম্পর্কে' : 'About this book'}
@@ -617,7 +627,7 @@ export const EbookDetailsView: React.FC = () => {
                             ebook: item,
                           })
                         }
-                        className="group flex flex-col text-left rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#18181D] p-3 transition-colors hover:border-blue-500/40 cursor-pointer"
+                        className="group flex flex-col text-left rounded-2xl glass-panel border border-[var(--border-color)] p-3 transition-colors hover:border-[var(--brand-primary)]/40 cursor-pointer"
                       >
                         <div className="mb-3">
                           <EbookCover

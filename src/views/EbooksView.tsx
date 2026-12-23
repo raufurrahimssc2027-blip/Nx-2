@@ -4,6 +4,7 @@ import {
   Search,
   Lock,
   ArrowRight,
+  ChevronLeft,
   SlidersHorizontal,
   X,
   CheckCircle2,
@@ -42,9 +43,10 @@ import {
 import { hasCachedViewDataSync, setCachedViewData } from '../lib/appViewCache';
 import { isFirebasePausedForReading } from '../lib/firebaseReadingIsolation';
 import { preloadCourseThumbnails } from '../lib/mediaUtils';
+import { pushBackHandler } from '../lib/backHandler';
 import type { Ebook, EbookReadingProgress, UserBook } from '../types';
 
-type EbookTabMode = 'store' | 'my_books';
+type EbookSectionMode = 'hub' | 'store' | 'my_books';
 
 export const EbooksView: React.FC = () => {
   const { currentUser, categories, showToast, openEbookDetails } = useApp();
@@ -52,7 +54,7 @@ export const EbooksView: React.FC = () => {
 
   const studentUid = currentUser?.uid || currentUser?.id || '';
 
-  const [tabMode, setTabMode] = useState<EbookTabMode>('store');
+  const [section, setSection] = useState<EbookSectionMode>('hub');
   const [books, setBooks] = useState<Ebook[]>(() => getCachedPublishedBooksSync());
   const [userBooks, setUserBooks] = useState<UserBook[]>(() =>
     studentUid ? getCachedStudentUserBooksSync(studentUid) : []
@@ -247,6 +249,15 @@ export const EbooksView: React.FC = () => {
     setSelectedSubjectId('all');
   }, [selectedClassBatchId]);
 
+  // Intercept Android/hardware back inside Store or My E-Books to return to the 2-card E-Book Hub
+  useEffect(() => {
+    if (section === 'hub') return;
+    return pushBackHandler(() => {
+      setSection('hub');
+      return true;
+    });
+  }, [section]);
+
   const ownedBookIds = useMemo(() => new Set(userBooks.map((ub) => ub.ebookId)), [userBooks]);
 
   // Dynamic Class/Batch filter options with live counts (matching reference video!)
@@ -419,183 +430,183 @@ export const EbooksView: React.FC = () => {
 
   return (
     <div id="student-ebooks-view" className="w-full px-4 pt-4 pb-32 space-y-5">
-      {/* Editorial Library Navigation (Premium Side-by-Side Cards) */}
-      <AnimatedView>
-        <div className="space-y-3">
-          <h1 className="nx-h1 text-slate-900 dark:text-white">
-            {language === 'bn' ? 'ই-বুক লাইব্রেরি' : 'E-Book Library'}
-          </h1>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {/* A. Book Store Navigation Card */}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tabMode === 'store'}
-              onClick={() => setTabMode('store')}
-              className={`relative group text-left rounded-3xl p-4 sm:p-5 transition-all duration-300 cursor-pointer border overflow-hidden ${
-                tabMode === 'store'
-                  ? 'bg-gradient-to-br from-[#122442] via-[#0A1628] to-[#070D18] border-sky-500/40 shadow-[0_12px_32px_-8px_rgba(43,140,255,0.25)] ring-1 ring-sky-500/30'
-                  : 'bg-slate-900/90 dark:bg-[#0B1526]/95 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900 shadow-lg'
-              }`}
-            >
-              {/* Ambient glow */}
-              <div className="absolute -right-10 -bottom-10 w-36 h-36 rounded-full pointer-events-none bg-[radial-gradient(circle,rgba(14,165,233,0.16)_0%,transparent_70%)] group-hover:bg-[radial-gradient(circle,rgba(14,165,233,0.26)_0%,transparent_70%)] transition-opacity" />
+      {section === 'hub' ? (
+        <AnimatedView>
+          <div className="space-y-5">
+            <div className="space-y-1">
+              <h1 className="nx-h1 text-[var(--text-heading)]">
+                {language === 'bn' ? 'ই-বুক লাইব্রেরি' : 'E-Book Library'}
+              </h1>
+              <p className="nx-secondary text-[var(--text-secondary)]">
+                {language === 'bn'
+                  ? 'নতুন বই খুঁজতে স্টোরে যান অথবা আপনার সংগৃহীত বই ফুলস্ক্রিনে পড়ুন।'
+                  : 'Browse new study guides in the Store or open your saved books fullscreen.'}
+              </p>
+            </div>
 
-              <div className="relative z-10 flex items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                      tabMode === 'store'
-                        ? 'bg-sky-500/20 border-sky-500/30 text-sky-400'
-                        : 'bg-slate-800/80 border-slate-700 text-slate-300'
-                    }`}>
-                      <BookOpen className="w-4 h-4" />
-                    </div>
-                    <h3 className="nx-h3 text-white">
-                      {language === 'bn' ? 'বুক স্টোর' : 'Book Store'}
-                    </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* 1. Book Store Card — native app glass-panel */}
+              <button
+                type="button"
+                onClick={() => setSection('store')}
+                className="group relative flex flex-col text-left rounded-3xl glass-panel border border-[var(--border-color)] hover:border-sky-500/45 p-5 sm:p-6 shadow-card interactive-card nexora-soft-card transition-[transform,border-color] duration-200 cursor-pointer overflow-hidden min-h-[196px]"
+              >
+                <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-sky-500/10 dark:bg-sky-400/12 blur-2xl transition-opacity duration-200 opacity-75 group-hover:opacity-100" />
+
+                <div className="relative z-10 flex items-start justify-between gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-sky-500/12 text-sky-600 dark:text-sky-400 border border-sky-500/20">
+                    <BookOpen className="h-6 w-6" />
                   </div>
-                  <p className="nx-secondary text-slate-400 line-clamp-1">
-                    {language === 'bn' ? 'আপনার পরবর্তী প্রিয় বইটি আবিষ্কার করুন।' : 'Discover your next favorite book.'}
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border-color)] group-hover:bg-[#2B8CFF] group-hover:text-white group-hover:border-[#2B8CFF] group-hover:translate-x-0.5 transition-all duration-200">
+                    <ArrowRight className="h-4 w-4" />
+                  </div>
+                </div>
+
+                <div className="relative z-10 mt-5 space-y-1.5">
+                  <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--text-heading)]">
+                    {language === 'bn' ? 'বুক স্টোর' : 'Book Store'}
+                  </h2>
+                  <p className="text-xs sm:text-sm leading-relaxed text-[var(--text-secondary)]">
+                    {language === 'bn'
+                      ? 'ফ্রি ও প্রিমিয়াম ই-বুক, গাইড ও শর্ট নোট ঘুরে দেখুন।'
+                      : 'Explore free and premium e-books, guides, and short notes.'}
                   </p>
                 </div>
 
-                {/* Navigation Indicator / Arrow */}
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 border transition-transform group-hover:translate-x-0.5 ${
-                  tabMode === 'store'
-                    ? 'bg-sky-500 text-white border-sky-400 shadow-sm'
-                    : 'bg-slate-800/80 text-slate-400 border-slate-700'
-                }`}>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
-              </div>
-
-              {/* Visual Book Cover Preview Strip */}
-              {books.length > 0 && (
-                <div className="relative z-10 mt-3.5 pt-3 border-t border-slate-800/70 flex items-center gap-2">
-                  <div className="flex -space-x-2 overflow-hidden py-0.5">
-                    {books.slice(0, 4).map((b, idx) => (
-                      <div
-                        key={b.id ?? idx}
-                        className="w-7 h-10 rounded-md overflow-hidden bg-slate-800 border border-slate-700/80 shadow-md shrink-0"
-                      >
-                        {b.thumbnailSourceUrl ? (
-                          <img
-                            src={b.thumbnailSourceUrl}
-                            alt={b.title}
-                            width={28}
-                            height={40}
-                            loading="eager"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-slate-700" />
-                        )}
+                <div className="relative z-10 mt-auto pt-4 flex items-center justify-between gap-3 border-t border-[var(--border-color)]/70">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {books.length > 0 && (
+                      <div className="flex -space-x-2 shrink-0 py-0.5">
+                        {books.slice(0, 3).map((b, idx) => (
+                          <div
+                            key={b.id ?? idx}
+                            className="w-6 h-8 rounded-md overflow-hidden bg-[var(--surface-secondary)] border border-[var(--surface-primary)] shadow-sm shrink-0"
+                          >
+                            {b.thumbnailSourceUrl ? (
+                              <img
+                                src={b.thumbnailSourceUrl}
+                                alt={b.title}
+                                width={24}
+                                height={32}
+                                loading="eager"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full bg-sky-500/20" />
+                            )}
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
+                    <span className="text-xs font-medium text-[var(--text-secondary)] tabular-nums truncate">
+                      {books.length > 0
+                        ? `${books.length} ${language === 'bn' ? 'টি বই উপলব্ধ' : 'books available'}`
+                        : language === 'bn'
+                        ? 'সব বই দেখুন'
+                        : 'Browse catalog'}
+                    </span>
                   </div>
-                  <span className="text-[11px] font-medium text-slate-400">
-                    {books.length} {language === 'bn' ? 'টি বই উপলব্ধ' : 'books available'}
+                  <span className="text-xs font-semibold text-sky-600 dark:text-sky-400 whitespace-nowrap shrink-0">
+                    {language === 'bn' ? 'প্রবেশ করুন' : 'Open'}
                   </span>
                 </div>
-              )}
-            </button>
+              </button>
 
-            {/* B. My E-Books Navigation Card */}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tabMode === 'my_books'}
-              onClick={() => setTabMode('my_books')}
-              className={`relative group text-left rounded-3xl p-4 sm:p-5 transition-all duration-300 cursor-pointer border overflow-hidden ${
-                tabMode === 'my_books'
-                  ? 'bg-gradient-to-br from-[#1A1838] via-[#0E0C24] to-[#070612] border-indigo-500/40 shadow-[0_12px_32px_-8px_rgba(99,102,241,0.25)] ring-1 ring-indigo-500/30'
-                  : 'bg-slate-900/90 dark:bg-[#0B1526]/95 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900 shadow-lg'
-              }`}
-            >
-              {/* Ambient glow */}
-              <div className="absolute -right-10 -bottom-10 w-36 h-36 rounded-full pointer-events-none bg-[radial-gradient(circle,rgba(99,102,241,0.16)_0%,transparent_70%)] group-hover:bg-[radial-gradient(circle,rgba(99,102,241,0.26)_0%,transparent_70%)] transition-opacity" />
+              {/* 2. My E-Books Card — native app glass-panel */}
+              <button
+                type="button"
+                onClick={() => setSection('my_books')}
+                className="group relative flex flex-col text-left rounded-3xl glass-panel border border-[var(--border-color)] hover:border-indigo-500/45 p-5 sm:p-6 shadow-card interactive-card nexora-soft-card transition-[transform,border-color] duration-200 cursor-pointer overflow-hidden min-h-[196px]"
+              >
+                <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-indigo-500/10 dark:bg-indigo-400/12 blur-2xl transition-opacity duration-200 opacity-75 group-hover:opacity-100" />
 
-              <div className="relative z-10 flex items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                      tabMode === 'my_books'
-                        ? 'bg-indigo-500/20 border-indigo-500/30 text-indigo-400'
-                        : 'bg-slate-800/80 border-slate-700 text-slate-300'
-                    }`}>
-                      <Library className="w-4 h-4" />
-                    </div>
-                    <h3 className="nx-h3 text-white flex items-center gap-2">
-                      <span>{language === 'bn' ? 'আমার ই-বুক' : 'My E-Books'}</span>
-                      <span className={`px-2 py-0.5 rounded-full nx-caption font-semibold tabular-nums ${
-                        tabMode === 'my_books' ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-300'
-                      }`}>
-                        {ownedBooksDetailed.length}
-                      </span>
-                    </h3>
+                <div className="relative z-10 flex items-start justify-between gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                    <Library className="h-6 w-6" />
                   </div>
-                  <p className="text-xs text-slate-400 font-normal leading-relaxed line-clamp-1">
-                    {language === 'bn' ? 'আপনার ব্যক্তিগত পড়ার সংগ্রহ।' : 'Your personal reading collection.'}
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border-color)] group-hover:bg-indigo-500 group-hover:text-white group-hover:border-indigo-500 group-hover:translate-x-0.5 transition-all duration-200">
+                    <ArrowRight className="h-4 w-4" />
+                  </div>
+                </div>
+
+                <div className="relative z-10 mt-5 space-y-1.5">
+                  <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--text-heading)]">
+                    {language === 'bn' ? 'আমার ই-বুক' : 'My E-Books'}
+                  </h2>
+                  <p className="text-xs sm:text-sm leading-relaxed text-[var(--text-secondary)]">
+                    {language === 'bn'
+                      ? 'আপনার সংগৃহীত বইগুলো সরাসরি ফুলস্ক্রিনে পড়ুন ও চালিয়ে যান।'
+                      : 'Open and resume your personal books directly in fullscreen.'}
                   </p>
                 </div>
 
-                {/* Navigation Indicator / Arrow */}
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 border transition-transform group-hover:translate-x-0.5 ${
-                  tabMode === 'my_books'
-                    ? 'bg-indigo-500 text-white border-indigo-400 shadow-sm'
-                    : 'bg-slate-800/80 text-slate-400 border-slate-700'
-                }`}>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
-              </div>
-
-              {/* Visual Purchased Book Cover Preview Strip */}
-              <div className="relative z-10 mt-3.5 pt-3 border-t border-slate-800/70 flex items-center gap-2">
-                {ownedBooksDetailed.length > 0 ? (
-                  <>
-                    <div className="flex -space-x-2 overflow-hidden py-0.5">
-                      {ownedBooksDetailed.slice(0, 4).map(({ ebook }, idx) => (
-                        <div
-                          key={ebook.id ?? idx}
-                          className="w-7 h-10 rounded-md overflow-hidden bg-slate-800 border border-slate-700/80 shadow-md shrink-0"
-                        >
-                          {ebook.thumbnailSourceUrl ? (
-                            <img
-                              src={ebook.thumbnailSourceUrl}
-                              alt={ebook.title}
-                              width={28}
-                              height={40}
-                              loading="eager"
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full bg-slate-700" />
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                    <span className="text-[11px] font-medium text-slate-400 truncate">
-                      {ownedBooksDetailed.length} {language === 'bn' ? 'টি বই সংগৃহীত' : 'books in library'}
+                <div className="relative z-10 mt-auto pt-4 flex items-center justify-between gap-3 border-t border-[var(--border-color)]/70">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {ownedBooksDetailed.length > 0 && (
+                      <div className="flex -space-x-2 shrink-0 py-0.5">
+                        {ownedBooksDetailed.slice(0, 3).map(({ ebook }, idx) => (
+                          <div
+                            key={ebook.id ?? idx}
+                            className="w-6 h-8 rounded-md overflow-hidden bg-[var(--surface-secondary)] border border-[var(--surface-primary)] shadow-sm shrink-0"
+                          >
+                            {ebook.thumbnailSourceUrl ? (
+                              <img
+                                src={ebook.thumbnailSourceUrl}
+                                alt={ebook.title}
+                                width={24}
+                                height={32}
+                                loading="eager"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full bg-indigo-500/20" />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <span className="text-xs font-medium text-[var(--text-secondary)] tabular-nums truncate">
+                      {ownedBooksDetailed.length > 0
+                        ? `${ownedBooksDetailed.length} ${language === 'bn' ? 'টি বই সংগৃহীত' : 'books saved'}`
+                        : language === 'bn'
+                        ? 'এখনো কোনো বই নেই'
+                        : 'No saved books yet'}
                     </span>
-                  </>
-                ) : (
-                  <span className="text-[11px] font-medium text-slate-400 italic">
-                    {language === 'bn' ? 'এখনো কোনো বই কেনা হয়নি' : 'No books in library yet'}
+                  </div>
+                  <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap shrink-0">
+                    {language === 'bn' ? 'প্রবেশ করুন' : 'Open'}
                   </span>
-                )}
-              </div>
-            </button>
+                </div>
+              </button>
+            </div>
           </div>
-        </div>
-      </AnimatedView>
-
-      {tabMode === 'store' ? (
+        </AnimatedView>
+      ) : section === 'store' ? (
         <div className="space-y-4">
+          {/* Inner Store Header */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSection('hub')}
+              aria-label={language === 'bn' ? 'ই-বুক লাইব্রেরিতে ফিরুন' : 'Back to E-Book Library'}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl glass-panel border border-[var(--border-color)] text-[var(--text-heading)] hover:border-[var(--brand-primary)]/40 active:scale-95 transition-all cursor-pointer"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h1 className="nx-h2 text-[var(--text-heading)] truncate">
+                {language === 'bn' ? 'বুক স্টোর' : 'Book Store'}
+              </h1>
+              <p className="text-xs text-[var(--text-secondary)] tabular-nums truncate">
+                {books.length} {language === 'bn' ? 'টি বই উপলব্ধ' : 'books available'}
+              </p>
+            </div>
+          </div>
+
           {/* Reference Two-Row Filter Bars */}
           <div className="space-y-2.5">
             {/* Row 1: Dynamic Class/Batch Filter Buttons with live counts */}
@@ -606,7 +617,7 @@ export const EbooksView: React.FC = () => {
                 className={`min-h-10 shrink-0 rounded-full px-4 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors inline-flex items-center gap-2 border cursor-pointer ${
                   selectedClassBatchId === 'all'
                     ? 'bg-[#2B8CFF] border-[#2B8CFF] text-white shadow-[0_0_20px_-4px_rgba(43,140,255,0.55)]'
-                    : 'bg-white dark:bg-[#0D1C31] border-slate-300/80 dark:border-white/12 text-slate-700 dark:text-slate-200 hover:border-sky-400/50'
+                    : 'glass-panel border-[var(--border-color)] text-[var(--text-primary)] hover:border-sky-400/50'
                 }`}
               >
                 <span>{language === 'bn' ? 'সকল' : 'All'}</span>
@@ -631,7 +642,7 @@ export const EbooksView: React.FC = () => {
                     className={`min-h-10 shrink-0 rounded-full px-4 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors inline-flex items-center gap-2 border cursor-pointer ${
                       active
                         ? 'bg-[#2B8CFF] border-[#2B8CFF] text-white shadow-[0_0_20px_-4px_rgba(43,140,255,0.55)]'
-                        : 'bg-white dark:bg-[#0D1C31] border-slate-300/80 dark:border-white/12 text-slate-700 dark:text-slate-200 hover:border-sky-400/50'
+                        : 'glass-panel border-[var(--border-color)] text-[var(--text-primary)] hover:border-sky-400/50'
                     }`}
                   >
                     <span>{opt.label}</span>
@@ -672,7 +683,7 @@ export const EbooksView: React.FC = () => {
                       className={`min-h-9 shrink-0 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-colors border cursor-pointer ${
                         active
                           ? 'bg-[#2B8CFF] border-[#2B8CFF] text-white shadow-[0_0_18px_-5px_rgba(43,140,255,0.5)]'
-                          : 'bg-white dark:bg-[#0D1C31] border-slate-300/80 dark:border-white/12 text-slate-700 dark:text-slate-200 hover:border-sky-400/50'
+                          : 'glass-panel border-[var(--border-color)] text-[var(--text-primary)] hover:border-sky-400/50'
                       }`}
                     >
                       {label}
@@ -687,7 +698,7 @@ export const EbooksView: React.FC = () => {
                 className={`min-h-9 rounded-xl px-3 text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap ${
                   showAdvancedFilters || searchQuery || selectedSubjectId !== 'all' || sortBy !== 'newest'
                     ? 'bg-sky-500/15 border-sky-400/40 text-sky-700 dark:text-sky-300'
-                    : 'bg-white dark:bg-[#0D1C31] border-slate-300/80 dark:border-white/12 text-slate-700 dark:text-slate-300'
+                    : 'glass-panel border-[var(--border-color)] text-[var(--text-primary)]'
                 }`}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -697,7 +708,7 @@ export const EbooksView: React.FC = () => {
 
             {/* Expandable Search + Subject + Sort Controls */}
             {showAdvancedFilters && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-2xl bg-white dark:bg-[#0B1B33] border border-slate-200 dark:border-white/10 p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-2xl glass-panel border border-[var(--border-color)] p-3">
                 <div className="relative">
                   <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
@@ -785,7 +796,7 @@ export const EbooksView: React.FC = () => {
               {[0, 1, 2].map((i) => (
                 <div
                   key={i}
-                  className="rounded-3xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#0A1628] p-5 space-y-4 animate-pulse"
+                  className="rounded-3xl glass-panel border border-[var(--border-color)] p-5 space-y-4 animate-pulse"
                 >
                   <div className="mx-auto w-[180px] aspect-[3/4] rounded-xl bg-slate-200 dark:bg-white/8" />
                   <div className="h-3.5 w-2/3 rounded bg-slate-200 dark:bg-white/8" />
@@ -956,7 +967,7 @@ export const EbooksView: React.FC = () => {
               })}
             </div>
           ) : (
-            <div className="rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B182C] p-6 text-center space-y-2.5">
+            <div className="rounded-3xl glass-panel border border-[var(--border-color)] p-6 text-center space-y-2.5">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
                 <BookOpen className="h-6 w-6" />
               </div>
@@ -983,7 +994,7 @@ export const EbooksView: React.FC = () => {
           )}
 
           {/* Reference Bottom Info Banner (00:10, 00:13, 00:14) */}
-          <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0A1628]/90 px-4 py-3.5">
+          <div className="flex items-center gap-3.5 rounded-2xl glass-panel border border-[var(--border-color)] px-4 py-3.5">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
               <BookOpen className="h-5 w-5" />
             </div>
@@ -1000,20 +1011,40 @@ export const EbooksView: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* MY E-BOOKS — Personal Bookshelf */
+        /* MY E-BOOKS — Personal Bookshelf (opens directly in fullscreen!) */
         <div className="space-y-6">
+          {/* Inner My E-Books Header */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSection('hub')}
+              aria-label={language === 'bn' ? 'ই-বুক লাইব্রেরিতে ফিরুন' : 'Back to E-Book Library'}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl glass-panel border border-[var(--border-color)] text-[var(--text-heading)] hover:border-indigo-500/40 active:scale-95 transition-all cursor-pointer"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h1 className="nx-h2 text-[var(--text-heading)] truncate">
+                {language === 'bn' ? 'আমার ই-বুক' : 'My E-Books'}
+              </h1>
+              <p className="text-xs text-[var(--text-secondary)] tabular-nums truncate">
+                {ownedBooksDetailed.length} {language === 'bn' ? 'টি বই সংগৃহীত' : 'books saved'}
+              </p>
+            </div>
+          </div>
+
           {ownedBooksDetailed.length === 0 ? (
-            <div className="rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B182C] p-8 sm:p-10 text-center space-y-4">
+            <div className="rounded-3xl glass-panel border border-[var(--border-color)] p-8 sm:p-10 text-center space-y-4">
               <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
                 <Library className="h-8 w-8" />
               </div>
               <div className="space-y-1.5">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                <h2 className="text-lg font-bold text-[var(--text-heading)]">
                   {language === 'bn'
                     ? 'আপনার বইয়ের তাক এখনো খালি'
                     : 'Your bookshelf is empty'}
                 </h2>
-                <p className="mx-auto max-w-sm text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                <p className="mx-auto max-w-sm text-xs sm:text-sm text-[var(--text-secondary)]">
                   {language === 'bn'
                     ? 'ই-বুক স্টোর থেকে ফ্রি বই সংগ্রহ করুন অথবা পছন্দের বই কিনে এখানে সাজিয়ে রাখুন।'
                     : 'Claim free study guides or purchase books from the Store to build your personal library.'}
@@ -1021,7 +1052,7 @@ export const EbooksView: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setTabMode('store')}
+                onClick={() => setSection('store')}
                 className="min-h-11 rounded-full bg-[#2B8CFF] hover:bg-[#1E7BF0] px-6 text-sm font-semibold text-white inline-flex items-center gap-2 cursor-pointer shadow-[0_0_22px_-6px_rgba(43,140,255,0.6)]"
               >
                 <span>{language === 'bn' ? 'ই-বুক স্টোর দেখুন' : 'Visit E-Book Store'}</span>
@@ -1042,7 +1073,7 @@ export const EbooksView: React.FC = () => {
                       return (
                         <div
                           key={ebook.id}
-                          className="flex gap-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B182C] p-4 shadow-sm nexora-soft-card nexora-soft-sheen"
+                          className="flex gap-4 rounded-2xl glass-panel border border-[var(--border-color)] p-4 shadow-sm nexora-soft-card nexora-soft-sheen"
                         >
                           <div className="w-20 shrink-0">
                             <EbookCover ebook={ebook} size="sm" />
@@ -1075,7 +1106,7 @@ export const EbooksView: React.FC = () => {
                               </div>
                               <button
                                 type="button"
-                                onClick={() => openEbookDetails(ebook.id, { preview: false, ebook })}
+                                onClick={() => openEbookDetails(ebook.id, { preview: false, ebook, fullscreen: true })}
                                 className="min-h-9 w-full rounded-full bg-[#2B8CFF] hover:bg-[#1E7BF0] text-xs font-semibold text-white cursor-pointer transition-colors"
                               >
                                 {language === 'bn' ? 'পড়া চালিয়ে যান' : 'Continue Reading'}
@@ -1099,7 +1130,7 @@ export const EbooksView: React.FC = () => {
                     <button
                       key={ebook.id}
                       type="button"
-                      onClick={() => openEbookDetails(ebook.id, { preview: false, ebook })}
+                      onClick={() => openEbookDetails(ebook.id, { preview: false, ebook, fullscreen: true })}
                       className="w-[132px] sm:w-[144px] shrink-0 text-left space-y-2 group cursor-pointer"
                     >
                       <EbookCover
@@ -1132,14 +1163,14 @@ export const EbooksView: React.FC = () => {
                         value={myBooksSearch}
                         onChange={(e) => setMyBooksSearch(e.target.value)}
                         placeholder={language === 'bn' ? 'বই খুঁজুন...' : 'Search my books...'}
-                        className="w-full min-h-9 rounded-xl bg-white dark:bg-[#0B182C] border border-slate-200 dark:border-white/10 pl-8 pr-3 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+                        className="w-full min-h-9 rounded-xl glass-panel border border-[var(--border-color)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-sky-400"
                       />
                     </div>
                     {myBooksClassOptions.length > 1 && (
                       <select
                         value={myBooksClassFilter}
                         onChange={(e) => setMyBooksClassFilter(e.target.value)}
-                        className="min-h-9 rounded-xl bg-white dark:bg-[#0B182C] border border-slate-200 dark:border-white/10 px-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-sky-400"
+                        className="min-h-9 rounded-xl glass-panel border border-[var(--border-color)] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-sky-400"
                       >
                         <option value="all">{language === 'bn' ? 'সকল' : 'All'}</option>
                         {myBooksClassOptions.map((c) => (
@@ -1158,7 +1189,7 @@ export const EbooksView: React.FC = () => {
                     return (
                       <div
                         key={ebook.id}
-                        className="flex flex-col rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B182C] p-4 space-y-3 nexora-soft-card nexora-soft-sheen"
+                        className="flex flex-col rounded-2xl glass-panel border border-[var(--border-color)] p-4 space-y-3 nexora-soft-card nexora-soft-sheen"
                       >
                         <div className="flex gap-3.5">
                           <div className="w-16 shrink-0">
@@ -1204,7 +1235,7 @@ export const EbooksView: React.FC = () => {
                           </div>
                           <button
                             type="button"
-                            onClick={() => openEbookDetails(ebook.id, { preview: false, ebook })}
+                            onClick={() => openEbookDetails(ebook.id, { preview: false, ebook, fullscreen: true })}
                             className="min-h-10 w-full rounded-full bg-[#2B8CFF] hover:bg-[#1E7BF0] text-xs font-semibold text-white cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5"
                           >
                             <BookOpen className="h-3.5 w-3.5" />

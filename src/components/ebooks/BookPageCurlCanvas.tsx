@@ -292,19 +292,15 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
         // Non-destructive warm cream/sepia reading tint using multiply so black text stays razor sharp
         ctx.save();
         ctx.globalCompositeOperation = 'multiply';
-        ctx.fillStyle = 'rgba(244, 232, 204, 0.55)';
+        ctx.fillStyle = 'rgba(244, 232, 204, 0.36)';
         ctx.fillRect(x, y, w, h);
         ctx.restore();
       } else if (theme === 'dark') {
-        // Gentle eye-comfort dimming on white paper without ruining photos/diagrams/equations
-        ctx.fillStyle = 'rgba(20, 22, 28, 0.10)';
+        // Very subtle eye-comfort tint without washing out text sharpness
+        ctx.fillStyle = 'rgba(15, 20, 30, 0.05)';
         ctx.fillRect(x, y, w, h);
       }
-
-      if (grain) {
-        ctx.fillStyle = grain;
-        ctx.fillRect(x, y, w, h);
-      }
+      void grain;
     },
     []
   );
@@ -971,23 +967,7 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
       else drawFrame();
 
       try {
-        // Step 1: Fast preview only for completely uncached visible pages
-        await Promise.all(
-          visiblePages.map(async (p) => {
-            if (!pdfManager.getBestCachedPage(p)) {
-              const prev = await pdfManager.renderQuickPreview(p, stageDims.w);
-              if (!cancelled) {
-                pageMapRef.current.set(p, prev);
-                if (p === visiblePages[0]) setAspectRatio(prev.aspectRatio);
-                drawFrame();
-              }
-            }
-          })
-        );
-        if (cancelled) return;
-        setRenderingInitial(false);
-
-        // Step 2: Razor-sharp full devicePixelRatio × settledZoom render for active page(s)
+        // Render directly at crisp supersampled devicePixelRatio × settledZoom (skip blurry 180px preview flash)
         await Promise.all(
           visiblePages.map(async (p) => {
             const sharp = await pdfManager.renderPage(p, stageDims.w, settledZoom, {
@@ -1000,10 +980,10 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
             }
           })
         );
-
         if (cancelled) return;
+        setRenderingInitial(false);
 
-        // Step 3: Quietly preload neighbor pages / spread backs for zero-lag page curling
+        // Quietly preload neighbor pages / spread backs at full crisp quality for zero-lag swiping
         pdfManager.preloadPages(neighborPages, stageDims.w, Math.min(1.5, settledZoom), protectedSet);
       } catch {
         if (!cancelled) setRenderingInitial(false);
@@ -1183,8 +1163,8 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
     ds.lastTime = now;
 
     if (!ds.lockedDirection) {
-      if (Math.abs(dx) < 10) return;
-      if (Math.abs(dy) > Math.abs(dx) * 1.15) {
+      if (Math.abs(dx) < 8) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.4) {
         dragStartRef.current = null;
         return;
       }
@@ -1237,8 +1217,8 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
     anim.dragging = false;
 
     const dir = ds.lockedDirection;
-    const flickForward = dir === 'next' ? ds.velocityX < -0.32 : ds.velocityX > 0.32;
-    const shouldComplete = anim.progress > 0.24 || flickForward;
+    const flickForward = dir === 'next' ? ds.velocityX < -0.24 : ds.velocityX > 0.24;
+    const shouldComplete = anim.progress > 0.2 || flickForward;
 
     runTurnAnimation({
       direction: dir,
@@ -1264,7 +1244,7 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={finishDrag}
       onPointerCancel={finishDrag}
-      style={{ touchAction: zoom > 1.04 ? 'none' : 'pan-y pinch-zoom' }}
+      style={{ touchAction: zoom > 1.04 ? 'none' : fitMode === 'width' ? 'pan-y' : 'none' }}
       className="relative w-full h-full flex items-center justify-center select-none overflow-visible"
     >
       <canvas

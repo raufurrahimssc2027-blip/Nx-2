@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit",
     "cap:add:android": "cap add android && cp google-services.json android/app/ 2>/dev/null || true",
     "cap:sync": "cp google-services.json android/app/ 2>/dev/null || true; cap sync android",
-    "cap:build": "npm run build && rm -f dist/server.cjs dist/server.cjs.map && cp -f google-services.json android/app/google-services.json 2>/dev/null || true && node scripts/patch-plugins.js && npx cap sync android && node scripts/patch-plugins.js",
+    "cap:build": "npm run build && rm -f dist/server.cjs dist/server.cjs.map && cp -f google-services.json android/app/google-services.json 2>/dev/null || true && npx cap sync android && node scripts/patch-plugins.js",
     "cap:open": "cap open android"
   },
   "dependencies": {

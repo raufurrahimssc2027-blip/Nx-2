@@ -1,22 +1,31 @@
-name: Build Android APK
+name: Build Signed Android Release APK
 
 on:
-  workflow_dispatch: # Manual trigger from GitHub UI
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: 'Android versionCode (positive integer, e.g. 2). Leave blank to use repo var NEXORA_VERSION_CODE or 1.'
+        required: false
+        type: string
+      version_name:
+        description: 'Android versionName (e.g. 1.1.0). Leave blank to use repo var NEXORA_VERSION_NAME or 1.0.'
+        required: false
+        type: string
   push:
     branches:
       - main
       - master
 
 jobs:
-  build:
-    name: Build Android APK
+  build-release-apk:
+    name: Build & Verify Signed Release APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
+      - name: Set up Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -27,41 +36,144 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Ensure Android SDK 36 & Licenses
+      - name: Ensure Android SDK 36 & Build-Tools 36.0.0
         run: |
           SDKMANAGER=$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found in ANDROID_HOME ($ANDROID_HOME)"
+            exit 1
+          fi
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
+      - name: Validate Release Signing Secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          MISSING=""
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && MISSING="$MISSING ANDROID_KEYSTORE_BASE64"
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && MISSING="$MISSING ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$ANDROID_KEY_ALIAS" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
+          [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING="$MISSING ANDROID_KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Actions secrets:$MISSING"
+            echo "Debug fallback is disabled. Configure all 4 signing secrets in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
       - name: Install Dependencies
-        run: npm install --legacy-peer-deps
+        run: |
+          if [ -f "package-lock.json" ]; then
+            echo "Using reproducible npm ci --legacy-peer-deps"
+            npm ci --legacy-peer-deps
+          else
+            echo "::warning::package-lock.json not found; falling back to npm install --legacy-peer-deps. Commit package-lock.json for strict reproducible builds."
+            npm install --legacy-peer-deps
+          fi
 
       - name: Build Web App
         run: |
           npm run build
           rm -f dist/server.cjs dist/server.cjs.map
 
-      - name: Sync & Patch Capacitor Android
+      - name: Verify google-services.json & Sync Capacitor Android
         run: |
-          if [ -f "google-services.json" ]; then
-            mkdir -p android/app
-            cp -f google-services.json android/app/google-services.json
+          if [ ! -f "google-services.json" ]; then
+            echo "::error::google-services.json is missing from repository root."
+            exit 1
           fi
-          node scripts/patch-plugins.js
+          cp -f google-services.json android/app/google-services.json
           npx cap sync android
           node scripts/patch-plugins.js
 
-      - name: Make Gradle Executable
-        run: chmod +x android/gradlew
-
-      - name: Build Debug APK with Gradle
+      - name: Decode Release Keystore (outside repo)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          cd android
-          ./gradlew assembleDebug signingReport -x lint -x test --no-daemon
+          KEYSTORE_PATH="$RUNNER_TEMP/nexora-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded keystore file is empty."
+            exit 1
+          fi
+          echo "NEXORA_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-      - name: Upload APK as Artifact
+      - name: Resolve Version Metadata
+        env:
+          INPUT_VERSION_CODE: ${{ github.event.inputs.version_code }}
+          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
+          VAR_VERSION_CODE: ${{ vars.NEXORA_VERSION_CODE }}
+          VAR_VERSION_NAME: ${{ vars.NEXORA_VERSION_NAME }}
+        run: |
+          VERSION_CODE="${INPUT_VERSION_CODE:-${VAR_VERSION_CODE:-1}}"
+          VERSION_NAME="${INPUT_VERSION_NAME:-${VAR_VERSION_NAME:-1.0}}"
+          if ! echo "$VERSION_CODE" | grep -Eq '^[1-9][0-9]*$'; then
+            echo "::error::versionCode must be a positive integer, got: $VERSION_CODE"
+            exit 1
+          fi
+          echo "NEXORA_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "NEXORA_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Building com.nexora.education versionCode=$VERSION_CODE versionName=$VERSION_NAME"
+
+      - name: Build Signed Universal Release APK
+        env:
+          NEXORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NEXORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NEXORA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew :app:assembleRelease --no-daemon \
+            -PnexoraVersionCode="$NEXORA_VERSION_CODE" \
+            -PnexoraVersionName="$NEXORA_VERSION_NAME"
+
+      - name: Verify APK Signature & Metadata (apksigner + aapt2)
+        run: |
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::Expected signed release APK not found at $APK_PATH"
+            ls -la android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/36.0.0"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+
+          echo "=== APK File Size ==="
+          ls -lh "$APK_PATH"
+
+          echo "=== apksigner verify --verbose --print-certs ==="
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+
+          echo "=== aapt2 dump badging ==="
+          BADGING=$("$AAPT2" dump badging "$APK_PATH")
+          echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:)" || true
+
+          if ! echo "$BADGING" | grep -q "package: name='com.nexora.education'"; then
+            echo "::error::APK package ID does not match com.nexora.education!"
+            exit 1
+          fi
+
+          MIN_SDK=$(echo "$BADGING" | sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p")
+          TARGET_SDK=$(echo "$BADGING" | sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p")
+          if [ -z "$MIN_SDK" ] || [ "$MIN_SDK" -gt 29 ]; then
+            echo "::error::minSdkVersion ($MIN_SDK) is incompatible with Android 10 (API 29)!"
+            exit 1
+          fi
+          echo "Verified package=com.nexora.education minSdk=$MIN_SDK targetSdk=$TARGET_SDK"
+
+      - name: Upload Verified Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexora-Education-Debug-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
+          name: Nexora-Education-Release-APK
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Cleanup Temporary Keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nexora-release.jks"
