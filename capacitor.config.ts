@@ -17,8 +17,12 @@ function resolveGoogleWebClientId(): string {
   } catch {}
 
   try {
-    const gsPath = path.resolve(process.cwd(), 'google-services.json');
-    if (fs.existsSync(gsPath)) {
+    const candidatePaths = [
+      path.resolve(process.cwd(), 'android/app/google-services.json'),
+      path.resolve(process.cwd(), 'google-services.json'),
+    ];
+    for (const gsPath of candidatePaths) {
+      if (!fs.existsSync(gsPath)) continue;
       const gs = JSON.parse(fs.readFileSync(gsPath, 'utf8'));
       const clients = gs?.client;
       if (Array.isArray(clients)) {

@@ -165,8 +165,12 @@ if (fs.existsSync(googleAuthDir)) {
   }
   if (!webClientId) {
     try {
-      const gsPath = path.join(rootDir, 'google-services.json');
-      if (fs.existsSync(gsPath)) {
+      const candidatePaths = [
+        path.join(rootDir, 'android', 'app', 'google-services.json'),
+        path.join(rootDir, 'google-services.json'),
+      ];
+      for (const gsPath of candidatePaths) {
+        if (!fs.existsSync(gsPath)) continue;
         const gs = JSON.parse(fs.readFileSync(gsPath, 'utf8'));
         for (const c of gs?.client || []) {
           const webClient = (c?.oauth_client || []).find((o) => o?.client_type === 3 && o?.client_id);
@@ -175,6 +179,7 @@ if (fs.existsSync(googleAuthDir)) {
             break;
           }
         }
+        if (webClientId) break;
       }
     } catch {}
   }

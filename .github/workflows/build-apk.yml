@@ -106,16 +106,62 @@ jobs:
           npm run build
           rm -f dist/server.cjs dist/server.cjs.map
 
-      - name: Verify google-services.json & Sync Capacitor Android
+      - name: Verify android/app/google-services.json & Sync Capacitor Android
         run: |
-          if [ ! -f "google-services.json" ]; then
-            echo "::error::google-services.json is missing from repository root."
+          GS_ANDROID="android/app/google-services.json"
+          GS_ROOT="google-services.json"
+
+          if [ ! -f "$GS_ANDROID" ]; then
+            if [ -f "$GS_ROOT" ]; then
+              echo "Copying Firebase config from repository root to $GS_ANDROID"
+              mkdir -p android/app
+              cp -f "$GS_ROOT" "$GS_ANDROID"
+            else
+              echo "::error::Firebase Android configuration missing: expected $GS_ANDROID (not found in android/app/ or repository root)."
+              echo "Add your Firebase Android google-services.json file at android/app/google-services.json for project nexora-2023 (com.nexora.education)."
+              exit 1
+            fi
+          else
+            echo "Using existing Firebase configuration at $GS_ANDROID"
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const gsPath = "android/app/google-services.json";
+            const gs = JSON.parse(fs.readFileSync(gsPath, "utf8"));
+            const projectId = gs?.project_info?.project_id;
+            const clients = Array.isArray(gs?.client) ? gs.client : [];
+            const packages = clients
+              .map((c) => c?.client_info?.android_client_info?.package_name)
+              .filter(Boolean);
+            console.log("Firebase project_id:", projectId);
+            console.log("Configured Android package(s):", packages.join(", "));
+            if (projectId !== "nexora-2023") {
+              console.error("::error::Expected Firebase project_id \"nexora-2023\", got:", projectId);
+              process.exit(1);
+            }
+            if (!packages.includes("com.nexora.education")) {
+              console.error("::error::Expected Android package_name \"com.nexora.education\" in google-services.json, got:", packages.join(", "));
+              process.exit(1);
+            }
+          '
+
+          cp -f "$GS_ANDROID" "$RUNNER_TEMP/google-services.json.bak"
+          npx cap sync android
+          if [ ! -s "$GS_ANDROID" ]; then
+            echo "Restoring $GS_ANDROID after Capacitor sync"
+            mkdir -p android/app
+            cp -f "$RUNNER_TEMP/google-services.json.bak" "$GS_ANDROID"
+          fi
+          rm -f "$RUNNER_TEMP/google-services.json.bak"
+
+          node scripts/patch-plugins.js
+
+          if [ ! -s "$GS_ANDROID" ]; then
+            echo "::error::$GS_ANDROID is missing after Capacitor sync!"
             exit 1
           fi
-          mkdir -p android/app
-          cp -f google-services.json android/app/google-services.json
-          npx cap sync android
-          node scripts/patch-plugins.js
+          echo "Verified $GS_ANDROID remains available after Capacitor sync."
 
       - name: Resolve Version Metadata
         env:
