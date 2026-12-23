@@ -22,6 +22,14 @@ export interface PdfDeviceProfile {
   lowMemory: boolean;
 }
 
+function resolvePdfJsAssetUrl(subpath: string): string {
+  const clean = subpath.replace(/^\/+/, '');
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+    return `${window.location.origin}/pdfjs/${clean}/`;
+  }
+  return `/pdfjs/${clean}/`;
+}
+
 function getDeviceAdaptiveProfile(): PdfDeviceProfile {
   const mem =
     typeof navigator !== 'undefined' && 'deviceMemory' in navigator
@@ -29,12 +37,12 @@ function getDeviceAdaptiveProfile(): PdfDeviceProfile {
       : 4;
   const lowMemory = Number.isFinite(mem) && mem > 0 && mem <= 3;
   return {
-    // Respect actual devicePixelRatio cleanly (phones at 2.6-3.0x stay razor sharp)
-    maxDpr: lowMemory ? 2.25 : 3.0,
-    // Raise pixel cap so zoomed-in small text, math equations & Bengali glyphs never pixelate
-    maxRenderPxWidth: lowMemory ? 2800 : 3840,
+    // Honor full devicePixelRatio so mobile/high-DPI screens match native PDF/Drive clarity
+    maxDpr: lowMemory ? 2.5 : 3.5,
+    // Generous pixel ceiling so small text, math formulas & Bengali conjuncts stay razor sharp at zoom
+    maxRenderPxWidth: lowMemory ? 2800 : 4096,
     // Guard against WebView/Safari canvas backing-store allocation limits
-    maxCanvasArea: lowMemory ? 9_000_000 : 16_777_216,
+    maxCanvasArea: lowMemory ? 10_000_000 : 24_000_000,
     maxCachePages: lowMemory ? 6 : 10,
     maxThumbnailCache: lowMemory ? 24 : 48,
     lowMemory,
@@ -56,10 +64,12 @@ export class EbookPdfManager {
   private inFlight = new Map<string, Promise<RenderedPdfPage>>();
   private lruKeys: string[] = [];
 
-  private thumbCache = new Map<number, string>(); // pageNumber -> dataURL (small lightweight jpeg/png)
+  private thumbCache = new Map<number, string>(); // pageNumber -> object/data URL (lightweight jpeg)
+  private thumbObjectUrls: string[] = [];
   private thumbLru: number[] = [];
   private thumbInFlight = new Map<number, Promise<string>>();
   private thumbQueueTail: Promise<void> = Promise.resolve();
+  private thumbGeneration = 0;
 
   private aspectRatioCache = new Map<number, number>();
   private destroyed = false;
@@ -74,7 +84,12 @@ export class EbookPdfManager {
     const copy = new Uint8Array(data.slice(0));
     this.loadingTask = pdfjsLib.getDocument({
       data: copy,
+      cMapUrl: resolvePdfJsAssetUrl('cmaps'),
+      cMapPacked: true,
+      standardFontDataUrl: resolvePdfJsAssetUrl('standard_fonts'),
+      wasmUrl: resolvePdfJsAssetUrl('wasm'),
       useSystemFonts: true,
+      disableFontFace: false,
       disableAutoFetch: false,
       disableStream: false,
       enableXfa: false,
@@ -112,10 +127,10 @@ export class EbookPdfManager {
 
   computeTargetBucketWidth(targetCssWidth: number, zoom = 1): number {
     const dpr = this.getEffectiveDpr();
-    const clampedZoom = Math.max(0.75, Math.min(3.2, zoom));
+    const clampedZoom = Math.max(0.75, Math.min(3.5, zoom));
     const desiredPx = Math.round(targetCssWidth * clampedZoom * dpr);
     // Keep main reading pages crisp with a generous minimum width floor
-    const minFloor = targetCssWidth <= 360 && zoom <= 1 ? 640 : this.profile.lowMemory ? 1024 : 1280;
+    const minFloor = targetCssWidth <= 360 && zoom <= 1 ? 720 : this.profile.lowMemory ? 1088 : 1408;
     // Bucket to 64px increments so tiny resize jitter doesn't thrash PDF.js re-renders
     const bucket = Math.ceil(Math.max(desiredPx, minFloor) / 64) * 64;
     return Math.max(minFloor, Math.min(this.profile.maxRenderPxWidth, bucket));
@@ -329,10 +344,61 @@ export class EbookPdfManager {
   }
 
   /**
-   * Renders a compact thumbnail data URL in a separate bounded LRU cache so browsing
-   * the Page Thumbnails drawer never evicts high-DPI main reader canvases.
+   * Cancels any queued, not-yet-started thumbnail renders immediately so closing the
+   * Page Thumbnails drawer frees the PDF.js worker and main thread with zero lag.
    */
-  async renderThumbnail(pageNumber: number, targetWidth = 180): Promise<string> {
+  cancelPendingThumbnails(): void {
+    this.thumbGeneration += 1;
+    this.thumbInFlight.clear();
+  }
+
+  private encodeCanvasThumb(canvas: HTMLCanvasElement): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (typeof canvas.toBlob === 'function') {
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              try {
+                resolve(canvas.toDataURL('image/jpeg', 0.72));
+              } catch (err) {
+                reject(err);
+              }
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            this.thumbObjectUrls.push(url);
+            resolve(url);
+          },
+          'image/jpeg',
+          0.72
+        );
+      } else {
+        try {
+          resolve(canvas.toDataURL('image/jpeg', 0.72));
+        } catch (err) {
+          reject(err);
+        }
+      }
+    });
+  }
+
+  private revokeThumbUrl(url: string | undefined): void {
+    if (!url || !url.startsWith('blob:')) return;
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore revoke error
+    }
+    const idx = this.thumbObjectUrls.indexOf(url);
+    if (idx !== -1) this.thumbObjectUrls.splice(idx, 1);
+  }
+
+  /**
+   * Renders a compact thumbnail in a separate bounded LRU cache so browsing
+   * the Page Thumbnails drawer never evicts high-DPI main reader canvases
+   * and yields between pages so the UI never freezes.
+   */
+  async renderThumbnail(pageNumber: number, targetWidth = 128): Promise<string> {
     if (this.destroyed || !this.doc) {
       throw new Error('PDF document is not loaded.');
     }
@@ -348,32 +414,41 @@ export class EbookPdfManager {
     const pending = this.thumbInFlight.get(clampedPage);
     if (pending) return pending;
 
+    const myGen = this.thumbGeneration;
     const job = new Promise<string>((resolve, reject) => {
       const run = async () => {
-        if (this.destroyed || !this.doc) {
-          reject(new Error('PDF manager destroyed.'));
+        if (this.destroyed || !this.doc || myGen !== this.thumbGeneration) {
+          reject(new Error('Thumbnail render cancelled.'));
           return;
         }
+        // Yield briefly to UI/input thread between thumbnail renders so clicks/closes stay instant
+        await new Promise<void>((r) => window.setTimeout(r, 16));
+        if (this.destroyed || !this.doc || myGen !== this.thumbGeneration) {
+          reject(new Error('Thumbnail render cancelled.'));
+          return;
+        }
+
+        let canvas: HTMLCanvasElement | null = null;
         try {
           const page = await this.doc.getPage(clampedPage);
-          if (this.destroyed) throw new Error('PDF manager destroyed.');
+          if (this.destroyed || myGen !== this.thumbGeneration) {
+            throw new Error('Thumbnail render cancelled.');
+          }
 
           const baseVp = page.getViewport({ scale: 1 });
           const aspectRatio = baseVp.height / Math.max(1, baseVp.width);
           this.aspectRatioCache.set(clampedPage, aspectRatio);
 
-          const safeW = Math.max(96, Math.min(200, Math.round(targetWidth)));
+          const safeW = Math.max(88, Math.min(180, Math.round(targetWidth)));
           const scale = safeW / Math.max(1, baseVp.width);
           const viewport = page.getViewport({ scale });
 
-          const canvas = document.createElement('canvas');
+          canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.floor(viewport.width));
           canvas.height = Math.max(1, Math.floor(viewport.height));
 
           const ctx = canvas.getContext('2d', { alpha: false });
           if (!ctx) {
-            canvas.width = 0;
-            canvas.height = 0;
             throw new Error('Could not create thumbnail canvas context.');
           }
           ctx.fillStyle = '#FFFFFF';
@@ -386,23 +461,37 @@ export class EbookPdfManager {
             intent: 'display',
           }).promise;
 
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
-          canvas.width = 0;
-          canvas.height = 0;
-
-          if (this.destroyed) {
-            throw new Error('PDF manager destroyed.');
+          if (this.destroyed || myGen !== this.thumbGeneration) {
+            throw new Error('Thumbnail render cancelled.');
           }
 
-          this.thumbCache.set(clampedPage, dataUrl);
+          const thumbUrl = await this.encodeCanvasThumb(canvas);
+          canvas.width = 0;
+          canvas.height = 0;
+          canvas = null;
+
+          if (this.destroyed || myGen !== this.thumbGeneration) {
+            this.revokeThumbUrl(thumbUrl);
+            throw new Error('Thumbnail render cancelled.');
+          }
+
+          this.thumbCache.set(clampedPage, thumbUrl);
           this.thumbLru.push(clampedPage);
           while (this.thumbLru.length > this.profile.maxThumbnailCache) {
             const oldest = this.thumbLru.shift();
-            if (oldest !== undefined) this.thumbCache.delete(oldest);
+            if (oldest !== undefined) {
+              const oldUrl = this.thumbCache.get(oldest);
+              this.thumbCache.delete(oldest);
+              this.revokeThumbUrl(oldUrl);
+            }
           }
 
-          resolve(dataUrl);
+          resolve(thumbUrl);
         } catch (err) {
+          if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+          }
           reject(err);
         }
       };
@@ -415,12 +504,15 @@ export class EbookPdfManager {
     try {
       return await job;
     } finally {
-      this.thumbInFlight.delete(clampedPage);
+      if (this.thumbInFlight.get(clampedPage) === job) {
+        this.thumbInFlight.delete(clampedPage);
+      }
     }
   }
 
   async destroy(): Promise<void> {
     this.destroyed = true;
+    this.thumbGeneration += 1;
     this.inFlight.clear();
     this.thumbInFlight.clear();
     this.cache.forEach((entry) => {
@@ -429,6 +521,23 @@ export class EbookPdfManager {
     });
     this.cache.clear();
     this.lruKeys = [];
+    this.thumbCache.forEach((url) => {
+      if (url.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke error
+        }
+      }
+    });
+    this.thumbObjectUrls.forEach((url) => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore revoke error
+      }
+    });
+    this.thumbObjectUrls = [];
     this.thumbCache.clear();
     this.thumbLru = [];
     this.aspectRatioCache.clear();

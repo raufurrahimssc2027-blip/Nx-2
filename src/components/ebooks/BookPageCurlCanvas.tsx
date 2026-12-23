@@ -123,11 +123,11 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
   const [renderingInitial, setRenderingInitial] = useState(false);
 
   // Subtle debounced zoom value passed to PDF.js (instant CSS zoom while pinching -> sharp re-render on settle)
-  const [settledZoom, setSettledZoom] = useState<number>(() => Math.max(1, Math.min(3, zoom)));
+  const [settledZoom, setSettledZoom] = useState<number>(() => Math.max(1, Math.min(3.5, zoom)));
   useEffect(() => {
-    const target = Math.max(1, Math.min(3, Math.round(zoom * 10) / 10));
+    const target = Math.max(1, Math.min(3.5, Math.round(zoom * 10) / 10));
     if (Math.abs(target - settledZoom) < 0.05) return;
-    const timer = window.setTimeout(() => setSettledZoom(target), 160);
+    const timer = window.setTimeout(() => setSettledZoom(target), 140);
     return () => window.clearTimeout(timer);
   }, [zoom, settledZoom]);
 
@@ -211,10 +211,11 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
       const el = wrapperRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const padH = isFullscreen ? 14 : 24;
-      const padW = isFullscreen ? 16 : isDoublePage ? 44 : 24;
-      const availW = Math.max(220, rect.width - padW);
-      const availH = Math.max(260, rect.height - padH);
+      const padH = isFullscreen ? 20 : 28;
+      // Reserve space for horizontal page-stack shadow margins so canvas CSS width never exceeds wrapper
+      const padW = isFullscreen ? 46 : isDoublePage ? 68 : 48;
+      const availW = Math.max(200, rect.width - padW);
+      const availH = Math.max(240, rect.height - padH);
 
       const pageUnitsW = isDoublePage ? 2 : 1;
       let singleW: number;
@@ -295,10 +296,6 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
         ctx.fillStyle = 'rgba(244, 232, 204, 0.36)';
         ctx.fillRect(x, y, w, h);
         ctx.restore();
-      } else if (theme === 'dark') {
-        // Very subtle eye-comfort tint without washing out text sharpness
-        ctx.fillStyle = 'rgba(15, 20, 30, 0.05)';
-        ctx.fillRect(x, y, w, h);
       }
       void grain;
     },
@@ -371,20 +368,27 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
 
       const pw = stageDims.w;
       const ph = stageDims.h;
-      const padX = Math.max(22, Math.round(pw * 0.08));
-      const padY = Math.max(20, Math.round(ph * 0.05));
+      const padX = Math.max(18, Math.round(pw * 0.065));
+      const padY = Math.max(16, Math.round(ph * 0.04));
       const bookW = isDouble ? pw * 2 : pw;
       const stageW = bookW + padX * 2;
       const stageH = ph + padY * 2;
 
-      const reqW = Math.floor(stageW * dpr);
-      const reqH = Math.floor(stageH * dpr);
+      // Size backing store natively for BOTH devicePixelRatio AND settled zoom so zoomed text never blurs
+      const targetScale = dpr * Math.max(1, propsRef.current.settledZoom);
+      const maxScaleByArea = Math.sqrt(
+        pdfManager.profile.maxCanvasArea / Math.max(1, stageW * stageH)
+      );
+      const renderScale = Math.max(1, Math.min(targetScale, maxScaleByArea));
+
+      const reqW = Math.max(1, Math.floor(stageW * renderScale));
+      const reqH = Math.max(1, Math.floor(stageH * renderScale));
       if (canvas.width !== reqW || canvas.height !== reqH) {
         canvas.width = reqW;
         canvas.height = reqH;
       }
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.clearRect(0, 0, stageW, stageH);
@@ -658,9 +662,6 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
                 ctx.fillStyle = 'rgba(244, 232, 204, 0.5)';
                 ctx.fillRect(dx, dy, sliceW, dh);
                 ctx.restore();
-              } else if (theme === 'dark') {
-                ctx.fillStyle = 'rgba(20, 22, 28, 0.08)';
-                ctx.fillRect(dx, dy, sliceW, dh);
               }
 
               // Realistic curvature lighting (specular highlight on crest, gentle shadow near spine)
@@ -798,9 +799,6 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
             ctx.fillStyle = 'rgba(244,232,204,0.52)';
             ctx.fillRect(dx, py, dw, ph);
             ctx.restore();
-          } else if (theme === 'dark') {
-            ctx.fillStyle = 'rgba(20,22,28,0.10)';
-            ctx.fillRect(dx, py, dw, ph);
           }
           if (d > -20) {
             ctx.fillStyle = `rgba(15,23,42,${((1 + d / 20) * 0.14 * curvePower).toFixed(3)})`;
@@ -996,12 +994,12 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
     };
   }, [pdfManager, currentPage, totalPages, stageDims.w, settledZoom, isDoublePage, drawFrame]);
 
-  // Redraw cleanly on theme or dimension change while idle
+  // Redraw cleanly on theme, zoom settle, or dimension change while idle
   useEffect(() => {
     if (!animStateRef.current.active && !animStateRef.current.dragging) {
       drawFrame();
     }
-  }, [visualTheme, stageDims.w, stageDims.h, isDoublePage, drawFrame]);
+  }, [visualTheme, stageDims.w, stageDims.h, settledZoom, isDoublePage, drawFrame]);
 
   useEffect(() => {
     return () => {
@@ -1194,7 +1192,18 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
     });
   };
 
+  const releasePointerSafely = (el: HTMLDivElement, pointerId: number) => {
+    try {
+      if (el.hasPointerCapture?.(pointerId)) {
+        el.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+  };
+
   const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    releasePointerSafely(e.currentTarget, e.pointerId);
     const ds = dragStartRef.current;
     if (!ds || ds.id !== e.pointerId) return;
     dragStartRef.current = null;
@@ -1232,10 +1241,19 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
     });
   };
 
+  const handleLostPointerCapture = () => {
+    dragStartRef.current = null;
+    if (animStateRef.current.dragging) {
+      animStateRef.current.dragging = false;
+      animStateRef.current.progress = 0;
+      drawFrame({ direction: animStateRef.current.direction, progress: 0, cornerBias: 0, turning: false });
+    }
+  };
+
   const isDouble = isDoublePage && totalPages > 1;
   const bookW = isDouble ? stageDims.w * 2 : stageDims.w;
-  const padX = Math.max(22, Math.round(stageDims.w * 0.08));
-  const padY = Math.max(20, Math.round(stageDims.h * 0.05));
+  const padX = Math.max(18, Math.round(stageDims.w * 0.065));
+  const padY = Math.max(16, Math.round(stageDims.h * 0.04));
 
   return (
     <div
@@ -1244,6 +1262,7 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={finishDrag}
       onPointerCancel={finishDrag}
+      onLostPointerCapture={handleLostPointerCapture}
       style={{ touchAction: zoom > 1.04 ? 'none' : fitMode === 'width' ? 'pan-y' : 'none' }}
       className="relative w-full h-full flex items-center justify-center select-none overflow-visible"
     >
@@ -1253,7 +1272,7 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
           width: `${bookW + padX * 2}px`,
           height: `${stageDims.h + padY * 2}px`,
         }}
-        className="block pointer-events-none"
+        className="block max-w-none shrink-0 pointer-events-none"
       />
       {renderingInitial && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">

@@ -68,7 +68,7 @@ const ScrollPageItem: React.FC<ScrollPageItemProps> = ({
 
     let cancelled = false;
     void pdfManager
-      .renderPage(pageNumber, pageWidth, Math.min(3.0, Math.max(1, settledZoom)))
+      .renderPage(pageNumber, pageWidth, Math.min(3.5, Math.max(1, settledZoom)))
       .then((rendered) => {
         if (cancelled || !canvasRef.current) return;
         setRatio(rendered.aspectRatio);
@@ -117,13 +117,7 @@ const ScrollPageItem: React.FC<ScrollPageItemProps> = ({
       {drawn && isPaper && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[#F4E8CC]/40 mix-blend-multiply"
-        />
-      )}
-      {drawn && isDark && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[#14161C]/10"
+          className="pointer-events-none absolute inset-0 bg-[#F4E8CC]/36 mix-blend-multiply"
         />
       )}
       {!drawn && (
@@ -158,7 +152,7 @@ export const ScrollPdfReader: React.FC<ScrollPdfReaderProps> = ({
 }) => {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [baseWidth, setBaseWidth] = useState(360);
-  const [settledZoom, setSettledZoom] = useState(() => Math.max(1, Math.min(3, zoom)));
+  const [settledZoom, setSettledZoom] = useState(() => Math.max(1, Math.min(3.5, zoom)));
   const restoredRef = useRef(false);
   const lastReportedPageRef = useRef(initialPage);
   const scrollTimerRef = useRef<number | null>(null);
@@ -166,7 +160,7 @@ export const ScrollPdfReader: React.FC<ScrollPdfReaderProps> = ({
   const visualTheme: FlipbookVisualTheme = readerTheme || (isDark ? 'dark' : 'light');
 
   useEffect(() => {
-    const target = Math.max(1, Math.min(3, Math.round(zoom * 10) / 10));
+    const target = Math.max(1, Math.min(3.5, Math.round(zoom * 10) / 10));
     if (Math.abs(target - settledZoom) < 0.05) return;
     const t = window.setTimeout(() => setSettledZoom(target), 160);
     return () => window.clearTimeout(t);
@@ -199,7 +193,10 @@ export const ScrollPdfReader: React.FC<ScrollPdfReaderProps> = ({
       const clamped = Math.max(1, Math.min(totalPages, Math.floor(page)));
       const target = container.querySelector<HTMLElement>(`[data-pdf-page="${clamped}"]`);
       if (target) {
-        target.scrollIntoView({ behavior: 'auto', block: 'start' });
+        // Scroll ONLY the reader container — never call scrollIntoView() inside a fixed/fullscreen reader
+        const targetRect = target.getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+        container.scrollTop = Math.max(0, container.scrollTop + (targetRect.top - containerRect.top) - 12);
         lastReportedPageRef.current = clamped;
       }
     },

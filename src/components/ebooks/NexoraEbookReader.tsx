@@ -236,7 +236,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(startInitialPage);
   const [zoom, setZoom] = useState<number>(() => {
     const z = initialProgress?.lastZoom;
-    if (typeof z === 'number' && z >= 0.75 && z <= 3.0) return Math.round(z * 100) / 100;
+    if (typeof z === 'number' && z >= 0.75 && z <= 3.5) return Math.round(z * 100) / 100;
     return 1;
   });
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -258,6 +258,9 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
   // Close open reader panels on Android/hardware Back before leaving the book
   useEffect(() => {
     if (!thumbnailsOpen && !settingsOpen) return;
+    // Always clear any interrupted gesture flags whenever an overlay opens
+    pinchRef.current.active = false;
+    panDragRef.current.active = false;
     return pushBackHandler(() => {
       if (thumbnailsOpen) {
         setThumbnailsOpen(false);
@@ -374,16 +377,29 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
     return () => window.clearTimeout(timer);
   }, [embedViewerUrl, embedViewerLoading]);
 
+  const [canSwitchToDriveView, setCanSwitchToDriveView] = useState(false);
+
   const activateManualEmbedFallback = useCallback(() => {
     const url = fallbackEmbedUrlRef.current;
     if (!url || isPreviewMode) return;
     abortControllerRef.current?.abort();
+    setThumbnailsOpen(false);
+    setSettingsOpen(false);
     setEmbedViewerUrl(url);
     setEmbedViewerLoading(true);
     setLoadingPdf(false);
     setLoadError(null);
     setShowSlowFallbackBtn(false);
   }, [isPreviewMode]);
+
+  const switchBackToPdfReader = useCallback(() => {
+    setEmbedViewerUrl(null);
+    setEmbedViewerLoading(false);
+    setSettingsOpen(false);
+    if (!pdfManagerRef.current && !loadingPdf) {
+      setLoadError(null);
+    }
+  }, [loadingPdf]);
 
   // Load original PDF bytes (IndexedDB cache -> Firebase-free Drive relay with live progress).
   // No premature 8s timeout! Only falls back automatically on Google Docs/Slides or stream failures.
@@ -423,6 +439,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
         })
       : { embedUrl: '', isGoogleService: false, serviceType: 'other' as const };
     fallbackEmbedUrlRef.current = initialSlideEmbed.embedUrl || '';
+    setCanSwitchToDriveView(Boolean(!sourceSnapshot.previewMode && initialSlideEmbed.embedUrl));
 
     setLoadingPdf(true);
     setDownloadProgress({ loaded: 0, total: null });
@@ -446,6 +463,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
           }).embedUrl;
       if (!resolvedEmbed) return false;
       fallbackEmbedUrlRef.current = resolvedEmbed;
+      setCanSwitchToDriveView(true);
       setIsCachedLocally(false);
       setEmbedViewerUrl(resolvedEmbed);
       setEmbedViewerLoading(true);
@@ -870,7 +888,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
   };
 
   const updateZoom = (nextZoom: number) => {
-    const clamped = Math.max(0.75, Math.min(3.0, Math.round(nextZoom * 20) / 20));
+    const clamped = Math.max(0.75, Math.min(3.5, Math.round(nextZoom * 20) / 20));
     setZoom(clamped);
     if (clamped <= 1.02) setPan({ x: 0, y: 0 });
     scheduleProgressSave();
@@ -970,7 +988,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
       const dist = Math.hypot(dx, dy);
       if (pinchRef.current.startDist > 10) {
         const nextZoom = pinchRef.current.startZoom * (dist / pinchRef.current.startDist);
-        setZoom(Math.max(0.75, Math.min(3.0, Math.round(nextZoom * 100) / 100)));
+        setZoom(Math.max(0.75, Math.min(3.5, Math.round(nextZoom * 100) / 100)));
       }
       return;
     }
@@ -1052,14 +1070,17 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
           : 'h-[80dvh] sm:h-[84dvh] min-h-[540px] rounded-2xl border'
       } ${rootBg}`}
     >
-      {/* Clean Reader Header (kept above stage overlays so top controls never freeze or get blocked) */}
-      <header className={`relative z-40 flex items-center justify-between gap-1.5 px-2.5 sm:px-4 h-14 shrink-0 border-b ${chromeBg}`}>
+      {/* Clean Reader Header (strictly above stage overlays so top controls never freeze or get blocked) */}
+      <header className={`relative z-50 flex items-center justify-between gap-1.5 px-2.5 sm:px-4 h-14 shrink-0 border-b pointer-events-auto ${chromeBg}`}>
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <button
             type="button"
-            onClick={handleExit}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleExit();
+            }}
             aria-label={language === 'bn' ? 'ফিরে যান' : 'Back'}
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer ${btnHover}`}
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors cursor-pointer touch-manipulation ${btnHover}`}
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -1083,13 +1104,16 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
             <button
               type="button"
               disabled={loadingPdf || Boolean(loadError) || !pdfManager}
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
+                pinchRef.current.active = false;
+                panDragRef.current.active = false;
                 setSettingsOpen(false);
                 setThumbnailsOpen((v) => !v);
               }}
               aria-label={language === 'bn' ? 'পৃষ্ঠার থাম্বনেইল' : 'Page thumbnails'}
               title={language === 'bn' ? 'সব পৃষ্ঠা' : 'Page thumbnails'}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer disabled:opacity-40 ${
+              className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer touch-manipulation disabled:opacity-40 ${
                 thumbnailsOpen ? (isDark ? 'bg-white/[0.12] text-white' : 'bg-black/[0.08]') : btnHover
               }`}
             >
@@ -1101,10 +1125,13 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
             <button
               type="button"
               disabled={downloadingOriginal || loadingPdf}
-              onClick={() => void handleDownloadOriginalPdf()}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleDownloadOriginalPdf();
+              }}
               aria-label={language === 'bn' ? 'মূল PDF ডাউনলোড' : 'Download original PDF'}
               title={language === 'bn' ? 'মূল PDF ডাউনলোড' : 'Download original PDF'}
-              className={`hidden sm:flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer disabled:opacity-40 ${btnHover}`}
+              className={`hidden sm:flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer touch-manipulation disabled:opacity-40 ${btnHover}`}
             >
               {downloadingOriginal ? (
                 <Loader2 className="h-[18px] w-[18px] animate-spin" />
@@ -1118,10 +1145,13 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
             <button
               type="button"
               disabled={bookmarkBusy || loadingPdf || Boolean(loadError)}
-              onClick={() => void handleToggleBookmark()}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleToggleBookmark();
+              }}
               aria-label={currentBookmark ? 'Remove bookmark' : 'Bookmark page'}
               title={currentBookmark ? 'Remove bookmark' : 'Bookmark page'}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer disabled:opacity-40 ${
+              className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer touch-manipulation disabled:opacity-40 ${
                 currentBookmark
                   ? isDark
                     ? 'bg-violet-500/20 text-violet-300'
@@ -1135,22 +1165,28 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
 
           <button
             type="button"
-            onClick={toggleFullscreen}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleFullscreen();
+            }}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
             title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-            className={`hidden sm:flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer ${btnHover}`}
+            className={`hidden sm:flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer touch-manipulation ${btnHover}`}
           >
             {isFullscreen ? <Minimize2 className="h-[18px] w-[18px]" /> : <Maximize2 className="h-[18px] w-[18px]" />}
           </button>
 
           <button
             type="button"
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
+              pinchRef.current.active = false;
+              panDragRef.current.active = false;
               setThumbnailsOpen(false);
               setSettingsOpen((prev) => !prev);
             }}
             aria-label={language === 'bn' ? 'রিডার সেটিংস' : 'Reader settings'}
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer touch-manipulation ${
               settingsOpen ? (isDark ? 'bg-white/[0.12] text-white' : 'bg-black/[0.08]') : btnHover
             }`}
           >
@@ -1159,16 +1195,19 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
         </div>
       </header>
 
-      {/* Main Reading Stage */}
-      <div
-        ref={stageRef}
-        onTouchStart={handleStageTouchStart}
-        onTouchMove={handleStageTouchMove}
-        onTouchEnd={handleStageTouchEnd}
-        className={`relative flex-1 min-h-0 flex items-center justify-center ${
-          readingMode === 'book' && fitMode === 'width' ? 'overflow-y-auto overflow-x-hidden items-start' : 'overflow-hidden'
-        } ${isDark ? 'bg-[#101115]' : isPaper ? 'bg-[#EFE6D2]' : 'bg-[#ECEEF2]'}`}
-      >
+      {/* Non-scrolling overlay host keeps Thumbnails & Settings pinned and immune to stage scroll/transform */}
+      <div className="relative flex-1 min-h-0 overflow-hidden">
+        {/* Main Reading Stage */}
+        <div
+          ref={stageRef}
+          onTouchStart={handleStageTouchStart}
+          onTouchMove={handleStageTouchMove}
+          onTouchEnd={handleStageTouchEnd}
+          onTouchCancel={handleStageTouchEnd}
+          className={`relative w-full h-full flex items-center justify-center ${
+            readingMode === 'book' && fitMode === 'width' ? 'overflow-y-auto overflow-x-hidden items-start' : 'overflow-hidden'
+          } ${isDark ? 'bg-[#101115]' : isPaper ? 'bg-[#EFE6D2]' : 'bg-[#ECEEF2]'}`}
+        >
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 ${
@@ -1318,8 +1357,9 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
             />
           </div>
         )}
+        </div>
 
-        {/* Lazy-loaded Page Thumbnails Drawer */}
+        {/* Lazy-loaded Page Thumbnails Drawer (sibling overlay pinned to visible viewport) */}
         <EbookThumbnailsDrawer
           open={thumbnailsOpen}
           pdfManager={pdfManager}
@@ -1594,8 +1634,41 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                 </>
               )}
 
-              {/* Actions: Fullscreen & Download Original PDF */}
+              {/* Actions: Original Drive View (full books only), Fullscreen & Download Original PDF */}
               <div className="space-y-2">
+                {!isPreviewMode && canSwitchToDriveView && (!isEmbedMode || Boolean(pdfManager)) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isEmbedMode && pdfManager) {
+                        switchBackToPdfReader();
+                      } else {
+                        activateManualEmbedFallback();
+                      }
+                    }}
+                    className={`w-full min-h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer border ${
+                      isEmbedMode
+                        ? isDark
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : isDark
+                        ? 'bg-white/[0.07] border-white/15 hover:bg-white/[0.12] text-zinc-100'
+                        : 'bg-white border-black/10 hover:bg-zinc-50 text-zinc-800'
+                    }`}
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    <span>
+                      {isEmbedMode
+                        ? language === 'bn'
+                          ? 'ফ্লিপবুক রিডারে ফিরুন'
+                          : 'Switch to Flipbook Reader'
+                        : language === 'bn'
+                        ? 'ডাইরেক্ট Drive কোয়ালিটিতে পড়ুন'
+                        : 'Original Drive Quality View'}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {

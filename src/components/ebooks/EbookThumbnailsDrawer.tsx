@@ -17,6 +17,7 @@ interface EbookThumbnailsDrawerProps {
 
 interface ThumbnailTileProps {
   pdfManager: EbookPdfManager;
+  scrollRootRef: React.RefObject<HTMLDivElement | null>;
   pageNumber: number;
   isActive: boolean;
   isBookmarked: boolean;
@@ -26,6 +27,7 @@ interface ThumbnailTileProps {
 
 const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
   pdfManager,
+  scrollRootRef,
   pageNumber,
   isActive,
   isBookmarked,
@@ -33,7 +35,7 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
   onClick,
 }) => {
   const tileRef = useRef<HTMLButtonElement | null>(null);
-  const [visible, setVisible] = useState(pageNumber <= 12 || isActive);
+  const [visible, setVisible] = useState(isActive || pageNumber <= 6);
   const [src, setSrc] = useState<string | null>(() => pdfManager.getCachedThumbnail(pageNumber));
 
   useEffect(() => {
@@ -47,17 +49,17 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
           observer.disconnect();
         }
       },
-      { rootMargin: '120px 0px' }
+      { root: scrollRootRef.current || null, rootMargin: '80px 0px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible]);
+  }, [visible, scrollRootRef]);
 
   useEffect(() => {
     if (!visible || src) return;
     let cancelled = false;
     void pdfManager
-      .renderThumbnail(pageNumber, 140)
+      .renderThumbnail(pageNumber, 128)
       .then((url) => {
         if (!cancelled) setSrc(url);
       })
@@ -142,15 +144,31 @@ export const EbookThumbnailsDrawer: React.FC<EbookThumbnailsDrawerProps> = ({
   const scrollerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!open || !scrollerRef.current) return;
+    if (!open) {
+      pdfManager?.cancelPendingThumbnails();
+      return;
+    }
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
     const t = window.setTimeout(() => {
-      const target = scrollerRef.current?.querySelector<HTMLElement>(
-        `[data-thumb-page="${currentPage}"]`
-      );
-      target?.scrollIntoView({ behavior: 'auto', block: 'center' });
-    }, 60);
-    return () => window.clearTimeout(t);
-  }, [open, currentPage]);
+      const target = scroller.querySelector<HTMLElement>(`[data-thumb-page="${currentPage}"]`);
+      if (target) {
+        // Scroll ONLY the drawer container — never call scrollIntoView() which can shift fixed/outer viewports
+        const desiredTop =
+          target.offsetTop - Math.max(0, (scroller.clientHeight - target.offsetHeight) / 2);
+        scroller.scrollTop = Math.max(0, desiredTop);
+      }
+    }, 40);
+    return () => {
+      window.clearTimeout(t);
+    };
+  }, [open, currentPage, pdfManager]);
+
+  useEffect(() => {
+    return () => {
+      pdfManager?.cancelPendingThumbnails();
+    };
+  }, [pdfManager]);
 
   if (!open || !pdfManager) return null;
 
@@ -206,11 +224,13 @@ export const EbookThumbnailsDrawer: React.FC<EbookThumbnailsDrawerProps> = ({
             <ThumbnailTile
               key={pageNum}
               pdfManager={pdfManager}
+              scrollRootRef={scrollerRef}
               pageNumber={pageNum}
               isActive={pageNum === currentPage}
               isBookmarked={bookmarkedPages.has(pageNum)}
               isDark={isDark}
               onClick={() => {
+                pdfManager.cancelPendingThumbnails();
                 onSelectPage(pageNum);
                 onClose();
               }}
