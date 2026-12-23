@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>Nexora</title>
+    <meta name="description" content="Nexora Education - Premium modern educational web application for students with video learning, slide documents, live classes, and performance tracking." />
+    <meta property="og:title" content="Nexora" />
+    <meta property="og:description" content="Nexora Education - Premium modern educational web application for students with video learning, slide documents, live classes, and performance tracking." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://www.nexora.education.com" />
+    <link rel="canonical" href="https://www.nexora.education.com" />
+    <meta name="theme-color" content="#2563EB" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://drive.google.com" crossorigin>
+    <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
+    <link rel="preconnect" href="https://images.unsplash.com" crossorigin>
+    <link rel="dns-prefetch" href="https://drive.google.com">
+    <link rel="dns-prefetch" href="https://lh3.googleusercontent.com">
+    <link rel="dns-prefetch" href="https://images.unsplash.com">
+    <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <script>
+      (function() {
+        try {
+          var saved = localStorage.getItem('nexora_theme');
+          var isDark = false;
+          if (saved === 'dark') {
+            isDark = true;
+          } else if (saved === 'system' || !saved) {
+            isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          }
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+            // Use a small delay for theme-color to ensure head is ready
+            setTimeout(function() {
+              var meta = document.querySelector('meta[name="theme-color"]');
+              if (meta) meta.setAttribute('content', '#060A12');
+            }, 0);
+          } else {
+            document.documentElement.classList.remove('dark');
+            setTimeout(function() {
+              var meta = document.querySelector('meta[name="theme-color"]');
+              if (meta) meta.setAttribute('content', '#F6F8FC');
+            }, 0);
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="antialiased selection:bg-blue-600 selection:text-white transition-colors duration-200 select-none" oncontextmenu="return false;">
+    <div id="root" class="select-none"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

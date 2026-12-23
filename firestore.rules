@@ -1,0 +1,1566 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global deny by default catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- HELPER FUNCTIONS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+        request.auth.token != null &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        (
+          ('email_verified' in request.auth.token && request.auth.token.email_verified == true) ||
+          (
+            'firebase' in request.auth.token &&
+            request.auth.token.firebase is map &&
+            'sign_in_provider' in request.auth.token.firebase &&
+            request.auth.token.firebase.sign_in_provider == 'google.com'
+          )
+        );
+    }
+
+    function isValidDelegatedAdminData(data) {
+      return data is map &&
+        'active' in data && data.active == true &&
+        'role' in data && data.role == 'admin' &&
+        'grantedBy' in data && data.grantedBy is string &&
+        data.grantedBy.lower() == 'raufurrahimssc2027@gmail.com';
+    }
+
+    function isAuthorizedDelegatedAdmin() {
+      return hasVerifiedEmail() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        isValidDelegatedAdminData(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data);
+    }
+
+    function isActiveUploaderData(data) {
+      return data is map &&
+        'active' in data && data.active == true &&
+        'role' in data && data.role == 'uploader';
+    }
+
+    function isActiveUploader() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/uploaders/$(request.auth.uid)) &&
+        isActiveUploaderData(get(/databases/$(database)/documents/uploaders/$(request.auth.uid)).data);
+    }
+
+    function isSuperAdmin() {
+      return hasVerifiedEmail() &&
+        request.auth.token.email.lower() == 'raufurrahimssc2027@gmail.com';
+    }
+
+    function isBootstrappedAdmin() {
+      return hasVerifiedEmail() &&
+        request.auth.token.email.lower() == 'eduvexeducation01@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || isBootstrappedAdmin() || isAuthorizedDelegatedAdmin();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isFreeActiveCombo(comboId) {
+      return isValidId(comboId) &&
+        exists(/databases/$(database)/documents/comboCourses/$(comboId)) &&
+        get(/databases/$(database)/documents/comboCourses/$(comboId)).data.isActive == true &&
+        get(/databases/$(database)/documents/comboCourses/$(comboId)).data.sellingPrice == 0;
+    }
+
+    // --- USERS COLLECTION ---
+    match /users/{userId} {
+      function isOwner(uid) {
+        return isSignedIn() && request.auth.uid == uid;
+      }
+
+      function isValidUserProfileSelfUpdate(data, existing, uid) {
+        let changed = data.diff(existing).affectedKeys();
+        return (
+          (!('name' in changed) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 120)) &&
+          (!('fullName' in changed) || (data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120)) &&
+          (!('displayName' in changed) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120)) &&
+          (!('nameSource' in changed) || (data.nameSource is string && data.nameSource in ['custom', 'google', 'placeholder'])) &&
+          (!('phoneNumber' in changed) || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
+          (!('phone' in changed) || (data.phone is string && data.phone.size() <= 30)) &&
+          (!('institution' in changed) || (data.institution is string && data.institution.size() <= 160)) &&
+          (!('academicLevel' in changed) || (data.academicLevel is string && data.academicLevel.size() <= 80)) &&
+          (!('bio' in changed) || (data.bio is string && data.bio.size() <= 500)) &&
+          (!('photoURL' in changed) || (data.photoURL is string && data.photoURL.size() <= 2048)) &&
+          (!('avatarUrl' in changed) || (data.avatarUrl is string && data.avatarUrl.size() <= 2048)) &&
+          (!('avatarStoragePath' in changed) || (
+            data.avatarStoragePath is string &&
+            data.avatarStoragePath.size() <= 512 &&
+            (data.avatarStoragePath == '' || data.avatarStoragePath.matches('^users/' + uid + '/.*'))
+          )) &&
+          (!('avatarSource' in changed) || (data.avatarSource is string && data.avatarSource in ['custom', 'removed', 'google'])) &&
+          (
+            !('email' in changed) ||
+            !('email' in existing) ||
+            existing.email == '' ||
+            (
+              data.email is string &&
+              request.auth.token != null &&
+              'email' in request.auth.token &&
+              data.email.lower() == request.auth.token.email.lower()
+            )
+          )
+        );
+      }
+
+      allow read: if isSignedIn() && (isOwner(userId) || resource.data.role == 'student' || !('role' in resource.data) || isAdmin());
+      allow create: if isSignedIn() && isOwner(userId) && (
+        isSuperAdmin() ||
+        isAdmin() ||
+        (
+          request.resource.data.uid == userId &&
+          (!('role' in request.resource.data) || request.resource.data.role == 'student') &&
+          (!('adminRole' in request.resource.data)) &&
+          (!('isAdmin' in request.resource.data)) &&
+          (!('enrolledCourseIds' in request.resource.data) || request.resource.data.enrolledCourseIds.size() == 0) &&
+          (!('walletBalance' in request.resource.data) || request.resource.data.walletBalance == 0) &&
+          (!('balance' in request.resource.data) || request.resource.data.balance == 0) &&
+          (!('totalEarnings' in request.resource.data) || request.resource.data.totalEarnings == 0) &&
+          (!('pendingEarnings' in request.resource.data) || request.resource.data.pendingEarnings == 0) &&
+          (!('withdrawnEarnings' in request.resource.data) || request.resource.data.withdrawnEarnings == 0) &&
+          (!('referredBy' in request.resource.data) || request.resource.data.referredBy != userId)
+        )
+      );
+      allow update: if isSignedIn() && (
+        isSuperAdmin() ||
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          request.resource.data.uid == userId &&
+          (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid) &&
+          (
+            !('role' in request.resource.data) ||
+            request.resource.data.role == 'student' ||
+            (('role' in resource.data) && request.resource.data.role == resource.data.role)
+          ) &&
+          (!('adminRole' in request.resource.data) || (('adminRole' in resource.data) && request.resource.data.adminRole == resource.data.adminRole)) &&
+          (!('isAdmin' in request.resource.data) || (('isAdmin' in resource.data) && request.resource.data.isAdmin == resource.data.isAdmin)) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'fullName', 'displayName', 'nameSource',
+            'email', 'photoURL', 'avatarUrl', 'avatarStoragePath', 'avatarSource',
+            'preferredLanguage', 'preferredTheme',
+            'dailyGoalHours', 'totalStudySeconds', 'completedClassIds', 'completedSlideIds',
+            'streak', 'currentStreak', 'longestStreak', 'updatedAt', 'fcmToken', 'fcmTokens', 'lastNotificationTokenUpdate',
+            'notificationsEnabled', 'streakNotifEnabled', 'streakReminderTime', 'timezone', 'notificationsLastReadAt',
+            'phone', 'phoneNumber', 'institution', 'academicLevel', 'bio',
+            'referralCode', 'accountNumber',
+            'joinedDate', 'createdAt', 'lastLoginAt', 'lastActiveDate',
+            'pendingReferralCode', 'pendingReferralCourseId', 'pendingReferralStatus',
+            'pendingReferralDiscountRate', 'pendingReferralDiscountType', 'pendingReferralDiscountAmount',
+            'pendingReferralAppliedAt'
+          ]) &&
+          isValidUserProfileSelfUpdate(request.resource.data, resource.data, userId)
+        )
+      );
+      allow delete: if isSuperAdmin();
+
+      match /private/{docId} {
+        allow read, write: if isSignedIn() && (isAdmin() || isOwner(userId));
+      }
+
+      match /progress/{progressId} {
+        allow read, write: if isSignedIn() && (isAdmin() || isOwner(userId));
+      }
+
+      match /sessions/{sessionId} {
+        allow read, write: if isSignedIn() && (isAdmin() || isOwner(userId));
+      }
+
+      match /notificationStates/{notifId} {
+        function isValidNotificationState(data) {
+          return data.keys().hasAll(['isRead', 'readAt']) &&
+            data.keys().hasOnly(['id', 'notificationId', 'isRead', 'readAt', 'updatedAt']) &&
+            data.isRead is bool &&
+            (data.readAt is timestamp || (data.readAt is string && data.readAt.size() <= 64)) &&
+            (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+            (!('notificationId' in data) || (data.notificationId is string && data.notificationId.size() <= 128)) &&
+            (!('updatedAt' in data) || data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 64));
+        }
+
+        allow read: if isSignedIn() && (isAdmin() || isOwner(userId));
+        allow create, update: if isSignedIn() && (isAdmin() || (isOwner(userId) && isValidId(notifId) && isValidNotificationState(request.resource.data)));
+        allow delete: if isSignedIn() && (isAdmin() || isOwner(userId));
+      }
+    }
+
+    // --- ADMINS COLLECTION ---
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && (
+        request.auth.uid == adminId ||
+        (
+          hasVerifiedEmail() &&
+          resource != null &&
+          'email' in resource.data &&
+          resource.data.email is string &&
+          resource.data.email.lower() == request.auth.token.email.lower()
+        ) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        (hasVerifiedEmail() && resource.data.email == request.auth.token.email.lower()) ||
+        isAdmin()
+      );
+      allow create: if isValidId(adminId) && (
+        (
+          isSuperAdmin() && (
+            ('email' in request.resource.data && request.resource.data.email == 'raufurrahimssc2027@gmail.com' && request.resource.data.role == 'super_admin') ||
+            ('role' in request.resource.data && request.resource.data.role == 'admin' && 'grantedBy' in request.resource.data && request.resource.data.grantedBy == 'raufurrahimssc2027@gmail.com')
+          )
+        ) || (
+          hasVerifiedEmail() &&
+          request.auth.uid == adminId &&
+          !exists(/databases/$(database)/documents/admins/$(adminId)) &&
+          request.resource.data.keys().hasAll(['id', 'uid', 'email', 'role', 'grantedBy', 'active', 'inviteDocId']) &&
+          request.resource.data.keys().hasOnly([
+            'id', 'uid', 'email', 'name', 'photoURL', 'role', 'grantedBy', 'active', 'inviteDocId', 'createdAt', 'createdBy', 'updatedAt'
+          ]) &&
+          request.resource.data.id == request.auth.uid &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.email == request.auth.token.email.lower() &&
+          request.resource.data.role == 'admin' &&
+          request.resource.data.active == true &&
+          request.resource.data.grantedBy == 'raufurrahimssc2027@gmail.com' &&
+          isValidId(request.resource.data.inviteDocId) &&
+          exists(/databases/$(database)/documents/admins/$(request.resource.data.inviteDocId)) &&
+          isValidDelegatedAdminData(get(/databases/$(database)/documents/admins/$(request.resource.data.inviteDocId)).data) &&
+          'email' in get(/databases/$(database)/documents/admins/$(request.resource.data.inviteDocId)).data &&
+          get(/databases/$(database)/documents/admins/$(request.resource.data.inviteDocId)).data.email is string &&
+          get(/databases/$(database)/documents/admins/$(request.resource.data.inviteDocId)).data.email.lower() == request.auth.token.email.lower()
+        )
+      );
+      allow update: if isSuperAdmin() && (
+        ('email' in request.resource.data && request.resource.data.email == 'raufurrahimssc2027@gmail.com' && request.resource.data.role == 'super_admin') ||
+        ('role' in request.resource.data && request.resource.data.role == 'admin' && 'grantedBy' in request.resource.data && request.resource.data.grantedBy == 'raufurrahimssc2027@gmail.com')
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /adminSecurity/{docId} {
+      allow read, write: if false;
+    }
+
+    // --- SETTINGS & SYSTEM ---
+    match /settings/{settingId} {
+      allow read: if settingId == 'enrollmentContact' || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /ai_config/{docId} {
+      function isValidAiConfig(data) {
+        return data.keys().hasAll(['enabled', 'model', 'dailyLimit', 'updatedAt', 'updatedBy']) &&
+          data.keys().hasOnly(['enabled', 'model', 'dailyLimit', 'updatedAt', 'updatedBy']) &&
+          data.enabled is bool &&
+          data.model is string && (data.model == 'gemini-4-hydrogen' || data.model == 'gemini-3.1-flash-lite') &&
+          data.dailyLimit is int && data.dailyLimit >= 1 && data.dailyLimit <= 1000 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+          data.updatedBy is string && data.updatedBy.size() > 0 && data.updatedBy.size() <= 160;
+      }
+
+      allow read: if docId == 'global' || isAdmin();
+      allow create, update: if docId == 'global' && isAdmin() && isValidAiConfig(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /adminActivity/{activityId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // --- COURSE ACCESS & ENROLLMENTS ---
+    match /courseAccess/{accessId} {
+      allow read: if isSignedIn() && (
+        isSuperAdmin() ||
+        (isAdmin() && resource.data.grantedByUid == request.auth.uid) ||
+        resource.data.studentUid == request.auth.uid ||
+        (resource.data.userId != null && resource.data.userId == request.auth.uid) ||
+        (resource.data.referrerUid != null && resource.data.referrerUid == request.auth.uid)
+      );
+      allow create: if isSignedIn() && (
+        isSuperAdmin() ||
+        (
+          isAdmin() &&
+          request.resource.data.grantedByUid is string &&
+          request.resource.data.grantedByUid == request.auth.uid
+        ) ||
+        (
+          request.resource.data.keys().hasAll(['studentUid', 'courseId', 'status']) &&
+          request.resource.data.studentUid is string && request.resource.data.studentUid.size() <= 128 &&
+          request.resource.data.courseId is string && request.resource.data.courseId.size() <= 128 &&
+          request.resource.data.status == 'pending' &&
+          (request.resource.data.studentUid == request.auth.uid || request.resource.data.userId == request.auth.uid)
+        ) ||
+        (
+          request.resource.data.keys().hasAll(['studentUid', 'courseId', 'status', 'comboId', 'amountPaid']) &&
+          request.resource.data.studentUid == request.auth.uid &&
+          request.resource.data.courseId is string && request.resource.data.courseId.size() <= 128 &&
+          request.resource.data.status == 'active' &&
+          request.resource.data.amountPaid == 0 &&
+          isFreeActiveCombo(request.resource.data.comboId) &&
+          request.resource.data.courseId in get(/databases/$(database)/documents/comboCourses/$(request.resource.data.comboId)).data.courseIds
+        )
+      );
+      allow update: if isSuperAdmin() || (
+        isAdmin() &&
+        'grantedByUid' in resource.data &&
+        resource.data.grantedByUid == request.auth.uid &&
+        request.resource.data.grantedByUid == request.auth.uid
+      );
+      allow delete: if isSuperAdmin() || (
+        isAdmin() &&
+        'grantedByUid' in resource.data &&
+        resource.data.grantedByUid == request.auth.uid
+      );
+    }
+
+    match /enrollments/{enrollmentId} {
+      allow read: if isSignedIn() && (
+        isSuperAdmin() ||
+        (isAdmin() && resource.data.grantedByUid == request.auth.uid) ||
+        resource.data.studentUid == request.auth.uid ||
+        (resource.data.userId != null && resource.data.userId == request.auth.uid) ||
+        (resource.data.referrerUid != null && resource.data.referrerUid == request.auth.uid)
+      );
+      allow create: if isSignedIn() && (
+        isSuperAdmin() ||
+        (
+          isAdmin() &&
+          request.resource.data.grantedByUid is string &&
+          request.resource.data.grantedByUid == request.auth.uid
+        ) ||
+        (
+          request.resource.data.keys().hasAll(['studentUid', 'courseId', 'status']) &&
+          request.resource.data.studentUid is string && request.resource.data.studentUid.size() <= 128 &&
+          request.resource.data.courseId is string && request.resource.data.courseId.size() <= 128 &&
+          request.resource.data.status == 'pending' &&
+          (request.resource.data.studentUid == request.auth.uid || request.resource.data.userId == request.auth.uid)
+        ) ||
+        (
+          request.resource.data.keys().hasAll(['studentUid', 'courseId', 'status', 'comboId', 'amountPaid']) &&
+          request.resource.data.studentUid == request.auth.uid &&
+          request.resource.data.courseId is string && request.resource.data.courseId.size() <= 128 &&
+          request.resource.data.status == 'active' &&
+          request.resource.data.amountPaid == 0 &&
+          isFreeActiveCombo(request.resource.data.comboId) &&
+          request.resource.data.courseId in get(/databases/$(database)/documents/comboCourses/$(request.resource.data.comboId)).data.courseIds
+        )
+      );
+      allow update: if isSuperAdmin() || (
+        isAdmin() &&
+        'grantedByUid' in resource.data &&
+        resource.data.grantedByUid == request.auth.uid &&
+        request.resource.data.grantedByUid == request.auth.uid
+      );
+      allow delete: if isSuperAdmin() || (
+        isAdmin() &&
+        'grantedByUid' in resource.data &&
+        resource.data.grantedByUid == request.auth.uid
+      );
+    }
+
+    match /enrollmentRequests/{requestId} {
+      allow read: if isSignedIn() && (
+        isSuperAdmin() ||
+        (
+          isAdmin() && (
+            resource.data.status == 'pending' ||
+            resource.data.confirmedByUid == request.auth.uid ||
+            resource.data.rejectedByUid == request.auth.uid
+          )
+        ) ||
+        resource.data.studentUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && (
+        isSuperAdmin() ||
+        isAdmin() || (
+          request.resource.data.studentUid == request.auth.uid &&
+          request.resource.data.status == 'pending' &&
+          (!('isCombo' in request.resource.data) || request.resource.data.isCombo == false || (
+            request.resource.data.comboId is string && request.resource.data.comboId.size() <= 128 &&
+            request.resource.data.comboCourseIds is list && request.resource.data.comboCourseIds.size() >= 1 && request.resource.data.comboCourseIds.size() <= 50
+          ))
+        )
+      );
+      allow update: if isSuperAdmin() || (
+        isAdmin() &&
+        resource.data.status == 'pending' && (
+          (request.resource.data.status == 'confirmed' && request.resource.data.confirmedByUid == request.auth.uid) ||
+          (request.resource.data.status == 'rejected' && request.resource.data.rejectedByUid == request.auth.uid)
+        )
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /sales/{saleId} {
+      allow read: if isSignedIn() && (
+        isSuperAdmin() ||
+        (isAdmin() && resource.data.grantedByUid == request.auth.uid)
+      );
+      allow create: if isSignedIn() && (
+        isSuperAdmin() ||
+        (
+          isAdmin() &&
+          request.resource.data.grantedByUid is string &&
+          request.resource.data.grantedByUid == request.auth.uid
+        ) ||
+        (request.resource.data.studentUid == request.auth.uid && (!('status' in request.resource.data) || request.resource.data.status == 'pending'))
+      );
+      allow update: if isSuperAdmin() || (
+        isAdmin() &&
+        'grantedByUid' in resource.data &&
+        resource.data.grantedByUid == request.auth.uid &&
+        request.resource.data.grantedByUid == request.auth.uid
+      );
+      allow delete: if isSuperAdmin() || (
+        isAdmin() &&
+        'grantedByUid' in resource.data &&
+        resource.data.grantedByUid == request.auth.uid
+      );
+    }
+
+    // --- COUPONS & EDUCATIONAL CONTENT ---
+    match /coupons/{couponId} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isSignedIn() && 
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedCount', 'updatedAt']) &&
+        request.resource.data.usedCount == resource.data.usedCount + 1 &&
+        request.resource.data.usedCount is int
+      );
+    }
+
+    match /categories/{categoryId} {
+      function isOptionalShortString(data, field, maxLen) {
+        return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+      }
+
+      function isOptionalSafeUrl(data, field) {
+        return !(field in data) || data[field] == null || (
+          data[field] is string && (
+            data[field] == '' ||
+            (data[field].size() <= 2048 && data[field].matches('^https?://.*'))
+          )
+        );
+      }
+
+      function isOptionalTimestampOrIso(data, field) {
+        return !(field in data) || data[field] == null || data[field] is timestamp || (data[field] is string && data[field].size() <= 64);
+      }
+
+      function isOptionalOrderNumber(data, field) {
+        return !(field in data) || data[field] == null || (
+          (data[field] is int || data[field] is float) &&
+          data[field] >= 0 &&
+          data[field] <= 100000
+        );
+      }
+
+      function isValidDivisionItem(div) {
+        return div is map &&
+          div.keys().hasAll(['id', 'name', 'slug']) &&
+          div.keys().hasOnly(['id', 'name', 'nameEn', 'nameBn', 'slug', 'sortOrder', 'isActive']) &&
+          div.id is string && isValidId(div.id) &&
+          div.name is string && div.name.size() >= 1 && div.name.size() <= 120 &&
+          isOptionalShortString(div, 'nameEn', 120) &&
+          isOptionalShortString(div, 'nameBn', 120) &&
+          div.slug is string && div.slug.size() >= 1 && div.slug.size() <= 128 &&
+          div.slug.matches('^[a-zA-Z0-9_\\-]+$') &&
+          isOptionalOrderNumber(div, 'sortOrder') &&
+          (!('isActive' in div) || div.isActive is bool);
+      }
+
+      function isValidCategory(data) {
+        return data.keys().hasAll(['id', 'slug']) &&
+          data.keys().hasOnly([
+            'id', 'name', 'nameEn', 'nameBn', 'slug',
+            'thumbnail', 'image', 'hasDivisions', 'divisions',
+            'isActive', 'sortOrder', 'displayOrder',
+            'description', 'descriptionBn', 'icon', 'color',
+            'createdAt', 'updatedAt'
+          ]) &&
+          data.id is string && isValidId(data.id) &&
+          data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 128 &&
+          data.slug.matches('^[a-zA-Z0-9_\\-]+$') &&
+          (
+            ('name' in data && data.name is string && data.name.size() >= 1 && data.name.size() <= 120) ||
+            ('nameEn' in data && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 120) ||
+            ('nameBn' in data && data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 120)
+          ) &&
+          isOptionalShortString(data, 'name', 120) &&
+          isOptionalShortString(data, 'nameEn', 120) &&
+          isOptionalShortString(data, 'nameBn', 120) &&
+          isOptionalShortString(data, 'description', 500) &&
+          isOptionalShortString(data, 'descriptionBn', 500) &&
+          isOptionalShortString(data, 'icon', 60) &&
+          isOptionalShortString(data, 'color', 40) &&
+          isOptionalSafeUrl(data, 'thumbnail') &&
+          isOptionalSafeUrl(data, 'image') &&
+          (!('hasDivisions' in data) || data.hasDivisions is bool) &&
+          (!('isActive' in data) || data.isActive is bool) &&
+          isOptionalOrderNumber(data, 'sortOrder') &&
+          isOptionalOrderNumber(data, 'displayOrder') &&
+          isOptionalTimestampOrIso(data, 'createdAt') &&
+          isOptionalTimestampOrIso(data, 'updatedAt') &&
+          (
+            !('divisions' in data) || (
+              data.divisions is list &&
+              data.divisions.size() <= 50 &&
+              (
+                data.divisions.size() == 0 ||
+                (
+                  isValidDivisionItem(data.divisions[0]) &&
+                  isValidDivisionItem(data.divisions[data.divisions.size() - 1])
+                )
+              )
+            )
+          );
+      }
+
+      allow read: if true;
+      allow create: if isSignedIn() &&
+        isValidId(categoryId) &&
+        request.resource.data.id == categoryId &&
+        isValidCategory(request.resource.data) &&
+        isAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(categoryId) &&
+        request.resource.data.id == categoryId &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
+        isValidCategory(request.resource.data) &&
+        isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /subjects/{subjectId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /courses/{courseId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /classes/{classId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /slides/{slideId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /sources/{sourceId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /courseRoutines/{routineId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /quizQuestions/{questionId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /chapterQuizSettings/{settingsId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /mcqSubjects/{subjectId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /mcqChapters/{chapterId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /centralMcqBank/{questionId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /mcqImportHistory/{historyId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /courseMcqLinks/{linkId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /aiMcqGenerationJobs/{jobId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(jobId) &&
+        request.resource.data.keys().hasAll([
+          'id', 'jobId', 'sourceUrl', 'sourceFileId', 'sourceFileName',
+          'globalSubjectId', 'globalChapterId', 'targetCount', 'status',
+          'generatedCount', 'savedCount', 'duplicateCount', 'rejectedCount',
+          'createdAt', 'updatedAt', 'createdBy'
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          'id', 'jobId', 'sourceUrl', 'sourceType', 'sourceFileId', 'sourceFileName',
+          'globalSubjectId', 'globalSubjectName', 'globalChapterId', 'globalChapterName',
+          'courseId', 'courseSubjectId', 'courseChapterId', 'lectureId', 'lectureTitle',
+          'slideSourceKey', 'triggerMode',
+          'board', 'year', 'importance', 'targetCount', 'status',
+          'generatedCount', 'savedCount', 'duplicateCount', 'rejectedCount',
+          'warnings', 'errorDetails', 'errorCode', 'importId', 'sourceContentHash',
+          'retryCount', 'quotaResetAt', 'quotaPauseReason', 'pausedAt', 'resumeAt', 'currentPass',
+          'createdAt', 'updatedAt', 'completedAt', 'createdBy', 'createdByUid'
+        ]) &&
+        request.resource.data.id == jobId &&
+        request.resource.data.jobId == jobId &&
+        request.resource.data.targetCount is number &&
+        request.resource.data.targetCount >= 1 &&
+        request.resource.data.targetCount <= 100 &&
+        request.resource.data.status in ['pending', 'processing', 'completed', 'completed_with_warnings', 'failed', 'paused_quota', 'needs_admin_action'] &&
+        request.resource.data.generatedCount is number &&
+        request.resource.data.savedCount is number &&
+        request.resource.data.duplicateCount is number &&
+        request.resource.data.rejectedCount is number;
+    }
+
+    match /chapterMcqTargets/{chapterId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /mcqAutoBackfillState/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /geminiQuotaState/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /aiQuotaHistory/{historyId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /quizAttempts/{attemptId} {
+      allow read: if isSignedIn() && (isAdmin() || resource.data.studentId == request.auth.uid || (resource.data.studentEmail != null && resource.data.studentEmail == request.auth.token.email));
+      allow create: if isSignedIn() &&
+        request.resource.data.keys().hasAll(['id', 'attemptId', 'studentId', 'courseId', 'subjectId', 'questionIds', 'selectedAnswers', 'questions', 'answeredCount', 'skippedCount', 'startedAt', 'submittedAt', 'timeLimitSeconds', 'timeTakenSeconds', 'status']) &&
+        request.resource.data.keys().hasOnly([
+          'id', 'attemptId', 'studentId', 'studentName', 'studentEmail',
+          'courseId', 'subjectId', 'chapterId', 'lectureId',
+          'courseTitle', 'subjectTitle', 'chapterTitle', 'lectureTitle',
+          'questionIds', 'selectedAnswers', 'questions',
+          'answeredCount', 'skippedCount',
+          'startedAt', 'submittedAt',
+          'timeLimitSeconds', 'timeTakenSeconds',
+          'status'
+        ]) &&
+        request.resource.data.studentId is string && request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.courseId is string && request.resource.data.courseId.size() <= 128 &&
+        request.resource.data.subjectId is string && request.resource.data.subjectId.size() <= 128 &&
+        request.resource.data.questionIds is list && request.resource.data.questionIds.size() <= 200 &&
+        request.resource.data.selectedAnswers is map &&
+        request.resource.data.questions is list && request.resource.data.questions.size() <= 200 &&
+        request.resource.data.answeredCount is number && request.resource.data.answeredCount >= 0 &&
+        request.resource.data.skippedCount is number && request.resource.data.skippedCount >= 0 &&
+        request.resource.data.timeLimitSeconds is number && request.resource.data.timeTakenSeconds is number &&
+        request.resource.data.status is string && (request.resource.data.status == 'completed' || request.resource.data.status == 'auto_submitted') &&
+        request.resource.data.startedAt is string && request.resource.data.submittedAt is string;
+      allow update, delete: if isAdmin();
+    }
+
+    match /liveClasses/{liveId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /notifications/{notifId} {
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.targetAudience == 'all_students' ||
+        (!('targetAudience' in resource.data) && (!('targetUserIds' in resource.data) || resource.data.targetUserIds.size() == 0)) ||
+        (resource.data.targetUserIds is list && request.auth.uid in resource.data.targetUserIds)
+      );
+      allow write: if isAdmin();
+    }
+
+    match /streakNotificationLogs/{logId} {
+      allow read: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // --- REFERRALS & WALLET ---
+    match /adminReferralSettings/{adminId} {
+      allow read: if isAdmin();
+      allow write: if isSuperAdmin();
+    }
+
+    match /referralSettings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /referralSettings/{settingId}/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /customCommissions/{ruleId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /referralCodes/{code} {
+      allow read: if true;
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(code) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.code == code &&
+        request.resource.data.keys().hasAll(['uid', 'code'])
+      );
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(code) &&
+        request.auth.uid == resource.data.uid &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.code == resource.data.code &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'accountNumber', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /referrals/{referralId} {
+      allow read: if isSignedIn() && (isAdmin() || request.auth.uid == resource.data.referrerId || request.auth.uid == resource.data.referredUserId);
+      allow write: if isAdmin();
+    }
+
+    match /referralTransactions/{txId} {
+      allow read: if isSignedIn() && (isAdmin() || request.auth.uid == resource.data.referrerId || request.auth.uid == resource.data.referredUserId);
+      allow write: if isAdmin();
+    }
+
+    match /walletTransactions/{txId} {
+      allow read: if isSignedIn() && (isAdmin() || request.auth.uid == resource.data.userId);
+      allow write: if isAdmin();
+    }
+
+    match /withdrawals/{requestId} {
+      allow read: if isSignedIn() && (isAdmin() || request.auth.uid == resource.data.userId);
+      allow create: if isSignedIn() &&
+        request.resource.data.keys().hasAll(['userId', 'amount', 'status']) &&
+        request.resource.data.keys().hasOnly([
+          'id', 'withdrawalId', 'userId', 'userName', 'userEmail', 'userAccountNumber',
+          'accountNumber', 'bkashNumber', 'amount', 'status', 'requestDate', 'createdAt',
+          'serverCreatedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount <= 100000 &&
+        request.resource.data.status == 'pending' &&
+        (!('bkashNumber' in request.resource.data) || (request.resource.data.bkashNumber is string && request.resource.data.bkashNumber.size() <= 20));
+      allow update, delete: if isAdmin();
+    }
+
+    match /withdrawalRequests/{requestId} {
+      allow read: if isSignedIn() && (isAdmin() || request.auth.uid == resource.data.userId);
+      allow create: if isSignedIn() &&
+        request.resource.data.keys().hasAll(['userId', 'amount', 'status']) &&
+        request.resource.data.keys().hasOnly([
+          'id', 'withdrawalId', 'userId', 'userName', 'userEmail', 'userAccountNumber',
+          'accountNumber', 'bkashNumber', 'amount', 'status', 'requestDate', 'createdAt',
+          'serverCreatedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount <= 100000 &&
+        request.resource.data.status == 'pending' &&
+        (!('bkashNumber' in request.resource.data) || (request.resource.data.bkashNumber is string && request.resource.data.bkashNumber.size() <= 20));
+      allow update, delete: if isAdmin();
+    }
+
+    match /userDailyActivity/{activityId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && (
+        isAdmin() ||
+        (request.resource.data.userId == request.auth.uid && (!('userId' in resource.data) || resource.data.userId == request.auth.uid))
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /aiUsage/{docId} {
+      function isValidAiUsageCreate(data) {
+        return data.keys().hasAll(['userId', 'studentUid', 'date', 'usageDate', 'count', 'questionCount', 'lastUsedAt', 'updatedAt']) &&
+          data.keys().hasOnly(['userId', 'studentUid', 'studentEmail', 'date', 'usageDate', 'count', 'questionCount', 'lastUsedAt', 'updatedAt']) &&
+          data.userId == request.auth.uid &&
+          data.studentUid == request.auth.uid &&
+          (!('studentEmail' in data) || (data.studentEmail is string && data.studentEmail.size() <= 160)) &&
+          data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+          data.usageDate == data.date &&
+          docId == (request.auth.uid + '_' + data.date) &&
+          data.count is int && data.count == 1 &&
+          data.questionCount is int && data.questionCount == 1 &&
+          data.lastUsedAt is string && data.lastUsedAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() <= 64;
+      }
+
+      function isValidAiUsageUpdate(data, prev) {
+        return data.keys().hasAll(['userId', 'studentUid', 'date', 'usageDate', 'count', 'questionCount', 'lastUsedAt', 'updatedAt']) &&
+          data.keys().hasOnly(['userId', 'studentUid', 'studentEmail', 'date', 'usageDate', 'count', 'questionCount', 'lastUsedAt', 'updatedAt']) &&
+          prev.userId == request.auth.uid &&
+          data.userId == request.auth.uid &&
+          data.studentUid == request.auth.uid &&
+          (!('studentEmail' in data) || (data.studentEmail is string && data.studentEmail.size() <= 160)) &&
+          data.date == prev.date &&
+          data.usageDate == prev.date &&
+          docId == (request.auth.uid + '_' + prev.date) &&
+          prev.count is int &&
+          data.count is int &&
+          data.count == prev.count + 1 &&
+          data.questionCount is int &&
+          data.questionCount == data.count &&
+          data.lastUsedAt is string && data.lastUsedAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() <= 64;
+      }
+
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        (docId.size() == request.auth.uid.size() + 11 && docId[0:request.auth.uid.size() + 1] == request.auth.uid + '_') ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow create: if isSignedIn() && isValidAiUsageCreate(request.resource.data);
+      allow update: if isSignedIn() && isValidAiUsageUpdate(request.resource.data, resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // --- CHAPTER NAME LIBRARY (ADMIN-ONLY REUSABLE STRUCTURE) ---
+    match /chapterLibraryCategories/{categoryId} {
+      function isValidChapterLibraryCategory(data) {
+        return isValidId(categoryId) &&
+          data.keys().hasAll(['id', 'name', 'normalizedName', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'name', 'normalizedName', 'order', 'createdAt', 'updatedAt', 'createdBy']) &&
+          data.id == categoryId &&
+          data.name is string && data.name.size() > 0 && data.name.size() <= 160 &&
+          data.normalizedName is string && data.normalizedName.size() > 0 && data.normalizedName.size() <= 160 &&
+          (!('order' in data) || (data.order is number && data.order >= 0)) &&
+          data.createdAt is string && data.updatedAt is string &&
+          (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 160));
+      }
+
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidChapterLibraryCategory(request.resource.data);
+    }
+
+    match /chapterLibrarySubjects/{subjectId} {
+      function isValidChapterLibrarySubject(data) {
+        return isValidId(subjectId) &&
+          data.keys().hasAll(['id', 'categoryId', 'name', 'normalizedName', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'categoryId', 'name', 'normalizedName', 'order', 'createdAt', 'updatedAt', 'createdBy']) &&
+          data.id == subjectId &&
+          isValidId(data.categoryId) &&
+          data.name is string && data.name.size() > 0 && data.name.size() <= 160 &&
+          data.normalizedName is string && data.normalizedName.size() > 0 && data.normalizedName.size() <= 160 &&
+          (!('order' in data) || (data.order is number && data.order >= 0)) &&
+          data.createdAt is string && data.updatedAt is string &&
+          (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 160));
+      }
+
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidChapterLibrarySubject(request.resource.data);
+    }
+
+    match /chapterLibraryChapters/{chapterId} {
+      function isValidChapterLibraryChapter(data) {
+        return isValidId(chapterId) &&
+          data.keys().hasAll(['id', 'categoryId', 'subjectId', 'number', 'name', 'normalizedName', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'categoryId', 'subjectId', 'number', 'name', 'normalizedName', 'createdAt', 'updatedAt', 'createdBy']) &&
+          data.id == chapterId &&
+          isValidId(data.categoryId) &&
+          isValidId(data.subjectId) &&
+          data.number is number && data.number > 0 && data.number <= 10000 &&
+          data.name is string && data.name.size() > 0 && data.name.size() <= 240 &&
+          data.normalizedName is string && data.normalizedName.size() > 0 && data.normalizedName.size() <= 240 &&
+          data.createdAt is string && data.updatedAt is string &&
+          (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 160));
+      }
+
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidChapterLibraryChapter(request.resource.data);
+    }
+
+    // --- CATEGORY-BASED CENTRAL CHAPTER LIBRARY (PHASE 09) ---
+    function clOptStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function clOptNullableId(data, field) {
+      return !(field in data) || data[field] == null || isValidId(data[field]);
+    }
+
+    function clOptSafeUrl(data, field) {
+      return !(field in data) || data[field] == null || (
+        data[field] is string && (
+          data[field] == '' ||
+          (data[field].size() <= 2048 && data[field].matches('^[hH][tT][tT][pP][sS]?://.*'))
+        )
+      );
+    }
+
+    function clOptNonNegNum(data, field, maxVal) {
+      return !(field in data) || data[field] == null || (
+        (data[field] is int || data[field] is float) &&
+        data[field] >= 0 &&
+        data[field] <= maxVal
+      );
+    }
+
+    function clOptIso(data, field) {
+      return !(field in data) || data[field] == null || (
+        data[field] is string && data[field].size() > 0 && data[field].size() <= 64
+      );
+    }
+
+    function clOptBoundedList(data, field, maxSize) {
+      return !(field in data) || data[field] == null || (
+        data[field] is list &&
+        data[field].size() <= maxSize &&
+        (data[field].size() == 0 || data[field][0] is map)
+      );
+    }
+
+    match /categoryLibraries/{libraryId} {
+      function isValidCategoryLibrary(data) {
+        return data.keys().hasAll([
+            'id', 'categoryId', 'categoryName',
+            'version', 'active', 'importStatus',
+            'subjectCount', 'chapterCount', 'lectureCount',
+            'createdAt', 'updatedAt', 'updatedBy'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'categoryId', 'divisionId', 'categoryName', 'divisionName',
+            'version', 'active', 'importStatus', 'activeImportId',
+            'subjectCount', 'chapterCount', 'lectureCount',
+            'createdAt', 'updatedAt', 'updatedBy'
+          ]) &&
+          isValidId(data.categoryId) &&
+          clOptNullableId(data, 'divisionId') &&
+          data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 160 &&
+          clOptStr(data, 'divisionName', 160) &&
+          (data.version is int || data.version is float) && data.version >= 0 && data.version <= 1000000 &&
+          data.active is bool &&
+          data.importStatus is string && data.importStatus in ['idle', 'pending', 'validating', 'importing', 'completed', 'failed'] &&
+          clOptNullableId(data, 'activeImportId') &&
+          (data.subjectCount is int || data.subjectCount is float) && data.subjectCount >= 0 && data.subjectCount <= 10000 &&
+          (data.chapterCount is int || data.chapterCount is float) && data.chapterCount >= 0 && data.chapterCount <= 100000 &&
+          (data.lectureCount is int || data.lectureCount is float) && data.lectureCount >= 0 && data.lectureCount <= 500000 &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+          data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 160;
+      }
+
+      allow get: if isValidId(libraryId) && (resource == null || resource.data.active == true || isAdmin() || isActiveUploader());
+      allow list: if resource.data.active == true || isAdmin() || isActiveUploader();
+      allow create: if isSignedIn() &&
+        isValidId(libraryId) &&
+        request.resource.data.id == libraryId &&
+        isValidCategoryLibrary(request.resource.data) &&
+        isAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(libraryId) &&
+        request.resource.data.id == libraryId &&
+        (!('categoryId' in resource.data) || request.resource.data.categoryId == resource.data.categoryId) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        isValidCategoryLibrary(request.resource.data) &&
+        isAdmin();
+      allow delete: if isSignedIn() && isValidId(libraryId) && isAdmin();
+    }
+
+    match /librarySubjects/{subjectId} {
+      function isValidLibrarySubject(data) {
+        return data.keys().hasAll([
+            'id', 'libraryId', 'categoryId',
+            'name', 'normalizedName', 'sortOrder', 'active', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'libraryId', 'categoryId', 'divisionId',
+            'name', 'nameBn', 'normalizedName', 'iconName',
+            'sortOrder', 'importVersion', 'active', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidId(data.libraryId) &&
+          isValidId(data.categoryId) &&
+          clOptNullableId(data, 'divisionId') &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+          clOptStr(data, 'nameBn', 200) &&
+          data.normalizedName is string && data.normalizedName.size() >= 1 && data.normalizedName.size() <= 200 &&
+          clOptStr(data, 'iconName', 60) &&
+          (data.sortOrder is int || data.sortOrder is float) && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+          clOptNonNegNum(data, 'importVersion', 1000000) &&
+          data.active is bool &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isValidId(subjectId) && (resource == null || resource.data.active == true || isAdmin() || isActiveUploader());
+      allow list: if resource.data.active == true || isAdmin() || isActiveUploader();
+      allow create: if isSignedIn() &&
+        isValidId(subjectId) &&
+        request.resource.data.id == subjectId &&
+        isValidLibrarySubject(request.resource.data) &&
+        isAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(subjectId) &&
+        request.resource.data.id == subjectId &&
+        (!('libraryId' in resource.data) || request.resource.data.libraryId == resource.data.libraryId) &&
+        (!('categoryId' in resource.data) || request.resource.data.categoryId == resource.data.categoryId) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        isValidLibrarySubject(request.resource.data) &&
+        isAdmin();
+      allow delete: if isSignedIn() && isValidId(subjectId) && isAdmin();
+    }
+
+    match /libraryChapters/{chapterId} {
+      function isValidLibraryChapter(data) {
+        return data.keys().hasAll([
+            'id', 'libraryId', 'subjectId', 'categoryId',
+            'number', 'name', 'normalizedName', 'sortOrder', 'active', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'libraryId', 'subjectId', 'categoryId', 'divisionId',
+            'number', 'name', 'nameBn', 'normalizedName',
+            'sortOrder', 'importVersion', 'active', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidId(data.libraryId) &&
+          isValidId(data.subjectId) &&
+          isValidId(data.categoryId) &&
+          clOptNullableId(data, 'divisionId') &&
+          (data.number is int || data.number is float) && data.number >= 1 && data.number <= 10000 &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 300 &&
+          clOptStr(data, 'nameBn', 300) &&
+          data.normalizedName is string && data.normalizedName.size() >= 1 && data.normalizedName.size() <= 300 &&
+          (data.sortOrder is int || data.sortOrder is float) && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+          clOptNonNegNum(data, 'importVersion', 1000000) &&
+          data.active is bool &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isValidId(chapterId) && (resource == null || resource.data.active == true || isAdmin() || isActiveUploader());
+      allow list: if resource.data.active == true || isAdmin() || isActiveUploader();
+      allow create: if isSignedIn() &&
+        isValidId(chapterId) &&
+        request.resource.data.id == chapterId &&
+        isValidLibraryChapter(request.resource.data) &&
+        isAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(chapterId) &&
+        request.resource.data.id == chapterId &&
+        (!('libraryId' in resource.data) || request.resource.data.libraryId == resource.data.libraryId) &&
+        (!('subjectId' in resource.data) || request.resource.data.subjectId == resource.data.subjectId) &&
+        (!('categoryId' in resource.data) || request.resource.data.categoryId == resource.data.categoryId) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        isValidLibraryChapter(request.resource.data) &&
+        isAdmin();
+      allow delete: if isSignedIn() && isValidId(chapterId) && isAdmin();
+    }
+
+    match /libraryLectures/{lectureId} {
+      function isValidLibraryLecture(data) {
+        return data.keys().hasAll([
+            'id', 'libraryId', 'subjectId', 'chapterId', 'categoryId',
+            'title', 'normalizedTitle', 'sortOrder', 'active', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'libraryId', 'subjectId', 'chapterId', 'categoryId', 'divisionId',
+            'title', 'titleBn', 'normalizedTitle', 'description',
+            'sortOrder', 'lectureNumber', 'lectureType', 'durationMinutes',
+            'videoUrl', 'sourceType', 'sources', 'pdfFiles', 'slides', 'resources',
+            'isDemo', 'importVersion', 'active', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidId(data.libraryId) &&
+          isValidId(data.subjectId) &&
+          isValidId(data.chapterId) &&
+          isValidId(data.categoryId) &&
+          clOptNullableId(data, 'divisionId') &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+          clOptStr(data, 'titleBn', 300) &&
+          data.normalizedTitle is string && data.normalizedTitle.size() >= 1 && data.normalizedTitle.size() <= 300 &&
+          clOptStr(data, 'description', 2000) &&
+          (data.sortOrder is int || data.sortOrder is float) && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+          clOptNonNegNum(data, 'lectureNumber', 10000) &&
+          (!('lectureType' in data) || data.lectureType == null || (data.lectureType is string && data.lectureType in ['regular', 'full'])) &&
+          clOptNonNegNum(data, 'durationMinutes', 10000) &&
+          clOptSafeUrl(data, 'videoUrl') &&
+          clOptStr(data, 'sourceType', 40) &&
+          clOptBoundedList(data, 'sources', 20) &&
+          clOptBoundedList(data, 'pdfFiles', 30) &&
+          clOptBoundedList(data, 'slides', 20) &&
+          clOptBoundedList(data, 'resources', 30) &&
+          (!('isDemo' in data) || data.isDemo is bool) &&
+          clOptNonNegNum(data, 'importVersion', 1000000) &&
+          data.active is bool &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isValidId(lectureId) && (resource == null || resource.data.active == true || isAdmin() || isActiveUploader());
+      allow list: if resource.data.active == true || isAdmin() || isActiveUploader();
+      allow create: if isSignedIn() &&
+        isValidId(lectureId) &&
+        request.resource.data.id == lectureId &&
+        isValidLibraryLecture(request.resource.data) &&
+        isAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(lectureId) &&
+        request.resource.data.id == lectureId &&
+        (!('libraryId' in resource.data) || request.resource.data.libraryId == resource.data.libraryId) &&
+        (!('subjectId' in resource.data) || request.resource.data.subjectId == resource.data.subjectId) &&
+        (!('chapterId' in resource.data) || request.resource.data.chapterId == resource.data.chapterId) &&
+        (!('categoryId' in resource.data) || request.resource.data.categoryId == resource.data.categoryId) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        isValidLibraryLecture(request.resource.data) &&
+        isAdmin();
+      allow delete: if isSignedIn() && isValidId(lectureId) && isAdmin();
+    }
+
+    match /libraryImportHistory/{importId} {
+      function isValidLibraryImportHistory(data) {
+        return data.keys().hasAll([
+            'id', 'libraryId', 'categoryId', 'categoryName',
+            'filename', 'sourceFormat', 'mode', 'status', 'counts',
+            'importedBy', 'importedByUid', 'createdAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'libraryId', 'categoryId', 'divisionId', 'categoryName', 'divisionName',
+            'filename', 'sourceFormat', 'mode', 'status', 'counts',
+            'errorSummary', 'importedBy', 'importedByUid', 'createdAt', 'completedAt'
+          ]) &&
+          isValidId(data.libraryId) &&
+          isValidId(data.categoryId) &&
+          clOptNullableId(data, 'divisionId') &&
+          data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 160 &&
+          clOptStr(data, 'divisionName', 160) &&
+          data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 240 &&
+          data.sourceFormat is string && data.sourceFormat in ['canonical', 'legacy_library', 'legacy_backup', 'subjects_array', 'legacy_migration'] &&
+          data.mode is string && data.mode in ['merge', 'replace'] &&
+          data.status is string && data.status in ['pending', 'validating', 'importing', 'completed', 'failed'] &&
+          data.counts is map &&
+          data.counts.keys().size() <= 30 &&
+          clOptStr(data, 'errorSummary', 1000) &&
+          data.importedBy is string && data.importedBy.size() >= 1 && data.importedBy.size() <= 160 &&
+          data.importedByUid is string && data.importedByUid == request.auth.uid &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          clOptIso(data, 'completedAt');
+      }
+
+      allow get: if isSignedIn() && isValidId(importId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(importId) &&
+        request.resource.data.id == importId &&
+        isValidLibraryImportHistory(request.resource.data) &&
+        isAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(importId) &&
+        request.resource.data.id == importId &&
+        (!('libraryId' in resource.data) || request.resource.data.libraryId == resource.data.libraryId) &&
+        (!('categoryId' in resource.data) || request.resource.data.categoryId == resource.data.categoryId) &&
+        (!('importedByUid' in resource.data) || request.resource.data.importedByUid == resource.data.importedByUid) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        isValidLibraryImportHistory(request.resource.data) &&
+        isAdmin();
+      allow delete: if false; // immutable audit history
+    }
+
+    // --- UPLOADERS COLLECTION ---
+    match /uploaders/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update, delete: if isAdmin();
+    }
+
+    // --- CONTENT AUDIT LOGS COLLECTION ---
+    match /contentAuditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isSignedIn() && (isAdmin() || isActiveUploader());
+      allow update, delete: if false; // immutable audit logs
+    }
+
+    // --- COMBO COURSES COLLECTION ---
+    match /comboCourses/{comboId} {
+      function isValidComboCourse(data) {
+        return isValidId(comboId) &&
+          data.keys().hasAll([
+            'id', 'name', 'courseIds', 'originalTotalPrice', 'sellingPrice',
+            'discountAmount', 'discountPercentage', 'isActive', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'name', 'description', 'thumbnailUrl', 'courseIds',
+            'originalTotalPrice', 'sellingPrice', 'discountAmount', 'discountPercentage',
+            'isActive', 'isFeatured', 'displayOrder', 'createdAt', 'updatedAt', 'createdBy'
+          ]) &&
+          data.id == comboId &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+          (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+          (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 2048)) &&
+          data.courseIds is list && data.courseIds.size() >= 1 && data.courseIds.size() <= 50 && data.courseIds[0] is string &&
+          data.originalTotalPrice is number && data.originalTotalPrice >= 0 &&
+          data.sellingPrice is number && data.sellingPrice >= 0 &&
+          data.discountAmount is number && data.discountAmount >= 0 &&
+          data.discountPercentage is number && data.discountPercentage >= 0 && data.discountPercentage <= 100 &&
+          data.isActive is bool &&
+          (!('isFeatured' in data) || data.isFeatured is bool) &&
+          (!('displayOrder' in data) || data.displayOrder is number) &&
+          data.createdAt is string && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() <= 64 &&
+          (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 160));
+      }
+
+      allow get: if isValidId(comboId) && ((resource != null && resource.data.isActive == true) || isAdmin());
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow create, update: if isAdmin() && isValidComboCourse(request.resource.data);
+      allow delete: if isAdmin() && isValidId(comboId);
+    }
+
+    // --- COMBO ENROLLMENTS COLLECTION ---
+    match /comboEnrollments/{enrollmentId} {
+      function isValidComboEnrollment(data) {
+        return isValidId(enrollmentId) &&
+          data.keys().hasAll([
+            'id', 'studentUid', 'comboId', 'comboName', 'purchasedCourseIds',
+            'originalTotalPrice', 'purchasePrice', 'purchaseStatus', 'enrolledAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'studentUid', 'comboId', 'comboName', 'purchasedCourseIds',
+            'originalTotalPrice', 'purchasePrice', 'purchaseStatus', 'enrolledAt',
+            'paymentReference', 'grantedBy'
+          ]) &&
+          data.id == enrollmentId &&
+          isValidId(data.studentUid) &&
+          isValidId(data.comboId) &&
+          data.comboName is string && data.comboName.size() <= 160 &&
+          data.purchasedCourseIds is list && data.purchasedCourseIds.size() >= 1 && data.purchasedCourseIds.size() <= 50 && data.purchasedCourseIds[0] is string &&
+          data.originalTotalPrice is number && data.originalTotalPrice >= 0 &&
+          data.purchasePrice is number && data.purchasePrice >= 0 &&
+          data.purchaseStatus is string && (data.purchaseStatus == 'active' || data.purchaseStatus == 'revoked' || data.purchaseStatus == 'expired') &&
+          data.enrolledAt is string && data.enrolledAt.size() <= 64 &&
+          (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+          (!('grantedBy' in data) || (data.grantedBy is string && data.grantedBy.size() <= 160));
+      }
+
+      allow get: if isSignedIn() && isValidId(enrollmentId) && (isAdmin() || (resource != null && resource.data.studentUid == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.studentUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidComboEnrollment(request.resource.data) && (
+        isAdmin() || (
+          request.resource.data.studentUid == request.auth.uid &&
+          request.resource.data.purchasePrice == 0 &&
+          request.resource.data.purchaseStatus == 'active' &&
+          isFreeActiveCombo(request.resource.data.comboId)
+        )
+      );
+      allow update, delete: if isAdmin() && isValidId(enrollmentId);
+    }
+
+    // --- NEXORA E-BOOK SYSTEM (PHASE 01) ---
+    function isFreePublishedEbook(ebookId) {
+      return isValidId(ebookId) &&
+        exists(/databases/$(database)/documents/ebooks/$(ebookId)) &&
+        get(/databases/$(database)/documents/ebooks/$(ebookId)).data.status == 'published' &&
+        get(/databases/$(database)/documents/ebooks/$(ebookId)).data.accessType == 'free';
+    }
+
+    match /ebooks/{ebookId} {
+      function isValidEbook(data) {
+        return isValidId(ebookId) &&
+          data.keys().hasAll([
+            'id', 'title', 'author', 'thumbnailDriveFileId', 'thumbnailSourceUrl',
+            'classBatchId', 'classBatchName', 'subjectId', 'subjectName',
+            'accessType', 'price', 'currency', 'totalPages',
+            'previewEnabled', 'previewPages', 'status',
+            'createdAt', 'updatedAt', 'createdBy'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'title', 'author', 'description',
+            'thumbnailDriveFileId', 'thumbnailSourceUrl',
+            'pdfDriveFileId', 'pdfSourceUrl',
+            'classBatchId', 'classBatchName', 'classBatchIds', 'classBatchNames',
+            'divisionId', 'divisionName',
+            'subjectId', 'subjectName',
+            'accessType', 'price', 'regularPrice', 'discountedPrice', 'currency', 'totalPages',
+            'previewEnabled', 'previewPages', 'status',
+            'thumbnailVerified', 'pdfVerified', 'pdfMimeType', 'pdfFileSizeBytes',
+            'pdfAccessMode', 'driveVerifiedAt',
+            'createdAt', 'updatedAt', 'createdBy'
+          ]) &&
+          data.id == ebookId &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+          data.author is string && data.author.size() >= 1 && data.author.size() <= 160 &&
+          clOptStr(data, 'description', 4000) &&
+          isValidId(data.thumbnailDriveFileId) &&
+          data.thumbnailSourceUrl is string && data.thumbnailSourceUrl.size() <= 2048 &&
+          (!('pdfDriveFileId' in data) || data.pdfDriveFileId == null || (data.accessType == 'free' && isValidId(data.pdfDriveFileId) && data.pdfDriveFileId.size() >= 10 && data.pdfDriveFileId.size() <= 120)) &&
+          (!('pdfSourceUrl' in data) || data.pdfSourceUrl == null || (data.accessType == 'free' && data.pdfSourceUrl is string && data.pdfSourceUrl.size() <= 2048 && data.pdfSourceUrl.matches('^https://(drive|docs)\\.google\\.com/.*'))) &&
+          isValidId(data.classBatchId) &&
+          data.classBatchName is string && data.classBatchName.size() >= 1 && data.classBatchName.size() <= 160 &&
+          (!('classBatchIds' in data) || (
+            data.classBatchIds is list &&
+            data.classBatchIds.size() >= 1 &&
+            data.classBatchIds.size() <= 30 &&
+            data.classBatchIds[0] is string &&
+            isValidId(data.classBatchIds[0])
+          )) &&
+          (!('classBatchNames' in data) || (
+            data.classBatchNames is list &&
+            data.classBatchNames.size() >= 1 &&
+            data.classBatchNames.size() <= 30 &&
+            data.classBatchNames[0] is string &&
+            data.classBatchNames[0].size() >= 1 &&
+            data.classBatchNames[0].size() <= 160
+          )) &&
+          clOptNullableId(data, 'divisionId') &&
+          clOptStr(data, 'divisionName', 160) &&
+          isValidId(data.subjectId) &&
+          data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 200 &&
+          data.accessType is string && data.accessType in ['free', 'paid'] &&
+          data.price is number && data.price >= 0 && data.price <= 10000000 &&
+          clOptNonNegNum(data, 'regularPrice', 10000000) &&
+          clOptNonNegNum(data, 'discountedPrice', 10000000) &&
+          data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10 &&
+          data.totalPages is int && data.totalPages >= 0 && data.totalPages <= 50000 &&
+          data.previewEnabled is bool &&
+          data.previewPages is int && data.previewPages >= 0 && data.previewPages <= 5000 &&
+          data.status is string && data.status in ['draft', 'published', 'archived'] &&
+          (!('thumbnailVerified' in data) || data.thumbnailVerified is bool) &&
+          (!('pdfVerified' in data) || data.pdfVerified is bool) &&
+          clOptStr(data, 'pdfMimeType', 100) &&
+          clOptNonNegNum(data, 'pdfFileSizeBytes', 5000000000) &&
+          (!('pdfAccessMode' in data) || data.pdfAccessMode == null || (data.pdfAccessMode is string && data.pdfAccessMode in ['oauth_server', 'oauth_admin', 'public', 'unknown'])) &&
+          clOptIso(data, 'driveVerifiedAt') &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+          data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 160;
+      }
+
+      allow get: if isValidId(ebookId) && ((resource != null && resource.data.status == 'published') || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create, update: if isAdmin() && isValidEbook(request.resource.data);
+      allow delete: if isAdmin() && isValidId(ebookId);
+    }
+
+    // Strictly admin/server-only confidential Drive PDF source links (never exposed to students)
+    match /ebookPrivateSources/{ebookId} {
+      function isValidEbookPrivateSource(data) {
+        return isValidId(ebookId) &&
+          data.keys().hasAll([
+            'id', 'ebookId', 'pdfDriveFileId', 'pdfSourceUrl',
+            'thumbnailDriveFileId', 'thumbnailSourceUrl',
+            'accessMode', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'ebookId', 'pdfDriveFileId', 'pdfSourceUrl',
+            'thumbnailDriveFileId', 'thumbnailSourceUrl',
+            'pdfFileName', 'pdfMimeType', 'pdfFileSizeBytes',
+            'totalPagesDetected', 'accessMode', 'verifiedBy', 'verifiedAt',
+            'createdAt', 'updatedAt'
+          ]) &&
+          data.id == ebookId &&
+          data.ebookId == ebookId &&
+          isValidId(data.pdfDriveFileId) &&
+          data.pdfSourceUrl is string && data.pdfSourceUrl.size() <= 2048 &&
+          isValidId(data.thumbnailDriveFileId) &&
+          data.thumbnailSourceUrl is string && data.thumbnailSourceUrl.size() <= 2048 &&
+          clOptStr(data, 'pdfFileName', 260) &&
+          clOptStr(data, 'pdfMimeType', 100) &&
+          clOptNonNegNum(data, 'pdfFileSizeBytes', 5000000000) &&
+          clOptNonNegNum(data, 'totalPagesDetected', 50000) &&
+          data.accessMode is string && data.accessMode in ['oauth_server', 'oauth_admin', 'public', 'unknown'] &&
+          clOptStr(data, 'verifiedBy', 160) &&
+          clOptIso(data, 'verifiedAt') &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get, delete: if isAdmin() && isValidId(ebookId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidEbookPrivateSource(request.resource.data);
+    }
+
+    // Strictly admin/server-only encrypted Google Drive OAuth connection record (never exposed to students)
+    match /ebookDriveTokens/{tokenId} {
+      function isValidEbookDriveToken(data) {
+        return tokenId == 'default' &&
+          data.keys().hasAll(['id', 'state', 'updatedAt']) &&
+          data.keys().hasOnly([
+            'id', 'state', 'encryptedRefreshToken', 'encryptedAccessToken',
+            'accessTokenExpiresAt', 'connectedEmail', 'scope',
+            'connectedAt', 'lastVerifiedAt', 'lastError', 'connectedByEmail', 'updatedAt'
+          ]) &&
+          data.id == 'default' &&
+          data.state is string && data.state in ['not_connected', 'connected', 'expired', 'error'] &&
+          clOptStr(data, 'encryptedRefreshToken', 8192) &&
+          clOptStr(data, 'encryptedAccessToken', 8192) &&
+          clOptNonNegNum(data, 'accessTokenExpiresAt', 9999999999999) &&
+          clOptStr(data, 'connectedEmail', 200) &&
+          clOptStr(data, 'scope', 1000) &&
+          clOptIso(data, 'connectedAt') &&
+          clOptIso(data, 'lastVerifiedAt') &&
+          clOptStr(data, 'lastError', 500) &&
+          clOptStr(data, 'connectedByEmail', 200) &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow read, delete: if isAdmin() && tokenId == 'default';
+      allow create, update: if isAdmin() && isValidEbookDriveToken(request.resource.data);
+    }
+
+    match /userBooks/{userBookId} {
+      function isValidUserBook(data) {
+        return isValidId(userBookId) &&
+          data.keys().hasAll([
+            'id', 'userId', 'ebookId', 'accessType', 'accessSource',
+            'status', 'paymentStatus', 'amountPaid', 'currency',
+            'purchasedAt', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'userId', 'ebookId', 'ebookTitle', 'accessType', 'accessSource',
+            'status', 'paymentStatus', 'amountPaid', 'currency',
+            'paymentReference', 'grantedBy', 'purchasedAt', 'expiresAt',
+            'createdAt', 'updatedAt'
+          ]) &&
+          data.id == userBookId &&
+          isValidId(data.userId) &&
+          isValidId(data.ebookId) &&
+          clOptStr(data, 'ebookTitle', 200) &&
+          data.accessType is string && data.accessType in ['free', 'paid'] &&
+          data.accessSource is string && data.accessSource in ['free_claim', 'purchase', 'admin_granted'] &&
+          data.status is string && data.status in ['active', 'revoked', 'expired'] &&
+          data.paymentStatus is string && data.paymentStatus in ['free', 'paid', 'pending', 'refunded'] &&
+          data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= 10000000 &&
+          data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10 &&
+          clOptStr(data, 'paymentReference', 160) &&
+          clOptStr(data, 'grantedBy', 160) &&
+          data.purchasedAt is string && data.purchasedAt.size() > 0 && data.purchasedAt.size() <= 64 &&
+          clOptIso(data, 'expiresAt') &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isSignedIn() && isValidId(userBookId) && (isAdmin() || (resource != null && resource.data.userId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidUserBook(request.resource.data) && (
+        isAdmin() || (
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.accessType == 'free' &&
+          request.resource.data.accessSource == 'free_claim' &&
+          request.resource.data.amountPaid == 0 &&
+          request.resource.data.paymentStatus == 'free' &&
+          request.resource.data.status == 'active' &&
+          isFreePublishedEbook(request.resource.data.ebookId)
+        )
+      );
+      allow update, delete: if isAdmin() && isValidId(userBookId);
+    }
+
+    match /ebookReadingProgress/{progressId} {
+      function isValidEbookReadingProgress(data) {
+        return isValidId(progressId) &&
+          data.keys().hasAll([
+            'id', 'userId', 'ebookId', 'currentPage', 'totalPages',
+            'percentComplete', 'isCompleted', 'lastReadAt', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'userId', 'ebookId', 'currentPage', 'totalPages',
+            'percentComplete', 'lastZoom', 'isCompleted',
+            'lastReadAt', 'completedAt', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id == progressId &&
+          isValidId(data.userId) &&
+          isValidId(data.ebookId) &&
+          data.currentPage is int && data.currentPage >= 1 && data.currentPage <= 50000 &&
+          data.totalPages is int && data.totalPages >= 0 && data.totalPages <= 50000 &&
+          data.percentComplete is number && data.percentComplete >= 0 && data.percentComplete <= 100 &&
+          (!('lastZoom' in data) || data.lastZoom == null || (data.lastZoom is number && data.lastZoom >= 0.25 && data.lastZoom <= 5)) &&
+          data.isCompleted is bool &&
+          data.lastReadAt is string && data.lastReadAt.size() > 0 && data.lastReadAt.size() <= 64 &&
+          clOptIso(data, 'completedAt') &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isSignedIn() && isValidId(progressId) && (isAdmin() || (resource != null && resource.data.userId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidEbookReadingProgress(request.resource.data) && (isAdmin() || request.resource.data.userId == request.auth.uid);
+      allow update: if isSignedIn() && isValidEbookReadingProgress(request.resource.data) && (isAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid && request.resource.data.ebookId == resource.data.ebookId));
+      allow delete: if isAdmin() && isValidId(progressId);
+    }
+
+    match /ebookBookmarks/{bookmarkId} {
+      function isValidEbookBookmark(data) {
+        return isValidId(bookmarkId) &&
+          data.keys().hasAll(['id', 'userId', 'ebookId', 'pageNumber', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'userId', 'ebookId', 'pageNumber', 'label', 'note', 'createdAt', 'updatedAt']) &&
+          data.id == bookmarkId &&
+          isValidId(data.userId) &&
+          isValidId(data.ebookId) &&
+          data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 50000 &&
+          clOptStr(data, 'label', 160) &&
+          clOptStr(data, 'note', 1000) &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isSignedIn() && isValidId(bookmarkId) && (isAdmin() || (resource != null && resource.data.userId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidEbookBookmark(request.resource.data) && (isAdmin() || request.resource.data.userId == request.auth.uid);
+      allow update: if isSignedIn() && isValidEbookBookmark(request.resource.data) && (isAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid && request.resource.data.ebookId == resource.data.ebookId));
+      allow delete: if isSignedIn() && isValidId(bookmarkId) && (isAdmin() || resource.data.userId == request.auth.uid);
+    }
+
+    match /ebookReadingSessions/{sessionId} {
+      function isValidEbookReadingSession(data) {
+        return isValidId(sessionId) &&
+          data.keys().hasAll([
+            'id', 'userId', 'ebookId', 'startedAt', 'durationSeconds',
+            'startPage', 'endPage', 'pagesRead', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'userId', 'ebookId', 'startedAt', 'endedAt', 'durationSeconds',
+            'startPage', 'endPage', 'pagesRead', 'devicePlatform', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id == sessionId &&
+          isValidId(data.userId) &&
+          isValidId(data.ebookId) &&
+          data.startedAt is string && data.startedAt.size() > 0 && data.startedAt.size() <= 64 &&
+          clOptIso(data, 'endedAt') &&
+          data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+          data.startPage is int && data.startPage >= 1 && data.startPage <= 50000 &&
+          data.endPage is int && data.endPage >= 1 && data.endPage <= 50000 &&
+          data.pagesRead is int && data.pagesRead >= 0 && data.pagesRead <= 50000 &&
+          (!('devicePlatform' in data) || data.devicePlatform == null || (data.devicePlatform is string && data.devicePlatform in ['web', 'android', 'ios'])) &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isSignedIn() && isValidId(sessionId) && (isAdmin() || (resource != null && resource.data.userId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidEbookReadingSession(request.resource.data) && (isAdmin() || request.resource.data.userId == request.auth.uid);
+      allow update: if isSignedIn() && isValidEbookReadingSession(request.resource.data) && (isAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid && request.resource.data.ebookId == resource.data.ebookId));
+      allow delete: if isAdmin() && isValidId(sessionId);
+    }
+  }
+}

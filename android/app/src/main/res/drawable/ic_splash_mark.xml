@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <!-- Nexora Geometric Emblem sized inside Android 12+ 160dp circular safe zone -->
+    <!-- Left Pillar -->
+    <path
+        android:fillColor="@color/splashEmblemPrimary"
+        android:pathData="M90,108 L135,153 L135,198 L90,198 Z" />
+    <!-- Electric Royal Blue Diagonal Slash -->
+    <path
+        android:fillColor="@color/splashEmblemAccent"
+        android:pathData="M90,90 L198,198 L176.4,198 L90,111.6 Z" />
+    <!-- Right Pillar -->
+    <path
+        android:fillColor="@color/splashEmblemPrimary"
+        android:pathData="M198,180 L153,135 L153,90 L198,90 Z" />
+</vector>

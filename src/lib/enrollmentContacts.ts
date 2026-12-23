@@ -1,0 +1,120 @@
+import { doc, onSnapshot, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { db } from './firebase';
+import { EnrollmentContactSettings } from '../types';
+
+export const DEFAULT_ENROLLMENT_CONTACTS: EnrollmentContactSettings = {
+  telegramUsername: 'RaufurRahim',
+  telegramDisplayName: '@RaufurRahim',
+  whatsappNumber: '+8801306556832',
+  whatsappDisplayName: 'Nexora Education',
+};
+
+/**
+ * Strips leading '@' and whitespace from a handle
+ */
+export function cleanHandle(handle: string): string {
+  if (!handle) return '';
+  return handle.trim().replace(/^@+/, '');
+}
+
+/**
+ * Strips non-digit characters to format a phone number for wa.me links.
+ * E.g., "+8801306556832" or "+880 1306-556832" -> "8801306556832"
+ */
+export function cleanPhoneNumber(phone: string): string {
+  if (!phone) return '';
+  return phone.replace(/[^\d]/g, '');
+}
+
+/**
+ * Builds a direct Telegram messaging URL with pre-filled message
+ */
+export function buildTelegramLink(username: string, message: string): string {
+  const clean = cleanHandle(username) || DEFAULT_ENROLLMENT_CONTACTS.telegramUsername;
+  const encoded = encodeURIComponent(message);
+  return `https://t.me/${clean}?text=${encoded}`;
+}
+
+/**
+ * Builds a direct WhatsApp messaging URL with pre-filled message
+ * Formats the destination phone number as pure digits for wa.me.
+ * Defaults to the configured phone number (+8801306556832).
+ */
+export function buildWhatsAppLink(target: string, message: string): string {
+  const digitsOnly = cleanPhoneNumber(target) || cleanPhoneNumber(DEFAULT_ENROLLMENT_CONTACTS.whatsappNumber);
+  const encoded = encodeURIComponent(message);
+  return `https://wa.me/${digitsOnly}?text=${encoded}`;
+}
+
+/**
+ * Subscribes to real-time enrollment contact settings from Firestore
+ */
+export function subscribeEnrollmentContactSettings(
+  onChange: (settings: EnrollmentContactSettings) => void
+): () => void {
+  try {
+    const docRef = doc(db, 'settings', 'enrollmentContact');
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          onChange({
+            id: snap.id,
+            telegramUsername: data.telegramUsername || DEFAULT_ENROLLMENT_CONTACTS.telegramUsername,
+            telegramDisplayName: data.telegramDisplayName || DEFAULT_ENROLLMENT_CONTACTS.telegramDisplayName,
+            whatsappNumber: data.whatsappNumber || DEFAULT_ENROLLMENT_CONTACTS.whatsappNumber,
+            whatsappDisplayName: data.whatsappDisplayName || DEFAULT_ENROLLMENT_CONTACTS.whatsappDisplayName,
+            updatedAt: data.updatedAt,
+            updatedBy: data.updatedBy,
+          });
+        } else {
+          onChange(DEFAULT_ENROLLMENT_CONTACTS);
+        }
+      },
+      (error) => {
+        console.warn('[EnrollmentContacts] Listener notice (using default fallback):', error);
+        onChange(DEFAULT_ENROLLMENT_CONTACTS);
+      }
+    );
+  } catch (err) {
+    console.warn('[EnrollmentContacts] Init notice:', err);
+    onChange(DEFAULT_ENROLLMENT_CONTACTS);
+    return () => {};
+  }
+}
+
+/**
+ * Saves updated enrollment contact handles to Firestore
+ */
+export async function saveEnrollmentContactSettings(
+  settings: {
+    telegramUsername?: string;
+    telegramDisplayName?: string;
+    whatsappNumber?: string;
+    whatsappDisplayName?: string;
+  },
+  adminEmail?: string
+): Promise<boolean> {
+  const cleanTelegram = cleanHandle(settings.telegramUsername || '') || DEFAULT_ENROLLMENT_CONTACTS.telegramUsername;
+  const telegramDisplayName = (settings.telegramDisplayName || '').trim() || DEFAULT_ENROLLMENT_CONTACTS.telegramDisplayName;
+  const rawWhatsApp = (settings.whatsappNumber || '').trim() || DEFAULT_ENROLLMENT_CONTACTS.whatsappNumber;
+  const whatsappDisplayName = (settings.whatsappDisplayName || '').trim() || DEFAULT_ENROLLMENT_CONTACTS.whatsappDisplayName;
+
+  const docRef = doc(db, 'settings', 'enrollmentContact');
+  await setDoc(
+    docRef,
+    {
+      telegramUsername: cleanTelegram,
+      telegramDisplayName,
+      whatsappNumber: rawWhatsApp,
+      whatsappDisplayName,
+      updatedAt: new Date().toISOString(),
+      updatedBy: adminEmail || 'Admin',
+      serverTimestamp: serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  return true;
+}

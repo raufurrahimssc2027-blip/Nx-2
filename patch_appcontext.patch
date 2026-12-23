@@ -1,0 +1,13 @@
+--- src/context/AppContext.tsx
++++ src/context/AppContext.tsx
+@@ -1237,6 +1237,10 @@
+       if (record) {
+         if (record.status === 'revoked' || record.status === 'inactive') return false;
+         if (record.status === 'expired') return false;
++        if (record.startDate) {
++          const startTime = new Date(record.startDate).getTime();
++          if (!isNaN(startTime) && startTime > Date.now()) return false;
++        }
+         if (record.expiresAt) {
+           const expTime = new Date(record.expiresAt).getTime();
+           if (!isNaN(expTime) && expTime <= Date.now()) return false;

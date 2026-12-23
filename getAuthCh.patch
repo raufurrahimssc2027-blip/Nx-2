@@ -1,0 +1,46 @@
+--- src/lib/quizService.ts
++++ src/lib/quizService.ts
+@@ -62,6 +62,39 @@
+ /**
+  * Retrieve all quiz questions for a specific lecture.
+  * Hierarchy validation: Verifies that questions belong to the requested courseId, subjectId, and lectureId.
+  */
++export async function getQuizQuestionsByChapter(
++  courseId: string,
++  subjectId: string,
++  chapterId: string
++): Promise<QuizQuestion[]> {
++  if (!chapterId) {
++    return [];
++  }
++
++  const questionMap = new Map<string, QuizQuestion>();
++  const trimmedChId = chapterId.trim();
++
++  try {
++    const q = query(
++      collection(db, QUIZ_QUESTIONS_COLLECTION),
++      where('chapterId', '==', trimmedChId)
++    );
++    const snapshot = await getDocs(q);
++
++    snapshot.forEach((docSnap) => {
++      const data = docSnap.data() as QuizQuestion;
++      if (data && data.chapterId && data.chapterId.trim() === trimmedChId) {
++        const id = docSnap.id || data.id || data.questionId;
++        questionMap.set(id, {
++          ...data,
++          id,
++          questionId: data.questionId || id,
++        });
++      }
++    });
++    const result = Array.from(questionMap.values());
++    return result;
++  } catch (error) {
++    console.error('[QuizService] Error fetching questions for chapter:', error);
++    return [];
++  }
++}
++
+ export async function getQuizQuestionsByLecture(

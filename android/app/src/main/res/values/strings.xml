@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Nexora</string>
+    <string name="title_activity_main">Nexora</string>
+    <string name="package_name">com.nexora.education</string>
+    <string name="custom_url_scheme">com.nexora.education</string>
+    <string name="server_client_id">197598863377-jeijldbgo9ng4v8t4iq190caug04sjku.apps.googleusercontent.com</string>
+</resources>

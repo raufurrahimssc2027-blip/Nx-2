@@ -1,0 +1,1880 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile with role-based access control (student or admin)",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name shown across the Nexora interface"
+        },
+        "fullName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Student's full legal or academic name"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Preferred display name shown across UI"
+        },
+        "nameSource": {
+          "type": "string",
+          "enum": ["custom", "google", "placeholder"],
+          "description": "Origin of user's display name"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User's email address"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "admin"],
+          "description": "User permission role"
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "User's avatar photo URL"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Synced avatar URL for UI components"
+        },
+        "avatarStoragePath": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Firebase Storage object path for uploaded profile picture"
+        },
+        "avatarSource": {
+          "type": "string",
+          "enum": ["custom", "removed", "google"],
+          "description": "Tracks custom upload vs explicit removal vs Google default avatar"
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Student contact phone number"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Legacy alias for student contact phone number"
+        },
+        "institution": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Student's school, college, or university"
+        },
+        "academicLevel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Class or academic level (e.g., SSC, HSC)"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional short student bio"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp of user registration"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update"
+        },
+        "accountNumber": {
+          "type": "string",
+          "description": "Unique student Nexora account ID"
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Unique student referral code (e.g. RAUF7K2P)"
+        },
+        "referredBy": {
+          "type": "string",
+          "description": "UID of referrer who invited this student"
+        },
+        "referredByCode": {
+          "type": "string",
+          "description": "Referral code used by this student"
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether push notifications are enabled for the student"
+        },
+        "streakNotifEnabled": {
+          "type": "boolean",
+          "description": "Whether daily streak reminders are enabled"
+        },
+        "streakReminderTime": {
+          "type": "string",
+          "description": "Configured daily reminder time in HH:mm"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "Student local IANA timezone e.g. Asia/Dhaka"
+        },
+        "notificationsLastReadAt": {
+          "type": "string",
+          "description": "ISO timestamp indicating all notifications prior are marked read"
+        }
+      },
+      "required": ["uid", "name", "email", "role", "createdAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Unique referral code registry preventing duplicate referral codes across all students",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Unique uppercase referral code"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Student user UID"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp of code reservation"
+        },
+        "name": {
+          "type": "string",
+          "description": "Student display name"
+        },
+        "accountNumber": {
+          "type": "string",
+          "description": "Student account number"
+        }
+      },
+      "required": ["code", "uid"]
+    },
+    "CourseDivision": {
+      "title": "CourseDivision",
+      "description": "Dynamic optional division nested inside a CourseCategory",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable division identifier"
+        },
+        "name": {
+          "type": "string",
+          "description": "Primary division name"
+        },
+        "nameEn": {
+          "type": "string",
+          "description": "English division name"
+        },
+        "nameBn": {
+          "type": "string",
+          "description": "Bengali division name"
+        },
+        "slug": {
+          "type": "string",
+          "description": "Division URL-safe slug unique within the category"
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display sorting order within the category"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the division is active and selectable"
+        }
+      },
+      "required": ["id", "name", "slug", "sortOrder", "isActive"]
+    },
+    "CourseCategory": {
+      "title": "CourseCategory",
+      "description": "Dynamic course category managed by administrators",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable category identifier matching document ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Primary category name"
+        },
+        "slug": {
+          "type": "string",
+          "description": "Category unique slug"
+        },
+        "nameEn": {
+          "type": "string",
+          "description": "English category name"
+        },
+        "nameBn": {
+          "type": "string",
+          "description": "Bengali category name"
+        },
+        "thumbnail": {
+          "type": "string",
+          "description": "Optional http(s) thumbnail image URL"
+        },
+        "image": {
+          "type": "string",
+          "description": "Optional http(s) image URL alias mirroring thumbnail"
+        },
+        "hasDivisions": {
+          "type": "boolean",
+          "description": "Whether divisions are enabled for this category"
+        },
+        "divisions": {
+          "type": "array",
+          "description": "Dynamic list of divisions belonging to this category (CourseDivision items)"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the category is visible on the Home Page and Courses views"
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Primary sorting order"
+        },
+        "description": {
+          "type": "string",
+          "description": "English description"
+        },
+        "descriptionBn": {
+          "type": "string",
+          "description": "Bengali description"
+        },
+        "icon": {
+          "type": "string",
+          "description": "Lucide icon name"
+        },
+        "color": {
+          "type": "string",
+          "description": "Theme color code or accent key"
+        },
+        "displayOrder": {
+          "type": "number",
+          "description": "Legacy sorting order alias mirroring sortOrder"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        }
+      },
+      "required": ["id", "slug", "nameEn", "nameBn"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Educational course managed by administrators",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Course identifier"
+        },
+        "title": {
+          "type": "string",
+          "description": "Course title"
+        },
+        "titleBn": {
+          "type": "string",
+          "description": "Bengali course title"
+        },
+        "category": {
+          "type": "string",
+          "description": "Legacy course category slug"
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Stable reference to CourseCategory.id"
+        },
+        "categoryName": {
+          "type": "string",
+          "description": "Denormalized display name of the assigned category"
+        },
+        "divisionId": {
+          "type": "string",
+          "description": "Optional stable reference to CourseDivision.id within the assigned category"
+        },
+        "divisionName": {
+          "type": "string",
+          "description": "Optional denormalized display name of the assigned division"
+        },
+        "categoryIds": {
+          "type": "array",
+          "description": "All unique stable CourseCategory.id references assigned to this course (primary first)",
+          "items": { "type": "string" }
+        },
+        "categoryAssignments": {
+          "type": "array",
+          "description": "Ordered category and optional division assignments for this course (index 0 is primary)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "categoryId": { "type": "string" },
+              "categoryName": { "type": ["string", "null"] },
+              "categoryLabelEn": { "type": ["string", "null"] },
+              "categoryLabelBn": { "type": ["string", "null"] },
+              "categorySlug": { "type": ["string", "null"] },
+              "divisionId": { "type": ["string", "null"] },
+              "divisionName": { "type": ["string", "null"] }
+            },
+            "required": ["categoryId"]
+          }
+        },
+        "price": {
+          "type": "number",
+          "description": "Regular (original) course price synchronized with originalPrice"
+        },
+        "discountPrice": {
+          "type": "number",
+          "description": "Offer (discounted) selling price synchronized with discountedPrice"
+        },
+        "originalPrice": {
+          "type": "number",
+          "description": "Canonical original / real course price before discount"
+        },
+        "discountedPrice": {
+          "type": "number",
+          "description": "Canonical discounted / offer price; discount percentage is derived from originalPrice and discountedPrice"
+        },
+        "isFree": {
+          "type": "boolean",
+          "description": "Whether the course is explicitly configured as free (৳0)"
+        },
+        "catalogType": {
+          "type": "string",
+          "enum": ["full_course", "single_subject", "combo"],
+          "description": "Explicit catalog classification for Student App Course Type filtering"
+        },
+        "preBookingEnabled": {
+          "type": "boolean",
+          "description": "Whether pre-booking campaign metadata is enabled for this course"
+        },
+        "preBookingPrice": {
+          "type": "number",
+          "description": "Optional special pre-booking price when preBookingEnabled is true"
+        },
+        "preBookingEndAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional ISO timestamp when pre-booking ends (nullable)"
+        },
+        "preBookingLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional short pre-booking campaign label"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        "telegramGroupLink": {
+          "type": "string",
+          "description": "Telegram group link for student discussion"
+        },
+        "telegramChannelLink": {
+          "type": "string",
+          "description": "Official Telegram channel link for announcements"
+        },
+        "resources": {
+          "type": "array",
+          "description": "Customizable links and resources for the course",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "url": { "type": "string" },
+              "icon": { "type": "string" },
+              "enabled": { "type": "boolean" },
+              "order": { "type": "number" }
+            },
+            "required": ["id", "name", "url", "icon", "enabled", "order"]
+          }
+        }
+      },
+      "required": ["id", "title", "category"]
+    },
+    "ClassItem": {
+      "title": "ClassItem",
+      "description": "Class video and materials under a course subject",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Class identifier"
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Associated course ID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Class title"
+        }
+      },
+      "required": ["id", "courseId", "title"]
+    },
+    "ClassSlide": {
+      "title": "ClassSlide",
+      "description": "Presentation slide or document associated with a class",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Slide identifier"
+        },
+        "classId": {
+          "type": "string",
+          "description": "Associated class ID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Slide title"
+        },
+        "url": {
+          "type": "string",
+          "description": "Document or presentation embed URL"
+        }
+      },
+      "required": ["id", "title", "url"]
+    },
+    "ClassSource": {
+      "title": "ClassSource",
+      "description": "Video streaming source for a class",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Source identifier"
+        },
+        "name": {
+          "type": "string",
+          "description": "Source label"
+        },
+        "type": {
+          "type": "string",
+          "description": "Source stream type"
+        },
+        "url": {
+          "type": "string",
+          "description": "Stream URL"
+        }
+      },
+      "required": ["id", "name", "type", "url"]
+    },
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "description": "Educational quiz question linked permanently to Course -> Subject -> Lecture hierarchy",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Quiz question unique identifier"
+        },
+        "questionId": {
+          "type": "string",
+          "description": "Quiz question ID"
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Associated course ID"
+        },
+        "subjectId": {
+          "type": "string",
+          "description": "Associated subject ID"
+        },
+        "lectureId": {
+          "type": "string",
+          "description": "Mandatory associated lecture ID"
+        },
+        "chapterId": {
+          "type": "string",
+          "description": "Optional associated chapter ID"
+        },
+        "question": {
+          "type": "string",
+          "description": "Quiz question text prompt"
+        },
+        "options": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Multiple choice options"
+        },
+        "correctAnswer": {
+          "type": "number",
+          "description": "0-based index of the correct option"
+        },
+        "explanation": {
+          "type": "string",
+          "description": "Solution and explanation for the question"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      },
+      "required": ["id", "courseId", "subjectId", "lectureId", "question", "options", "correctAnswer", "explanation", "createdAt"]
+    },
+    "CourseAccess": {
+      "title": "CourseAccess",
+      "description": "Student course enrollment and manual access record",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Access record ID"
+        },
+        "studentUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the student"
+        },
+        "studentId": {
+          "type": "string",
+          "description": "Student account ID (e.g. NX-000001)"
+        },
+        "studentName": {
+          "type": "string",
+          "description": "Student display name"
+        },
+        "studentEmail": {
+          "type": "string",
+          "description": "Student email"
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Course identifier"
+        },
+        "courseTitle": {
+          "type": "string",
+          "description": "Course title"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked", "expired"],
+          "description": "Access status"
+        },
+        "accessType": {
+          "type": "string",
+          "enum": ["purchase", "admin_granted"],
+          "description": "How the access was acquired"
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "Admin UID or email who granted access"
+        },
+        "grantedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the granting admin for per-admin ownership scoping"
+        },
+        "grantedByEmail": {
+          "type": "string",
+          "description": "Normalized email of the granting admin"
+        },
+        "grantedByName": {
+          "type": "string",
+          "description": "Display name of the granting admin"
+        },
+        "grantedAt": {
+          "type": "string",
+          "description": "ISO timestamp when access was granted"
+        },
+        "expiresAt": {
+          "type": "string",
+          "description": "Optional ISO timestamp when access expires"
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Administrative notes"
+        },
+        "amountPaid": {
+          "type": "number",
+          "description": "Amount paid if purchased"
+        }
+      },
+      "required": ["studentUid", "courseId", "status", "accessType"]
+    },
+    "EnrollmentRequest": {
+      "title": "EnrollmentRequest",
+      "description": "Student enrollment request submitted with referral and payment details, requiring admin confirmation",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique secure request ID"
+        },
+        "studentUid": {
+          "type": "string",
+          "description": "Student user UID"
+        },
+        "studentName": {
+          "type": "string",
+          "description": "Student display name"
+        },
+        "studentEmail": {
+          "type": "string",
+          "description": "Student email address"
+        },
+        "studentAccountNumber": {
+          "type": "string",
+          "description": "Student account ID (e.g. NX-000001)"
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Course identifier"
+        },
+        "courseTitle": {
+          "type": "string",
+          "description": "Course title"
+        },
+        "coursePrice": {
+          "type": "number",
+          "description": "Course original price"
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Referral code applied"
+        },
+        "referrerUid": {
+          "type": "string",
+          "description": "Referrer user UID"
+        },
+        "referrerName": {
+          "type": "string",
+          "description": "Referrer display name"
+        },
+        "discountRate": {
+          "type": "number",
+          "description": "Student discount percentage rate"
+        },
+        "discountAmount": {
+          "type": "number",
+          "description": "Discount amount in BDT"
+        },
+        "commissionRate": {
+          "type": "number",
+          "description": "Referrer commission percentage rate"
+        },
+        "expectedCommission": {
+          "type": "number",
+          "description": "Expected commission amount"
+        },
+        "finalPayableAmount": {
+          "type": "number",
+          "description": "Final payable amount after discounts"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "rejected", "cancelled"],
+          "description": "Current status of enrollment request"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp of request creation"
+        },
+        "confirmedAt": {
+          "type": "string",
+          "description": "ISO timestamp of confirmation"
+        },
+        "confirmedBy": {
+          "type": "string",
+          "description": "Admin identifier who confirmed the request"
+        },
+        "confirmedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who confirmed the request"
+        },
+        "confirmedByEmail": {
+          "type": "string",
+          "description": "Normalized email of the admin who confirmed the request"
+        },
+        "rejectedBy": {
+          "type": "string",
+          "description": "Admin identifier who rejected the request"
+        },
+        "rejectedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who rejected the request"
+        },
+        "rejectedByEmail": {
+          "type": "string",
+          "description": "Normalized email of the admin who rejected the request"
+        },
+        "isCombo": {
+          "type": "boolean",
+          "description": "Whether this enrollment request is for a combo course bundle"
+        },
+        "comboId": {
+          "type": "string",
+          "description": "Associated combo package ID when isCombo is true"
+        },
+        "comboName": {
+          "type": "string",
+          "description": "Combo package display name when isCombo is true"
+        },
+        "comboCourseIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Deduplicated list of included course IDs for the combo request"
+        }
+      },
+      "required": ["id", "studentUid", "courseId", "finalPayableAmount", "status", "createdAt"]
+    },
+    "AdminActivity": {
+      "title": "AdminActivity",
+      "description": "Audit record of administrator actions such as promoting or revoking admin roles",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Activity record identifier"
+        },
+        "performedBy": {
+          "type": "string",
+          "description": "Admin identifier (email or name) who performed the action"
+        },
+        "performedByUid": {
+          "type": "string",
+          "description": "Admin UID"
+        },
+        "targetUserId": {
+          "type": "string",
+          "description": "UID of the user affected"
+        },
+        "targetUserEmail": {
+          "type": "string",
+          "description": "Email of the affected user"
+        },
+        "targetUserName": {
+          "type": "string",
+          "description": "Name of the affected user"
+        },
+        "targetStudentId": {
+          "type": "string",
+          "description": "Student ID (account number) of the affected user"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["make_admin", "remove_admin", "add_admin", "update_role", "toggle_status"],
+          "description": "Action performed"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "super_admin"],
+          "description": "Assigned admin role"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive"],
+          "description": "Admin status"
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "ISO timestamp of the activity"
+        }
+      },
+      "required": ["performedBy", "targetUserId", "action"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit database record for authorized administrators with role and active status",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Admin record identifier"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Google account email"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "super_admin"],
+          "description": "Admin permission level"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this administrator account is currently active"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when admin was authorized"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID or email of the Super Admin who authorized this admin"
+        }
+      },
+      "required": ["uid", "email", "role", "active"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Discount coupon code for course purchases",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "discountType": { "type": "string", "enum": ["percentage"] },
+        "discountValue": { "type": "number" },
+        "applicableCourseIds": { "type": "array", "items": { "type": "string" } },
+        "appliesToAllCourses": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "usedCount": { "type": "number" }
+      },
+      "required": ["code", "discountType", "discountValue", "active"]
+    },
+    "SaleRecord": {
+      "title": "SaleRecord",
+      "description": "Course sales and revenue transaction record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "courseId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "finalPrice": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["completed", "paid", "free", "pending", "failed", "refunded"] },
+        "grantedBy": { "type": "string" },
+        "grantedByUid": { "type": "string" },
+        "grantedByEmail": { "type": "string" },
+        "grantedByName": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedByName": { "type": "string" }
+      },
+      "required": ["courseId", "studentId", "finalPrice", "paymentStatus"]
+    },
+    "EnrollmentContactSettings": {
+      "title": "EnrollmentContactSettings",
+      "description": "Enrollment communication channels configuration (Telegram, WhatsApp)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "telegramUsername": { "type": "string" },
+        "telegramDisplayName": { "type": "string" },
+        "whatsappNumber": { "type": "string" },
+        "whatsappDisplayName": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["telegramUsername", "whatsappNumber"]
+    },
+    "AppUpdateSettings": {
+      "title": "AppUpdateSettings",
+      "description": "Android APK Update configuration stored at settings/appUpdate with draft and published snapshots",
+      "type": "object",
+      "properties": {
+        "isPublished": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["disabled", "active", "maintenance"] },
+        "draft": { "type": "object" },
+        "published": { "type": "object" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "publishedAt": { "type": "string" },
+        "publishedBy": { "type": "string" }
+      },
+      "required": ["isPublished", "status", "draft", "updatedAt"]
+    },
+    "DailyLearningActivity": {
+      "title": "DailyLearningActivity",
+      "description": "Student real daily learning activity time in seconds tracked across video lectures and slide study sessions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique key (e.g. userId_YYYY-MM-DD)" },
+        "userId": { "type": "string", "description": "Student user UID" },
+        "date": { "type": "string", "description": "Calendar date in YYYY-MM-DD" },
+        "totalSeconds": { "type": "number", "description": "Accumulated active study seconds for the day" },
+        "videoSeconds": { "type": "number", "description": "Active video watching seconds" },
+        "slideSeconds": { "type": "number", "description": "Active slide study seconds" },
+        "lastUpdated": { "type": "string", "description": "ISO timestamp or server time" }
+      },
+      "required": ["id", "userId", "date", "totalSeconds"]
+    },
+    "CustomCommissionRule": {
+      "title": "CustomCommissionRule",
+      "description": "Custom fixed commission assigned to specific referrer user and optional specific course",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string", "description": "Referrer user UID" },
+        "userName": { "type": "string", "description": "Referrer display name" },
+        "userEmail": { "type": "string", "description": "Referrer email address" },
+        "userReferralCode": { "type": "string", "description": "Referrer referral code" },
+        "courseId": { "type": "string", "description": "Course ID or 'global'" },
+        "courseTitle": { "type": "string", "description": "Course title or 'All Courses'" },
+        "fixedCommissionAmount": { "type": "number", "description": "Fixed BDT commission amount" },
+        "enabled": { "type": "boolean", "description": "Whether rule is active" },
+        "createdAt": { "type": "string", "description": "Creation timestamp" }
+      },
+      "required": ["id", "userId", "courseId", "fixedCommissionAmount", "enabled"]
+    },
+    "StudentProgress": {
+      "title": "StudentProgress",
+      "description": "Student persistent progress item for classes and slides",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Deterministic progress document ID" },
+        "studentId": { "type": "string", "description": "Student user UID" },
+        "courseId": { "type": "string", "description": "Course identifier" },
+        "chapterId": { "type": "string", "description": "Chapter identifier" },
+        "classId": { "type": "string", "description": "Class/lecture identifier" },
+        "slideId": { "type": "string", "description": "Slide identifier if type is slide" },
+        "type": { "type": "string", "enum": ["class", "slide"], "description": "Type of item" },
+        "isCompleted": { "type": "boolean", "description": "Whether marked done" },
+        "completedAt": { "type": "string", "description": "Completion ISO timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update timestamp" }
+      },
+      "required": ["id", "studentId", "courseId", "type", "isCompleted"]
+    },
+    "UserSession": {
+      "title": "UserSession",
+      "description": "Student active login session tracking for the hard 2-login limit",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Session unique identifier" },
+        "userId": { "type": "string", "description": "User account UID" },
+        "deviceInfo": { "type": "string", "description": "Device and browser description (e.g. Android • Chrome)" },
+        "platform": { "type": "string", "enum": ["android", "ios", "windows", "macos", "linux", "web", "unknown"], "description": "Device operating system platform" },
+        "browser": { "type": "string", "description": "Web browser or app name" },
+        "isActive": { "type": "boolean", "description": "Whether this login session is currently active" },
+        "createdAt": { "type": "string", "description": "Creation ISO timestamp" },
+        "lastActiveAt": { "type": "string", "description": "Last activity ISO timestamp" },
+        "revokedAt": { "type": "string", "description": "Revocation timestamp if removed" },
+        "revokedReason": { "type": "string", "description": "Reason for session invalidation" }
+      },
+      "required": ["id", "userId", "deviceInfo", "platform", "browser", "isActive", "createdAt", "lastActiveAt"]
+    },
+    "ChapterLibraryCategory": {
+      "title": "ChapterLibraryCategory",
+      "description": "Reusable academic class or category entry for the Chapter Name Library",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Deterministic category ID" },
+        "name": { "type": "string", "description": "Display category/class name" },
+        "normalizedName": { "type": "string", "description": "Lowercase trimmed canonical name for duplicate detection" },
+        "order": { "type": "number", "description": "Sorting order" },
+        "createdAt": { "type": "string", "description": "Creation ISO timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update ISO timestamp" },
+        "createdBy": { "type": "string", "description": "Admin email or UID" }
+      },
+      "required": ["id", "name", "normalizedName", "createdAt", "updatedAt"]
+    },
+    "ChapterLibrarySubject": {
+      "title": "ChapterLibrarySubject",
+      "description": "Reusable subject entry scoped to a ChapterLibraryCategory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Deterministic subject ID" },
+        "categoryId": { "type": "string", "description": "Parent ChapterLibraryCategory ID" },
+        "name": { "type": "string", "description": "Subject display name" },
+        "normalizedName": { "type": "string", "description": "Lowercase trimmed canonical subject name" },
+        "order": { "type": "number", "description": "Sorting order" },
+        "createdAt": { "type": "string", "description": "Creation ISO timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update ISO timestamp" },
+        "createdBy": { "type": "string", "description": "Admin email or UID" }
+      },
+      "required": ["id", "categoryId", "name", "normalizedName", "createdAt", "updatedAt"]
+    },
+    "ChapterLibraryChapter": {
+      "title": "ChapterLibraryChapter",
+      "description": "Reusable chapter entry scoped to a ChapterLibraryCategory and ChapterLibrarySubject",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Deterministic chapter ID" },
+        "categoryId": { "type": "string", "description": "Parent ChapterLibraryCategory ID" },
+        "subjectId": { "type": "string", "description": "Parent ChapterLibrarySubject ID" },
+        "number": { "type": "number", "description": "Chapter number within the subject" },
+        "name": { "type": "string", "description": "Chapter title" },
+        "normalizedName": { "type": "string", "description": "Lowercase trimmed canonical chapter name" },
+        "createdAt": { "type": "string", "description": "Creation ISO timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update ISO timestamp" },
+        "createdBy": { "type": "string", "description": "Admin email or UID" }
+      },
+      "required": ["id", "categoryId", "subjectId", "number", "name", "normalizedName", "createdAt", "updatedAt"]
+    },
+    "CategoryLibrary": {
+      "title": "CategoryLibrary",
+      "description": "Central Chapter Library metadata scoped to a single Category or Category + Division",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Deterministic library ID (clib_cat_<catId> or clib_div_<catId>__<divId>)" },
+        "categoryId": { "type": "string", "description": "Owning Category ID" },
+        "divisionId": { "type": "string", "description": "Owning Division ID or null when category has no divisions" },
+        "categoryName": { "type": "string", "description": "Snapshot of owning Category name" },
+        "divisionName": { "type": "string", "description": "Snapshot of owning Division name or null" },
+        "version": { "type": "number", "description": "Monotonic published version counter" },
+        "active": { "type": "boolean", "description": "Whether the library is published and readable by students" },
+        "importStatus": { "type": "string", "enum": ["idle", "pending", "validating", "importing", "completed", "failed"] },
+        "activeImportId": { "type": "string", "description": "In-flight libraryImportHistory ID or null" },
+        "subjectCount": { "type": "number" },
+        "chapterCount": { "type": "number" },
+        "lectureCount": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["id", "categoryId", "categoryName", "version", "active", "importStatus", "subjectCount", "chapterCount", "lectureCount", "createdAt", "updatedAt", "updatedBy"]
+    },
+    "CentralLibrarySubject": {
+      "title": "CentralLibrarySubject",
+      "description": "Shared subject inside a CategoryLibrary",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "libraryId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "divisionId": { "type": "string" },
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "normalizedName": { "type": "string" },
+        "iconName": { "type": "string" },
+        "sortOrder": { "type": "number" },
+        "importVersion": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "libraryId", "categoryId", "name", "normalizedName", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "CentralLibraryChapter": {
+      "title": "CentralLibraryChapter",
+      "description": "Shared numbered chapter inside a CentralLibrarySubject",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "libraryId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "divisionId": { "type": "string" },
+        "number": { "type": "number" },
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "normalizedName": { "type": "string" },
+        "sortOrder": { "type": "number" },
+        "importVersion": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "libraryId", "subjectId", "categoryId", "number", "name", "normalizedName", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "CentralLibraryLecture": {
+      "title": "CentralLibraryLecture",
+      "description": "Shared lecture entry (with optional default media URLs) inside a CentralLibraryChapter",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "libraryId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "chapterId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "divisionId": { "type": "string" },
+        "title": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "normalizedTitle": { "type": "string" },
+        "description": { "type": "string" },
+        "sortOrder": { "type": "number" },
+        "lectureNumber": { "type": "number" },
+        "lectureType": { "type": "string", "enum": ["regular", "full"] },
+        "durationMinutes": { "type": "number" },
+        "videoUrl": { "type": "string" },
+        "sourceType": { "type": "string" },
+        "sources": { "type": "array" },
+        "pdfFiles": { "type": "array" },
+        "slides": { "type": "array" },
+        "resources": { "type": "array" },
+        "isDemo": { "type": "boolean" },
+        "importVersion": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "libraryId", "subjectId", "chapterId", "categoryId", "title", "normalizedTitle", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "LibraryImportHistory": {
+      "title": "LibraryImportHistory",
+      "description": "Audit log for central library JSON imports and migrations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "libraryId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "divisionId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "divisionName": { "type": "string" },
+        "filename": { "type": "string" },
+        "sourceFormat": { "type": "string", "enum": ["canonical", "legacy_library", "legacy_backup", "subjects_array", "legacy_migration"] },
+        "mode": { "type": "string", "enum": ["merge", "replace"] },
+        "status": { "type": "string", "enum": ["pending", "validating", "importing", "completed", "failed"] },
+        "counts": { "type": "object" },
+        "errorSummary": { "type": "string" },
+        "importedBy": { "type": "string" },
+        "importedByUid": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "completedAt": { "type": "string" }
+      },
+      "required": ["id", "libraryId", "categoryId", "categoryName", "filename", "sourceFormat", "mode", "status", "counts", "importedBy", "importedByUid", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "System, course, class, material, live, or streak notification document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "message": { "type": "string" },
+        "messageBn": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "createdAtMs": { "type": "number" },
+        "isRead": { "type": "boolean" },
+        "targetAudience": { "type": "string", "enum": ["all_students", "enrolled_course", "specific_users"] },
+        "targetCourseId": { "type": "string" },
+        "targetSubjectId": { "type": "string" },
+        "targetChapterId": { "type": "string" },
+        "targetClassId": { "type": "string" },
+        "targetSlideId": { "type": "string" },
+        "targetQuizId": { "type": "string" },
+        "targetLiveId": { "type": "string" },
+        "targetUserIds": { "type": "array", "items": { "type": "string" } },
+        "resourceUrl": { "type": "string" },
+        "action": { "type": "string" }
+      },
+      "required": ["id", "type", "title", "message"]
+    },
+    "NotificationState": {
+      "title": "NotificationState",
+      "description": "Per-user persistent read state for a specific notification document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "notificationId": { "type": "string" },
+        "isRead": { "type": "boolean" },
+        "readAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "isRead", "readAt"]
+    },
+    "StreakNotificationLog": {
+      "title": "StreakNotificationLog",
+      "description": "Deduplication record tracking daily streak reminder delivery per student per local calendar date",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "date": { "type": "string" },
+        "notificationId": { "type": "string" },
+        "sentAt": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "userId", "date", "sentAt"]
+    },
+    "AiGlobalConfig": {
+      "title": "AiGlobalConfig",
+      "description": "Global Nexora AI Tutor configuration managed exclusively by administrators",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "model": { "type": "string", "enum": ["gemini-4-hydrogen", "gemini-3.1-flash-lite"] },
+        "dailyLimit": { "type": "integer" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["enabled", "model", "dailyLimit", "updatedAt", "updatedBy"]
+    },
+    "AiDailyUsage": {
+      "title": "AiDailyUsage",
+      "description": "Per-student daily AI usage counter keyed by uid and Asia/Dhaka date",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "studentEmail": { "type": "string" },
+        "date": { "type": "string" },
+        "usageDate": { "type": "string" },
+        "count": { "type": "integer" },
+        "questionCount": { "type": "integer" },
+        "lastUsedAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["userId", "studentUid", "date", "usageDate", "count", "questionCount", "lastUsedAt", "updatedAt"]
+    },
+    "AiMcqGenerationJob": {
+      "title": "AiMcqGenerationJob",
+      "description": "Persistent Gemini AI MCQ generation job tracking source slide, target chapter, counts, status, and errors",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "jobId": { "type": "string" },
+        "sourceUrl": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["google_slides", "google_docs", "google_drive_pdf", "google_drive_image", "google_drive_file"] },
+        "sourceFileId": { "type": "string" },
+        "sourceFileName": { "type": "string" },
+        "globalSubjectId": { "type": "string" },
+        "globalSubjectName": { "type": "string" },
+        "globalChapterId": { "type": "string" },
+        "globalChapterName": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseSubjectId": { "type": "string" },
+        "courseChapterId": { "type": "string" },
+        "lectureId": { "type": "string" },
+        "lectureTitle": { "type": "string" },
+        "slideSourceKey": { "type": "string" },
+        "triggerMode": { "type": "string", "enum": ["auto_backfill", "auto_lecture", "manual"] },
+        "board": { "type": "string" },
+        "year": { "type": "string" },
+        "importance": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "processing", "completed", "completed_with_warnings", "failed", "paused_quota", "needs_admin_action"] },
+        "generatedCount": { "type": "integer" },
+        "savedCount": { "type": "integer" },
+        "duplicateCount": { "type": "integer" },
+        "rejectedCount": { "type": "integer" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "errorDetails": { "type": "string" },
+        "errorCode": { "type": "string" },
+        "importId": { "type": "string" },
+        "sourceContentHash": { "type": "string" },
+        "retryCount": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "completedAt": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdByUid": { "type": "string" }
+      },
+      "required": ["id", "jobId", "sourceUrl", "sourceFileId", "sourceFileName", "globalSubjectId", "globalChapterId", "targetCount", "status", "generatedCount", "savedCount", "duplicateCount", "rejectedCount", "createdAt", "updatedAt", "createdBy"]
+    },
+    "ChapterMcqTarget": {
+      "title": "ChapterMcqTarget",
+      "description": "Global chapter progress tracking toward the shared 100 unique MCQ target combining JSON imports and AI generation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "globalSubjectId": { "type": "string" },
+        "globalSubjectName": { "type": "string" },
+        "globalChapterId": { "type": "string" },
+        "globalChapterName": { "type": "string" },
+        "targetCount": { "type": "integer" },
+        "totalUniqueCount": { "type": "integer" },
+        "jsonCount": { "type": "integer" },
+        "aiCount": { "type": "integer" },
+        "remainingCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["NOT_STARTED", "PROCESSING", "TARGET_REACHED", "INSUFFICIENT_SOURCE_CONTENT", "WAITING_FOR_NEW_SLIDES", "FAILED"] },
+        "discoveredLectureCount": { "type": "integer" },
+        "processedSlideCount": { "type": "integer" },
+        "pendingSlideCount": { "type": "integer" },
+        "failedJobCount": { "type": "integer" },
+        "lastUpdatedAt": { "type": "string" },
+        "lastError": { "type": "string" }
+      },
+      "required": ["id", "globalSubjectId", "globalChapterId", "targetCount", "totalUniqueCount", "remainingCount", "status", "lastUpdatedAt"]
+    },
+    "McqAutoBackfillState": {
+      "title": "McqAutoBackfillState",
+      "description": "Persistent global backfill migration progress tracking existing course slide scanning",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "status": { "type": "string", "enum": ["idle", "scanning", "completed", "paused", "failed"] },
+        "totalCourses": { "type": "integer" },
+        "scannedCourses": { "type": "integer" },
+        "totalLectures": { "type": "integer" },
+        "eligibleSlidesFound": { "type": "integer" },
+        "jobsCreated": { "type": "integer" },
+        "skippedCompletedChapters": { "type": "integer" },
+        "skippedAlreadyProcessedSlides": { "type": "integer" },
+        "lastScanStartedAt": { "type": "string" },
+        "lastScanCompletedAt": { "type": "string" },
+        "lastError": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "status", "totalCourses", "scannedCourses", "updatedAt"]
+    },
+    "ComboCourse": {
+      "title": "ComboCourse",
+      "description": "Admin-managed bundle of existing individual course IDs without duplicating course documents or content",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "courseIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ordered deduplicated list of existing individual course IDs"
+        },
+        "originalTotalPrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "discountPercentage": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": [
+        "id",
+        "name",
+        "courseIds",
+        "originalTotalPrice",
+        "sellingPrice",
+        "discountAmount",
+        "discountPercentage",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ComboEnrollment": {
+      "title": "ComboEnrollment",
+      "description": "Persistent record of a student's combo course enrollment",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "comboId": { "type": "string", "maxLength": 128 },
+        "comboName": { "type": "string", "maxLength": 160 },
+        "purchasedCourseIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "originalTotalPrice": { "type": "number" },
+        "purchasePrice": { "type": "number" },
+        "purchaseStatus": { "type": "string", "enum": ["active", "revoked", "expired"] },
+        "enrolledAt": { "type": "string", "maxLength": 64 },
+        "paymentReference": { "type": "string", "maxLength": 128 },
+        "grantedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": [
+        "id",
+        "studentUid",
+        "comboId",
+        "comboName",
+        "purchasedCourseIds",
+        "originalTotalPrice",
+        "purchasePrice",
+        "purchaseStatus",
+        "enrolledAt"
+      ]
+    },
+    "Ebook": {
+      "title": "Ebook",
+      "description": "Public-safe E-Book catalog document (pdfDriveFileId/pdfSourceUrl are strictly permitted on free books only; paid PDF references live exclusively in ebookPrivateSources)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 200 },
+        "author": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "thumbnailDriveFileId": { "type": "string", "maxLength": 120 },
+        "thumbnailSourceUrl": { "type": "string", "maxLength": 2048 },
+        "pdfDriveFileId": { "type": "string", "minLength": 10, "maxLength": 120, "pattern": "^[a-zA-Z0-9_-]{10,120}$" },
+        "pdfSourceUrl": { "type": "string", "maxLength": 2048, "pattern": "^https://(drive|docs)\\.google\\.com/.*" },
+        "classBatchId": { "type": "string", "maxLength": 128 },
+        "classBatchName": { "type": "string", "maxLength": 160 },
+        "classBatchIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "classBatchNames": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 160 },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "divisionId": { "type": "string", "maxLength": 128 },
+        "divisionName": { "type": "string", "maxLength": 160 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectName": { "type": "string", "maxLength": 200 },
+        "accessType": { "type": "string", "enum": ["free", "paid"] },
+        "price": { "type": "number", "minimum": 0 },
+        "regularPrice": { "type": "number", "minimum": 0 },
+        "discountedPrice": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "totalPages": { "type": "integer", "minimum": 0 },
+        "previewEnabled": { "type": "boolean" },
+        "previewPages": { "type": "integer", "minimum": 0 },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "thumbnailVerified": { "type": "boolean" },
+        "pdfVerified": { "type": "boolean" },
+        "pdfMimeType": { "type": "string", "maxLength": 100 },
+        "pdfFileSizeBytes": { "type": "number", "minimum": 0 },
+        "pdfAccessMode": { "type": "string", "enum": ["oauth_server", "oauth_admin", "public", "unknown"] },
+        "driveVerifiedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": [
+        "id",
+        "title",
+        "author",
+        "thumbnailDriveFileId",
+        "thumbnailSourceUrl",
+        "classBatchId",
+        "classBatchName",
+        "subjectId",
+        "subjectName",
+        "accessType",
+        "price",
+        "currency",
+        "totalPages",
+        "previewEnabled",
+        "previewPages",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "createdBy"
+      ]
+    },
+    "EbookPrivateSource": {
+      "title": "EbookPrivateSource",
+      "description": "Admin/server-only confidential Google Drive PDF references (never readable by students)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ebookId": { "type": "string" },
+        "pdfDriveFileId": { "type": "string", "maxLength": 120 },
+        "pdfSourceUrl": { "type": "string", "maxLength": 2048 },
+        "thumbnailDriveFileId": { "type": "string", "maxLength": 120 },
+        "thumbnailSourceUrl": { "type": "string", "maxLength": 2048 },
+        "pdfFileName": { "type": "string", "maxLength": 260 },
+        "pdfMimeType": { "type": "string", "maxLength": 100 },
+        "pdfFileSizeBytes": { "type": "number", "minimum": 0 },
+        "totalPagesDetected": { "type": "integer", "minimum": 0 },
+        "accessMode": { "type": "string", "enum": ["oauth_server", "oauth_admin", "public", "unknown"] },
+        "verifiedBy": { "type": "string", "maxLength": 160 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "ebookId",
+        "pdfDriveFileId",
+        "pdfSourceUrl",
+        "thumbnailDriveFileId",
+        "thumbnailSourceUrl",
+        "accessMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserBook": {
+      "title": "UserBook",
+      "description": "Student E-Book ownership and entitlement record (preserved on archive/delete)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "ebookId": { "type": "string" },
+        "ebookTitle": { "type": "string", "maxLength": 200 },
+        "accessType": { "type": "string", "enum": ["free", "paid"] },
+        "accessSource": { "type": "string", "enum": ["free_claim", "purchase", "admin_granted"] },
+        "status": { "type": "string", "enum": ["active", "revoked", "expired"] },
+        "paymentStatus": { "type": "string", "enum": ["free", "paid", "pending", "refunded"] },
+        "amountPaid": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "paymentReference": { "type": "string", "maxLength": 160 },
+        "grantedBy": { "type": "string", "maxLength": 160 },
+        "purchasedAt": { "type": "string", "maxLength": 64 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "userId",
+        "ebookId",
+        "accessType",
+        "accessSource",
+        "status",
+        "paymentStatus",
+        "amountPaid",
+        "currency",
+        "purchasedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EbookReadingProgress": {
+      "title": "EbookReadingProgress",
+      "description": "Per-student reading progress for an E-Book",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "ebookId": { "type": "string" },
+        "currentPage": { "type": "integer", "minimum": 1 },
+        "totalPages": { "type": "integer", "minimum": 0 },
+        "percentComplete": { "type": "number", "minimum": 0, "maximum": 100 },
+        "lastZoom": { "type": "number", "minimum": 0.25, "maximum": 5 },
+        "isCompleted": { "type": "boolean" },
+        "lastReadAt": { "type": "string", "maxLength": 64 },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "userId",
+        "ebookId",
+        "currentPage",
+        "totalPages",
+        "percentComplete",
+        "isCompleted",
+        "lastReadAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EbookBookmark": {
+      "title": "EbookBookmark",
+      "description": "Per-student saved bookmark page inside an E-Book",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "ebookId": { "type": "string" },
+        "pageNumber": { "type": "integer", "minimum": 1 },
+        "label": { "type": "string", "maxLength": 160 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "userId",
+        "ebookId",
+        "pageNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EbookReadingSession": {
+      "title": "EbookReadingSession",
+      "description": "Per-student E-Book reading session analytics",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "ebookId": { "type": "string" },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "endedAt": { "type": "string", "maxLength": 64 },
+        "durationSeconds": { "type": "integer", "minimum": 0 },
+        "startPage": { "type": "integer", "minimum": 1 },
+        "endPage": { "type": "integer", "minimum": 1 },
+        "pagesRead": { "type": "integer", "minimum": 0 },
+        "devicePlatform": { "type": "string", "enum": ["web", "android", "ios"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "userId",
+        "ebookId",
+        "startedAt",
+        "durationSeconds",
+        "startPage",
+        "endPage",
+        "pagesRead",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/settings/{settingId}": {
+      "schema": {
+        "$ref": "EnrollmentContactSettings"
+      },
+      "description": "System settings such as enrollment contact handles readable by all and updated by admins"
+    },
+    "/ai_config/{docId}": {
+      "schema": {
+        "$ref": "AiGlobalConfig"
+      },
+      "description": "Global Nexora AI configuration document (ai_config/global) readable by app and writable only by admins"
+    },
+    "/aiUsage/{docId}": {
+      "schema": {
+        "$ref": "AiDailyUsage"
+      },
+      "description": "Monotonic per-student daily AI response count keyed by {uid}_{YYYY-MM-DD} in Asia/Dhaka"
+    },
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "UserProfile"
+      },
+      "description": "User profile with role-based permissions"
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": {
+        "$ref": "UserSession"
+      },
+      "description": "Student active login sessions subcollection enforcing the 2-session hard limit"
+    },
+    "/users/{userId}/progress/{progressId}": {
+      "schema": {
+        "$ref": "StudentProgress"
+      },
+      "description": "Student persistent progress tracking records for each lecture and slide"
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "AdminRecord"
+      },
+      "description": "Explicit admin authorization registry with active flag and super_admin/admin role"
+    },
+    "/adminActivity/{activityId}": {
+      "schema": {
+        "$ref": "AdminActivity"
+      },
+      "description": "Audit trail of admin privilege changes"
+    },
+    "/coupons/{couponId}": {
+      "schema": {
+        "$ref": "Coupon"
+      },
+      "description": "Discount coupons collection"
+    },
+    "/sales/{saleId}": {
+      "schema": {
+        "$ref": "SaleRecord"
+      },
+      "description": "Sales and transactions collection"
+    },
+    "/courseAccess/{accessId}": {
+      "schema": {
+        "$ref": "CourseAccess"
+      },
+      "description": "Course access records managed by administrators"
+    },
+    "/categories/{categoryId}": {
+      "schema": {
+        "$ref": "CourseCategory"
+      },
+      "description": "Categories collection readable by students and manageable by admins"
+    },
+    "/courses/{courseId}": {
+      "schema": {
+        "$ref": "Course"
+      },
+      "description": "Courses collection readable by students and manageable by admins"
+    },
+    "/classes/{classId}": {
+      "schema": {
+        "$ref": "ClassItem"
+      },
+      "description": "Classes collection readable by students and manageable by admins"
+    },
+    "/slides/{slideId}": {
+      "schema": {
+        "$ref": "ClassSlide"
+      },
+      "description": "Educational slides readable by students and manageable by admins"
+    },
+    "/sources/{sourceId}": {
+      "schema": {
+        "$ref": "ClassSource"
+      },
+      "description": "Educational sources readable by students and manageable by admins"
+    },
+    "/referralCodes/{code}": {
+      "schema": {
+        "$ref": "ReferralCode"
+      },
+      "description": "Unique referral code index to ensure uniqueness across all student accounts"
+    },
+    "/referrals/{referralId}": {
+      "description": "Referral earnings and commission tracking"
+    },
+    "/walletTransactions/{txId}": {
+      "description": "Wallet transactions ledger for students"
+    },
+    "/withdrawalRequests/{requestId}": {
+      "description": "Student bKash withdrawal requests"
+    },
+    "/enrollmentRequests/{requestId}": {
+      "schema": {
+        "$ref": "EnrollmentRequest"
+      },
+      "description": "Pending student enrollment requests requiring admin verification and confirmation"
+    },
+    "/courseRoutines/{routineId}": {
+      "schema": {
+        "$ref": "CourseRoutine"
+      },
+      "description": "Course routines uploaded by admin (images or PDFs) readable by students and manageable by admins"
+    },
+    "/quizQuestions/{questionId}": {
+      "schema": {
+        "$ref": "QuizQuestion"
+      },
+      "description": "Educational quiz questions collection linked to Course -> Subject -> Lecture hierarchy, readable by students and manageable by admins"
+    },
+    "/userDailyActivity/{activityId}": {
+      "schema": {
+        "$ref": "DailyLearningActivity"
+      },
+      "description": "Real daily learning duration records for students, keyed by userId and date"
+    },
+    "/customCommissions/{ruleId}": {
+      "schema": {
+        "$ref": "CustomCommissionRule"
+      },
+      "description": "Custom fixed commission rules for specific referrers and courses"
+    },
+    "/chapterLibraryCategories/{categoryId}": {
+      "schema": {
+        "$ref": "ChapterLibraryCategory"
+      },
+      "description": "Admin-managed reusable academic categories/classes for Smart Chapter Upload"
+    },
+    "/chapterLibrarySubjects/{subjectId}": {
+      "schema": {
+        "$ref": "ChapterLibrarySubject"
+      },
+      "description": "Admin-managed reusable subjects linked to ChapterLibraryCategory"
+    },
+    "/chapterLibraryChapters/{chapterId}": {
+      "schema": {
+        "$ref": "ChapterLibraryChapter"
+      },
+      "description": "Admin-managed reusable numbered chapters linked to ChapterLibraryCategory and ChapterLibrarySubject"
+    },
+    "/categoryLibraries/{libraryId}": {
+      "schema": { "$ref": "CategoryLibrary" },
+      "description": "Central Chapter Library root metadata scoped to a Category or Category + Division"
+    },
+    "/librarySubjects/{subjectId}": {
+      "schema": { "$ref": "CentralLibrarySubject" },
+      "description": "Shared subjects belonging to a CategoryLibrary"
+    },
+    "/libraryChapters/{chapterId}": {
+      "schema": { "$ref": "CentralLibraryChapter" },
+      "description": "Shared chapters belonging to a CentralLibrarySubject"
+    },
+    "/libraryLectures/{lectureId}": {
+      "schema": { "$ref": "CentralLibraryLecture" },
+      "description": "Shared lectures and optional default media links belonging to a CentralLibraryChapter"
+    },
+    "/libraryImportHistory/{importId}": {
+      "schema": { "$ref": "LibraryImportHistory" },
+      "description": "Immutable admin audit log of JSON imports into a CategoryLibrary"
+    },
+    "/users/{userId}/notificationStates/{notifId}": {
+      "schema": {
+        "$ref": "NotificationState"
+      },
+      "description": "Student persistent read/unread state for a specific notification"
+    },
+    "/notifications/{notifId}": {
+      "schema": {
+        "$ref": "Notification"
+      },
+      "description": "Notifications collection readable by targeted students and managed by admins"
+    },
+    "/streakNotificationLogs/{logId}": {
+      "schema": {
+        "$ref": "StreakNotificationLog"
+      },
+      "description": "Backend daily streak reminder deduplication logs"
+    },
+    "/aiMcqGenerationJobs/{jobId}": {
+      "schema": {
+        "$ref": "AiMcqGenerationJob"
+      },
+      "description": "Admin-only persistent Gemini AI MCQ generation job queue and audit logs"
+    },
+    "/chapterMcqTargets/{chapterId}": {
+      "schema": {
+        "$ref": "ChapterMcqTarget"
+      },
+      "description": "Admin-only Global Chapter progress tracking toward the 100 unique MCQ target"
+    },
+    "/mcqAutoBackfillState/{docId}": {
+      "schema": {
+        "$ref": "McqAutoBackfillState"
+      },
+      "description": "Admin-only persistent state for automatic backfill scanning of existing courses and lecture slides"
+    },
+    "/geminiQuotaState/{docId}": {
+      "description": "Admin-only persistent Gemini API quota monitor status and usage state"
+    },
+    "/aiQuotaHistory/{historyId}": {
+      "description": "Admin-only persistent audit history of Gemini quota limits, errors, retry delays, and resumes"
+    },
+    "/comboCourses/{comboId}": {
+      "schema": {
+        "$ref": "ComboCourse"
+      },
+      "description": "Mega combo packages referencing existing individual courses"
+    },
+    "/comboEnrollments/{enrollmentId}": {
+      "schema": {
+        "$ref": "ComboEnrollment"
+      },
+      "description": "Student combo package enrollments tracking bundle purchase and unlock history"
+    },
+    "/ebooks/{ebookId}": {
+      "schema": {
+        "$ref": "Ebook"
+      },
+      "description": "Public-safe E-Book catalog metadata (published readable by users; all statuses manageable by admins)"
+    },
+    "/ebookPrivateSources/{ebookId}": {
+      "schema": {
+        "$ref": "EbookPrivateSource"
+      },
+      "description": "Admin/server-only confidential Google Drive PDF references (strictly denied to students)"
+    },
+    "/userBooks/{userBookId}": {
+      "schema": {
+        "$ref": "UserBook"
+      },
+      "description": "Student E-Book ownership and entitlement records (paid access strictly admin/server granted)"
+    },
+    "/ebookReadingProgress/{progressId}": {
+      "schema": {
+        "$ref": "EbookReadingProgress"
+      },
+      "description": "Per-student E-Book reading progress (owner or admin readable; preserved on book archive)"
+    },
+    "/ebookBookmarks/{bookmarkId}": {
+      "schema": {
+        "$ref": "EbookBookmark"
+      },
+      "description": "Per-student E-Book bookmarks (owner or admin accessible)"
+    },
+    "/ebookReadingSessions/{sessionId}": {
+      "schema": {
+        "$ref": "EbookReadingSession"
+      },
+      "description": "Per-student E-Book reading sessions for analytics"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": " Nexora work 2",
+  "description": "Nexora Education - Premium modern educational web application for students with video learning, slide documents, live classes, and performanc",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

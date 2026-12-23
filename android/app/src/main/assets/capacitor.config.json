@@ -1,0 +1,74 @@
+{
+	"appId": "com.nexora.education",
+	"appName": "Nexora",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": true,
+		"allowNavigation": [
+			"https://*.vidinfra.com",
+			"https://vidinfra.com",
+			"https://*.tenbytecdn.com",
+			"https://*.tenbyte.io",
+			"https://*.youtube.com",
+			"https://*.youtube-nocookie.com",
+			"https://*.googlevideo.com",
+			"https://*.google.com",
+			"https://*.googleapis.com",
+			"https://*.googleusercontent.com",
+			"https://*.vimeo.com",
+			"https://*.mediadelivery.net",
+			"https://ais-*.run.app",
+			"*"
+		]
+	},
+	"android": {
+		"allowMixedContent": true,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false,
+		"resolveServiceWorkerRequests": false
+	},
+	"plugins": {
+		"CapacitorCookies": {
+			"enabled": false
+		},
+		"CapacitorHttp": {
+			"enabled": false
+		},
+		"StatusBar": {
+			"overlaysWebView": false,
+			"style": "DEFAULT",
+			"backgroundColor": "#F8FAFC"
+		},
+		"GoogleAuth": {
+			"scopes": [
+				"profile",
+				"email"
+			],
+			"serverClientId": "197598863377-jeijldbgo9ng4v8t4iq190caug04sjku.apps.googleusercontent.com",
+			"clientId": "197598863377-jeijldbgo9ng4v8t4iq190caug04sjku.apps.googleusercontent.com",
+			"androidClientId": "197598863377-jeijldbgo9ng4v8t4iq190caug04sjku.apps.googleusercontent.com",
+			"forceCodeForRefreshToken": false
+		},
+		"PushNotifications": {
+			"presentationOptions": [
+				"badge",
+				"sound",
+				"alert"
+			]
+		},
+		"LocalNotifications": {
+			"smallIcon": "ic_notification",
+			"iconColor": "#2563EB"
+		},
+		"SplashScreen": {
+			"launchShowDuration": 0,
+			"launchAutoHide": true,
+			"launchFadeOutDuration": 0,
+			"backgroundColor": "#F8FAFC",
+			"showSpinner": false,
+			"splashFullScreen": false,
+			"splashImmersive": false
+		}
+	}
+}

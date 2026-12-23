@@ -1,0 +1,364 @@
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getAnalytics, isSupported, setAnalyticsCollectionEnabled, type Analytics } from 'firebase/analytics';
+import {
+  getAuth,
+  initializeAuth,
+  GoogleAuthProvider,
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  browserPopupRedirectResolver,
+  type Auth,
+} from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
+import {
+  initializeFirestore,
+  getFirestore,
+  doc,
+  getDocFromServer,
+  waitForPendingWrites,
+  disableNetwork,
+  enableNetwork,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  persistentSingleTabManager,
+  type Firestore,
+  type DocumentReference,
+} from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
+import {
+  initializeAppCheck,
+  ReCaptchaV3Provider,
+  getToken as getAppCheckToken,
+  setTokenAutoRefreshEnabled,
+  type AppCheck,
+} from 'firebase/app-check';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { isFirebasePausedForReading, registerFirebaseIsolationDriver } from './firebaseReadingIsolation';
+
+// Wipe any cached client state from a previous Firebase project when switching projects
+if (typeof window !== 'undefined' && window.localStorage) {
+  try {
+    const ACTIVE_PROJECT_KEY = 'nexora_active_firebase_project';
+    const prevProject = window.localStorage.getItem(ACTIVE_PROJECT_KEY);
+    if (prevProject !== firebaseConfig.projectId) {
+      const keysToPreserve = new Set(['nexora_theme', 'nexora_language']);
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && !keysToPreserve.has(k) && (k.startsWith('nexora_') || k.startsWith('firebase:'))) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+      window.sessionStorage?.clear();
+      window.localStorage.setItem(ACTIVE_PROJECT_KEY, firebaseConfig.projectId);
+    }
+  } catch (err) {
+    console.warn('[Firebase Migration] Storage cleanup notice:', err);
+  }
+}
+
+// Initialize Firebase App
+const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+
+// Optional Firebase App Check (enabled automatically when a reCAPTCHA v3 site key is configured on web)
+let _appCheck: AppCheck | null = null;
+if (typeof window !== 'undefined' && !Capacitor.isNativePlatform()) {
+  try {
+    const metaEnv = (import.meta as any)?.env || {};
+    const siteKey = String(
+      metaEnv.VITE_FIREBASE_APP_CHECK_SITE_KEY ||
+        (firebaseConfig as any).recaptchaSiteKey ||
+        ''
+    ).trim();
+    if (siteKey) {
+      _appCheck = initializeAppCheck(app, {
+        provider: new ReCaptchaV3Provider(siteKey),
+        isTokenAutoRefreshEnabled: true,
+      });
+    }
+  } catch (err) {
+    console.warn('[Firebase App Check] Initialization skipped:', err);
+  }
+}
+
+export async function getAppCheckTokenSafe(): Promise<string | null> {
+  if (isFirebasePausedForReading() || !_appCheck) return null;
+  try {
+    const result = await getAppCheckToken(_appCheck, false);
+    return result?.token || null;
+  } catch {
+    return null;
+  }
+}
+
+// Firebase Analytics (browser only, safe in WebViews)
+export let analytics: Analytics | null = null;
+if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
+  isSupported()
+    .then((supported) => {
+      if (supported) {
+        analytics = getAnalytics(app);
+        if (isFirebasePausedForReading()) {
+          try {
+            setAnalyticsCollectionEnabled(analytics, false);
+          } catch {}
+        }
+      }
+    })
+    .catch(() => {});
+}
+
+// Firebase Storage
+export const storage = getStorage(app);
+
+// Firebase Auth — configure persistence synchronously BEFORE any listener attaches
+// so persisted sessions in localStorage/IndexedDB restore immediately without race conditions.
+// Keeping browserLocalPersistence first preserves existing logged-in sessions on web and Android WebView.
+let firebaseAuth: Auth;
+if (typeof window !== 'undefined') {
+  try {
+    firebaseAuth = initializeAuth(app, {
+      persistence: [browserLocalPersistence, indexedDBLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    firebaseAuth = getAuth(app);
+  }
+} else {
+  firebaseAuth = getAuth(app);
+}
+export const auth: Auth = firebaseAuth;
+
+// Google Auth Provider
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Firestore Database:
+// Force XHR long-polling on browser/WebView runtimes so WebChannel chunked streams
+// never fail with `[code=unavailable]: The operation could not be completed` behind
+// preview proxies, mobile networks, or WebViews.
+const databaseId =
+  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId.trim().length > 0
+    ? firebaseConfig.firestoreDatabaseId
+    : '(default)';
+
+const isBrowserRuntime = typeof window !== 'undefined';
+const isNativeRuntime = isBrowserRuntime && Capacitor.isNativePlatform();
+
+let firestoreDb: Firestore;
+try {
+  if (isNativeRuntime) {
+    try {
+      firestoreDb = initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          localCache: persistentLocalCache({ tabManager: persistentSingleTabManager({}) }),
+          ignoreUndefinedProperties: true,
+        },
+        databaseId
+      );
+    } catch {
+      firestoreDb = initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          localCache: memoryLocalCache(),
+          ignoreUndefinedProperties: true,
+        },
+        databaseId
+      );
+    }
+  } else if (isBrowserRuntime) {
+    firestoreDb = initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+        ignoreUndefinedProperties: true,
+      },
+      databaseId
+    );
+  } else {
+    firestoreDb = initializeFirestore(
+      app,
+      {
+        ignoreUndefinedProperties: true,
+      },
+      databaseId
+    );
+  }
+} catch {
+  firestoreDb = getFirestore(app, databaseId);
+}
+export const db = firestoreDb;
+
+if (isBrowserRuntime) {
+  registerFirebaseIsolationDriver({
+    pause: async () => {
+      if (analytics) {
+        try {
+          setAnalyticsCollectionEnabled(analytics, false);
+        } catch {}
+      }
+      if (_appCheck) {
+        try {
+          setTokenAutoRefreshEnabled(_appCheck, false);
+        } catch {}
+      }
+      await disableNetwork(db).catch(() => {});
+    },
+    resume: async () => {
+      await enableNetwork(db).catch(() => {});
+      if (analytics) {
+        try {
+          setAnalyticsCollectionEnabled(analytics, true);
+        } catch {}
+      }
+      if (_appCheck) {
+        try {
+          setTokenAutoRefreshEnabled(_appCheck, true);
+        } catch {}
+      }
+    },
+  });
+}
+
+export function formatFirestoreErrorMessage(err: unknown, fallbackBn: string): string {
+  const code = typeof (err as any)?.code === 'string' ? (err as any).code : '';
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+
+  if (code === 'permission-denied') {
+    return 'অনুমতি নেই (permission-denied): শুধুমাত্র ভেরিফাইড অ্যাডমিন Firebase-এ এই ডেটা সংরক্ষণ করতে পারবেন।';
+  }
+  if (code === 'unauthenticated') {
+    return 'সেশন মেয়াদোত্তীর্ণ বা লগইন নেই (unauthenticated): পুনরায় লগইন করে চেষ্টা করুন।';
+  }
+  if (code === 'unavailable' || rawMessage.toLowerCase().includes('offline')) {
+    return 'Firebase সার্ভারে সংযোগ পাওয়া যায়নি (unavailable): ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।';
+  }
+  if (code === 'deadline-exceeded') {
+    return 'সার্ভার রেসপন্স সময়সীমা অতিক্রম করেছে (deadline-exceeded): অনুগ্রহ করে পুনরায় চেষ্টা করুন।';
+  }
+  if (code === 'invalid-argument' || code === 'resource-exhausted') {
+    return `ডেটা সীমা বা ফরম্যাট ত্রুটি (${code}): ${rawMessage || fallbackBn}`;
+  }
+  if (code) {
+    return `[${code}] ${rawMessage || fallbackBn}`;
+  }
+  return rawMessage || fallbackBn;
+}
+
+/**
+ * Waits for Firestore pending writes to actually flush to the backend server and optionally
+ * verifies the written document via getDocFromServer so APK UI never fakes success offline.
+ */
+export async function confirmFirestoreWrite(options?: {
+  timeoutMs?: number;
+  verifyDocRef?: DocumentReference;
+  requireServerSnapExists?: boolean;
+}): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const offlineErr = new Error('ডিভাইস অফলাইনে রয়েছে। ইন্টারনেট সংযোগ ছাড়া Firebase-এ ডেটা সেভ করা যায় না।');
+    (offlineErr as any).code = 'unavailable';
+    throw offlineErr;
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 12000;
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+
+  const waitPromise = waitForPendingWrites(db);
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timerId = setTimeout(() => {
+      const timeoutErr = new Error(
+        'Firebase সার্ভারে ডেটা সিঙ্ক নিশ্চিত হয়নি (সময়সীমা অতিক্রম)। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।'
+      );
+      (timeoutErr as any).code = 'unavailable';
+      reject(timeoutErr);
+    }, timeoutMs);
+  });
+
+  try {
+    await Promise.race([waitPromise, timeoutPromise]);
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
+  }
+
+  if (options?.verifyDocRef) {
+    const serverSnap = await getDocFromServer(options.verifyDocRef);
+    if (options.requireServerSnapExists && !serverSnap.exists()) {
+      const notPersistedErr = new Error('সার্ভারে ডকুমেন্ট সংরক্ষণ নিশ্চিত করা যায়নি।');
+      (notPersistedErr as any).code = 'aborted';
+      throw notPersistedErr;
+    }
+  }
+}
+
+// Validate initial Firestore server connection on boot with resilient retry
+async function testConnection() {
+  if (typeof window === 'undefined') return;
+  if (isFirebasePausedForReading()) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+  const isClientOfflineError = (err: unknown): boolean => {
+    if (!(err instanceof Error)) return false;
+    const msg = err.message.toLowerCase();
+    const code = (err as { code?: string }).code;
+    return msg.includes('the client is offline') || code === 'unavailable';
+  };
+
+  const checkServer = () => getDocFromServer(doc(db, 'test', 'connection'));
+  const retryDelaysMs = [2500, 4500];
+
+  try {
+    if (isFirebasePausedForReading()) return;
+    await checkServer();
+    return;
+  } catch (initialError) {
+    if (!isClientOfflineError(initialError)) {
+      // Server responded (e.g. permission-denied for test/connection), so backend is reachable.
+      return;
+    }
+  }
+
+  for (let i = 0; i < retryDelaysMs.length; i++) {
+    if (isFirebasePausedForReading()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    await new Promise((resolve) => window.setTimeout(resolve, retryDelaysMs[i]));
+    if (isFirebasePausedForReading()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    try {
+      await enableNetwork(db).catch(() => {});
+      if (isFirebasePausedForReading()) return;
+      await checkServer();
+      return;
+    } catch (retryError) {
+      if (!isClientOfflineError(retryError)) {
+        // Server responded cleanly on retry.
+        return;
+      }
+      const isLastAttempt = i === retryDelaysMs.length - 1;
+      if (
+        isLastAttempt &&
+        retryError instanceof Error &&
+        retryError.message.includes('the client is offline') &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        console.error('Please check your Firebase configuration.');
+      }
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 1200);
+}
+
+export default app;
+
+

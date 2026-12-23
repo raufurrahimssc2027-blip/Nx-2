@@ -1,0 +1,87 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isSignedIn() &&
+        (
+          request.auth.token.email_verified == true ||
+          (request.auth.token.firebase != null && request.auth.token.firebase.sign_in_provider == 'google.com')
+        ) &&
+        request.auth.token.email == 'raufurrahimssc2027@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedSuperAdmin() ||
+        (
+          firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.active == true &&
+          firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role == 'admin' &&
+          firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.grantedBy == 'raufurrahimssc2027@gmail.com'
+        )
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Default deny all unknown paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // User profile pictures and avatar uploads: Public read, owner or admin write
+    // Enforces: Max 5MB file size and image content-type
+    match /users/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow delete: if isOwner(userId) || isAdmin();
+      allow create, update: if (isOwner(userId) || isAdmin()) &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    // Course materials and assets: Public read, authorized admin-only write
+    // Enforces: Admin authorization, up to 500MB for video uploads, up to 50MB for PDF/slides/notes/images
+    match /courses/{allPaths=**} {
+      allow read: if true;
+      allow delete: if isAdmin();
+      allow create, update: if isAdmin() &&
+        (
+          (
+            request.resource.contentType.matches('video/.*') &&
+            request.resource.size <= 500 * 1024 * 1024
+          ) ||
+          (
+            request.resource.size <= 50 * 1024 * 1024 &&
+            (
+              request.resource.contentType.matches('image/.*') ||
+              request.resource.contentType == 'application/pdf' ||
+              request.resource.contentType == 'text/plain' ||
+              request.resource.contentType == 'application/msword' ||
+              request.resource.contentType == 'application/vnd.ms-powerpoint' ||
+              request.resource.contentType.matches('application/vnd\\.openxmlformats-officedocument\\..*')
+            )
+          )
+        );
+    }
+
+    // Course routine schedules: Public read, authorized admin-only write
+    // Enforces: Admin authorization, Max 25MB file size, and image/pdf content-type
+    match /course_routines/{courseId}/{fileName} {
+      allow read: if true;
+      allow delete: if isAdmin();
+      allow create, update: if isAdmin() &&
+        request.resource.size <= 25 * 1024 * 1024 &&
+        (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType == 'application/pdf'
+        );
+    }
+  }
+}

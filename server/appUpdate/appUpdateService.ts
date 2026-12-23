@@ -1,0 +1,409 @@
+import { doc, getDoc, getFirestore, setDoc } from 'firebase/firestore';
+import { getApp, getApps, initializeApp } from 'firebase/app';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { getAdminFirestorePrepared } from '../firebaseAdmin';
+import { extractGoogleDriveFileId, validateGoogleDriveApkUrl } from './driveResolver';
+
+export type AppUpdateStatus = 'disabled' | 'active' | 'maintenance';
+export type AppUpdateDecisionAction = 'none' | 'optional' | 'mandatory' | 'maintenance';
+
+export interface AppUpdateConfigFields {
+  latestVersionName: string;
+  latestVersionCode: number;
+  minSupportedVersionCode: number;
+  apkDriveUrl: string;
+  tutorialVideoUrl?: string;
+  updateTitle: string;
+  updateDescription: string;
+  forceUpdate: boolean;
+  optionalUpdate: boolean;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+}
+
+export interface StoredAppUpdateDocument {
+  draft: AppUpdateConfigFields;
+  published: AppUpdateConfigFields | null;
+  isPublished: boolean;
+  status: AppUpdateStatus;
+  updatedAt: string;
+  updatedBy: string;
+  publishedAt: string | null;
+  publishedBy: string | null;
+}
+
+export interface EvaluatedAppUpdateResult {
+  action: AppUpdateDecisionAction;
+  status: AppUpdateStatus;
+  installedVersionCode: number;
+  isPublished: boolean;
+  update: {
+    latestVersionName: string;
+    latestVersionCode: number;
+    minSupportedVersionCode: number;
+    apkDriveUrl: string;
+    driveFileId: string | null;
+    directDownloadUrl: string | null;
+    updateTitle: string;
+    updateDescription: string;
+    forceUpdate: boolean;
+    optionalUpdate: boolean;
+    maintenanceMode: boolean;
+    maintenanceMessage: string;
+    publishedAt: string | null;
+  } | null;
+}
+
+const APP_UPDATE_DOC_PATH = ['settings', 'appUpdate'] as const;
+const CACHE_TTL_MS = 15_000;
+
+let _cachedDoc: StoredAppUpdateDocument | null = null;
+let _cacheLoadedAt = 0;
+
+export function getDefaultAppUpdateFields(): AppUpdateConfigFields {
+  return {
+    latestVersionName: '1.0.0',
+    latestVersionCode: 1,
+    minSupportedVersionCode: 1,
+    apkDriveUrl: '',
+    tutorialVideoUrl: '',
+    updateTitle: 'A New Version Is Available',
+    updateDescription:
+      'নতুন ফিচার, পারফরম্যান্স উন্নতি এবং নিরাপত্তা আপডেট পেতে Nexora-এর সর্বশেষ সংস্করণটি আপডেট করুন।',
+    forceUpdate: false,
+    optionalUpdate: false,
+    maintenanceMode: false,
+    maintenanceMessage:
+      'সার্ভার ও অ্যাপ উন্নয়নের কাজ চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
+  };
+}
+
+export function getDefaultStoredAppUpdateDocument(): StoredAppUpdateDocument {
+  return {
+    draft: getDefaultAppUpdateFields(),
+    published: null,
+    isPublished: false,
+    status: 'disabled',
+    updatedAt: new Date(0).toISOString(),
+    updatedBy: 'system',
+    publishedAt: null,
+    publishedBy: null,
+  };
+}
+
+function getFallbackClientDb() {
+  const firebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+  const customDbId =
+    firebaseConfig.firestoreDatabaseId &&
+    firebaseConfig.firestoreDatabaseId !== '(default)' &&
+    firebaseConfig.firestoreDatabaseId.trim().length > 0
+      ? firebaseConfig.firestoreDatabaseId.trim()
+      : undefined;
+  return customDbId ? getFirestore(firebaseApp, customDbId) : getFirestore(firebaseApp);
+}
+
+function sanitizeFields(raw: any): AppUpdateConfigFields {
+  const defaults = getDefaultAppUpdateFields();
+  if (!raw || typeof raw !== 'object') return defaults;
+
+  const latestCodeRaw = Number(raw.latestVersionCode);
+  const latestVersionCode =
+    Number.isFinite(latestCodeRaw) && latestCodeRaw >= 1 ? Math.floor(latestCodeRaw) : defaults.latestVersionCode;
+
+  const minCodeRaw = Number(raw.minSupportedVersionCode);
+  const minSupportedVersionCode =
+    Number.isFinite(minCodeRaw) && minCodeRaw >= 1 ? Math.floor(minCodeRaw) : defaults.minSupportedVersionCode;
+
+  const maintenanceMode = Boolean(raw.maintenanceMode);
+  const forceUpdate = Boolean(raw.forceUpdate);
+  const optionalUpdate = forceUpdate ? false : Boolean(raw.optionalUpdate);
+
+  return {
+    latestVersionName:
+      typeof raw.latestVersionName === 'string' && raw.latestVersionName.trim()
+        ? raw.latestVersionName.trim().slice(0, 40)
+        : defaults.latestVersionName,
+    latestVersionCode,
+    minSupportedVersionCode,
+    apkDriveUrl: typeof raw.apkDriveUrl === 'string' ? raw.apkDriveUrl.trim().slice(0, 512) : '',
+    tutorialVideoUrl: typeof raw.tutorialVideoUrl === 'string' ? raw.tutorialVideoUrl.trim().slice(0, 512) : '',
+    updateTitle:
+      typeof raw.updateTitle === 'string' && raw.updateTitle.trim()
+        ? raw.updateTitle.trim().slice(0, 120)
+        : defaults.updateTitle,
+    updateDescription:
+      typeof raw.updateDescription === 'string'
+        ? raw.updateDescription.trim().slice(0, 2000)
+        : defaults.updateDescription,
+    forceUpdate,
+    optionalUpdate,
+    maintenanceMode,
+    maintenanceMessage:
+      typeof raw.maintenanceMessage === 'string' && raw.maintenanceMessage.trim()
+        ? raw.maintenanceMessage.trim().slice(0, 1000)
+        : defaults.maintenanceMessage,
+  };
+}
+
+function normalizeStoredDocument(raw: any): StoredAppUpdateDocument {
+  const defaults = getDefaultStoredAppUpdateDocument();
+  if (!raw || typeof raw !== 'object') return defaults;
+
+  const draft = raw.draft ? sanitizeFields(raw.draft) : sanitizeFields(raw);
+  const published = raw.published ? sanitizeFields(raw.published) : null;
+  const isPublished = Boolean(raw.isPublished && published);
+  let status: AppUpdateStatus = 'disabled';
+  if (isPublished && published) {
+    status = published.maintenanceMode ? 'maintenance' : 'active';
+  }
+
+  return {
+    draft,
+    published,
+    isPublished,
+    status,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : defaults.updatedAt,
+    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : defaults.updatedBy,
+    publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt : null,
+    publishedBy: typeof raw.publishedBy === 'string' ? raw.publishedBy : null,
+  };
+}
+
+export function validateAppUpdateFields(
+  input: unknown,
+  options: { requireDriveUrlForPublish?: boolean } = {}
+): { ok: true; fields: AppUpdateConfigFields } | { ok: false; error: string } {
+  if (!input || typeof input !== 'object') {
+    return { ok: false, error: 'Configuration payload must be a valid object.' };
+  }
+
+  const raw = input as Record<string, unknown>;
+  const fields = sanitizeFields(raw);
+
+  if (!/^[a-zA-Z0-9._+-]{1,40}$/.test(fields.latestVersionName)) {
+    return { ok: false, error: 'Latest Version Name must be a valid version string (e.g., 1.0.6).' };
+  }
+
+  const rawLatestCode = Number(raw.latestVersionCode);
+  const rawMinCode = Number(raw.minSupportedVersionCode);
+  if (!Number.isInteger(rawLatestCode) || rawLatestCode < 1) {
+    return { ok: false, error: 'Latest Version Code must be a positive integer (e.g., 6).' };
+  }
+  if (!Number.isInteger(rawMinCode) || rawMinCode < 1) {
+    return { ok: false, error: 'Min Supported Version Code must be a positive integer (e.g., 4).' };
+  }
+  if (rawMinCode > rawLatestCode) {
+    return {
+      ok: false,
+      error: 'Min Supported Version Code cannot be greater than Latest Version Code.',
+    };
+  }
+
+  fields.latestVersionCode = rawLatestCode;
+  fields.minSupportedVersionCode = rawMinCode;
+
+  if (fields.apkDriveUrl) {
+    const driveCheck = validateGoogleDriveApkUrl(fields.apkDriveUrl);
+    if (!driveCheck.valid) {
+      return { ok: false, error: driveCheck.error || 'Invalid Google Drive APK link.' };
+    }
+  } else if (options.requireDriveUrlForPublish && !fields.maintenanceMode) {
+    return {
+      ok: false,
+      error: 'A valid Google Drive APK share link is required before publishing an app update.',
+    };
+  }
+
+  if (fields.maintenanceMode && !fields.maintenanceMessage.trim()) {
+    return { ok: false, error: 'Maintenance message is required when Maintenance Mode is enabled.' };
+  }
+
+  return { ok: true, fields };
+}
+
+export function invalidateAppUpdateCache(): void {
+  _cachedDoc = null;
+  _cacheLoadedAt = 0;
+}
+
+export async function getStoredAppUpdateDocument(useCache = true): Promise<StoredAppUpdateDocument> {
+  if (useCache && _cachedDoc && Date.now() - _cacheLoadedAt < CACHE_TTL_MS) {
+    return _cachedDoc;
+  }
+
+  const adminDb = getAdminFirestorePrepared();
+  if (adminDb) {
+    try {
+      const snap = await adminDb.collection(APP_UPDATE_DOC_PATH[0]).doc(APP_UPDATE_DOC_PATH[1]).get();
+      const docData = snap.exists ? normalizeStoredDocument(snap.data()) : getDefaultStoredAppUpdateDocument();
+      _cachedDoc = docData;
+      _cacheLoadedAt = Date.now();
+      return docData;
+    } catch (err) {
+      console.warn('[AppUpdateService] Admin Firestore read failed:', err);
+    }
+  }
+
+  try {
+    const clientDb = getFallbackClientDb();
+    const snap = await getDoc(doc(clientDb, APP_UPDATE_DOC_PATH[0], APP_UPDATE_DOC_PATH[1]));
+    const docData = snap.exists() ? normalizeStoredDocument(snap.data()) : getDefaultStoredAppUpdateDocument();
+    _cachedDoc = docData;
+    _cacheLoadedAt = Date.now();
+    return docData;
+  } catch (err) {
+    console.warn('[AppUpdateService] Fallback Firestore read failed:', err);
+    return _cachedDoc || getDefaultStoredAppUpdateDocument();
+  }
+}
+
+async function persistAppUpdateDocument(nextDoc: StoredAppUpdateDocument): Promise<void> {
+  const adminDb = getAdminFirestorePrepared();
+  if (adminDb) {
+    await adminDb
+      .collection(APP_UPDATE_DOC_PATH[0])
+      .doc(APP_UPDATE_DOC_PATH[1])
+      .set(nextDoc, { merge: false });
+    _cachedDoc = nextDoc;
+    _cacheLoadedAt = Date.now();
+    return;
+  }
+
+  const clientDb = getFallbackClientDb();
+  const serverSecret = (process.env.SERVER_WRITE_SECRET || '').trim();
+  await setDoc(
+    doc(clientDb, APP_UPDATE_DOC_PATH[0], APP_UPDATE_DOC_PATH[1]),
+    serverSecret ? { ...nextDoc, serverSecret } : nextDoc
+  );
+  _cachedDoc = nextDoc;
+  _cacheLoadedAt = Date.now();
+}
+
+export async function saveAppUpdateDraft(
+  fields: AppUpdateConfigFields,
+  adminEmail: string
+): Promise<StoredAppUpdateDocument> {
+  const current = await getStoredAppUpdateDocument(false);
+  const nextDoc: StoredAppUpdateDocument = {
+    ...current,
+    draft: fields,
+    updatedAt: new Date().toISOString(),
+    updatedBy: adminEmail,
+  };
+  await persistAppUpdateDocument(nextDoc);
+  return nextDoc;
+}
+
+export async function publishAppUpdateConfig(
+  fields: AppUpdateConfigFields,
+  adminEmail: string
+): Promise<StoredAppUpdateDocument> {
+  const nowIso = new Date().toISOString();
+  const nextStatus: AppUpdateStatus = fields.maintenanceMode ? 'maintenance' : 'active';
+  const nextDoc: StoredAppUpdateDocument = {
+    draft: fields,
+    published: fields,
+    isPublished: true,
+    status: nextStatus,
+    updatedAt: nowIso,
+    updatedBy: adminEmail,
+    publishedAt: nowIso,
+    publishedBy: adminEmail,
+  };
+  await persistAppUpdateDocument(nextDoc);
+  return nextDoc;
+}
+
+export async function disablePublishedAppUpdate(adminEmail: string): Promise<StoredAppUpdateDocument> {
+  const current = await getStoredAppUpdateDocument(false);
+  const nowIso = new Date().toISOString();
+  const nextDoc: StoredAppUpdateDocument = {
+    ...current,
+    isPublished: false,
+    status: 'disabled',
+    updatedAt: nowIso,
+    updatedBy: adminEmail,
+  };
+  await persistAppUpdateDocument(nextDoc);
+  return nextDoc;
+}
+
+/**
+ * Computes authoritative update decision for a given Android versionCode.
+ */
+export function evaluateAppUpdateDecision(
+  storedDoc: StoredAppUpdateDocument,
+  installedVersionCode: number,
+  platform = 'android'
+): EvaluatedAppUpdateResult {
+  const safeInstalledCode =
+    Number.isFinite(installedVersionCode) && installedVersionCode > 0
+      ? Math.floor(installedVersionCode)
+      : 1;
+
+  if (!storedDoc.isPublished || storedDoc.status === 'disabled' || !storedDoc.published) {
+    return {
+      action: 'none',
+      status: 'disabled',
+      installedVersionCode: safeInstalledCode,
+      isPublished: false,
+      update: null,
+    };
+  }
+
+  const pub = storedDoc.published;
+  const driveFileId = pub.apkDriveUrl ? extractGoogleDriveFileId(pub.apkDriveUrl) : null;
+  const driveValidation = pub.apkDriveUrl ? validateGoogleDriveApkUrl(pub.apkDriveUrl) : null;
+
+  const publicUpdatePayload = {
+    latestVersionName: pub.latestVersionName,
+    latestVersionCode: pub.latestVersionCode,
+    minSupportedVersionCode: pub.minSupportedVersionCode,
+    apkDriveUrl: pub.apkDriveUrl,
+    tutorialVideoUrl: pub.tutorialVideoUrl || '',
+    driveFileId,
+    directDownloadUrl: driveValidation?.valid ? driveValidation.directCandidateUrl : null,
+    updateTitle: pub.updateTitle,
+    updateDescription: pub.updateDescription,
+    forceUpdate: pub.forceUpdate,
+    optionalUpdate: pub.optionalUpdate,
+    maintenanceMode: pub.maintenanceMode,
+    maintenanceMessage: pub.maintenanceMessage,
+    publishedAt: storedDoc.publishedAt,
+  };
+
+  if (platform !== 'android') {
+    return {
+      action: 'none',
+      status: storedDoc.status,
+      installedVersionCode: safeInstalledCode,
+      isPublished: true,
+      update: publicUpdatePayload,
+    };
+  }
+
+  if (pub.maintenanceMode) {
+    return {
+      action: 'maintenance',
+      status: 'maintenance',
+      installedVersionCode: safeInstalledCode,
+      isPublished: true,
+      update: publicUpdatePayload,
+    };
+  }
+
+  const behindLatest = safeInstalledCode < pub.latestVersionCode;
+
+  let action: AppUpdateDecisionAction = 'none';
+  if (behindLatest) {
+    action = pub.optionalUpdate ? 'optional' : 'mandatory';
+  }
+
+  return {
+    action,
+    status: 'active',
+    installedVersionCode: safeInstalledCode,
+    isPublished: true,
+    update: publicUpdatePayload,
+  };
+}
