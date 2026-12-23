@@ -1,24 +1,32 @@
-name: Build Signed Android Release APK
+name: Build Nexora Android APK
 
 on:
   workflow_dispatch:
     inputs:
       version_code:
-        description: 'Android versionCode (positive integer, e.g. 2). Leave blank to use repo var NEXORA_VERSION_CODE or 1.'
+        description: 'Android versionCode (positive integer, e.g. 1). Leave blank to use repo var NEXORA_VERSION_CODE or 1.'
         required: false
         type: string
       version_name:
-        description: 'Android versionName (e.g. 1.1.0). Leave blank to use repo var NEXORA_VERSION_NAME or 1.0.'
+        description: 'Android versionName (e.g. 1.0). Leave blank to use repo var NEXORA_VERSION_NAME or 1.0.'
         required: false
         type: string
+      build_mode:
+        description: 'APK signing mode: debug (default, no secrets needed) or release (requires 4 release signing secrets).'
+        required: false
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
   push:
     branches:
       - main
       - master
 
 jobs:
-  build-release-apk:
-    name: Build & Verify Signed Release APK
+  build-android-apk:
+    name: Build & Verify Nexora APK
     runs-on: ubuntu-latest
 
     steps:
@@ -36,6 +44,21 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Set up Bun (for existing bun.lock)
+        uses: oven-sh/setup-bun@v2
+
+      - name: Resolve Build Mode
+        env:
+          INPUT_BUILD_MODE: ${{ github.event.inputs.build_mode }}
+        run: |
+          BUILD_MODE="${INPUT_BUILD_MODE:-debug}"
+          if [ "$BUILD_MODE" != "debug" ] && [ "$BUILD_MODE" != "release" ]; then
+            echo "::error::Invalid build_mode '$BUILD_MODE'. Expected 'debug' or 'release'."
+            exit 1
+          fi
+          echo "NEXORA_BUILD_MODE=$BUILD_MODE" >> "$GITHUB_ENV"
+          echo "Selected build mode: $BUILD_MODE"
+
       - name: Ensure Android SDK 36 & Build-Tools 36.0.0
         run: |
           SDKMANAGER=$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
@@ -46,7 +69,8 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Validate Release Signing Secrets
+      - name: Validate Release Signing Secrets (Opt-in Release Mode Only)
+        if: env.NEXORA_BUILD_MODE == 'release'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -59,22 +83,25 @@ jobs:
           [ -z "$ANDROID_KEY_ALIAS" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
           [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING="$MISSING ANDROID_KEY_PASSWORD"
           if [ -n "$MISSING" ]; then
-            echo "::error::Missing required GitHub Actions secrets:$MISSING"
-            echo "Debug fallback is disabled. Configure all 4 signing secrets in Settings -> Secrets and variables -> Actions."
+            echo "::error::Release mode selected, but required GitHub Actions secrets are missing:$MISSING"
+            echo "Run with default 'debug' mode for automatic debug signing, or configure all 4 release signing secrets."
             exit 1
           fi
 
-      - name: Install Dependencies
+      - name: Install Dependencies (Using Existing Lockfile)
         run: |
           if [ -f "package-lock.json" ]; then
-            echo "Using reproducible npm ci --legacy-peer-deps"
+            echo "Installing dependencies using package-lock.json (npm ci --legacy-peer-deps)"
             npm ci --legacy-peer-deps
+          elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
+            echo "Installing dependencies using bun.lock (bun install --frozen-lockfile)"
+            bun install --frozen-lockfile
           else
-            echo "::warning::package-lock.json not found; falling back to npm install --legacy-peer-deps. Commit package-lock.json for strict reproducible builds."
-            npm install --legacy-peer-deps
+            echo "::error::No lockfile found (expected package-lock.json or bun.lock)."
+            exit 1
           fi
 
-      - name: Build Web App
+      - name: Build Production Web Assets
         run: |
           npm run build
           rm -f dist/server.cjs dist/server.cjs.map
@@ -85,21 +112,10 @@ jobs:
             echo "::error::google-services.json is missing from repository root."
             exit 1
           fi
+          mkdir -p android/app
           cp -f google-services.json android/app/google-services.json
           npx cap sync android
           node scripts/patch-plugins.js
-
-      - name: Decode Release Keystore (outside repo)
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          KEYSTORE_PATH="$RUNNER_TEMP/nexora-release.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
-          if [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "::error::Decoded keystore file is empty."
-            exit 1
-          fi
-          echo "NEXORA_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
       - name: Resolve Version Metadata
         env:
@@ -116,9 +132,32 @@ jobs:
           fi
           echo "NEXORA_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "NEXORA_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          echo "Building com.nexora.education versionCode=$VERSION_CODE versionName=$VERSION_NAME"
+          echo "Building com.nexora.education (mode=$NEXORA_BUILD_MODE, versionCode=$VERSION_CODE, versionName=$VERSION_NAME)"
 
-      - name: Build Signed Universal Release APK
+      - name: Build Standalone Debug APK (Automatic Debug Signing)
+        if: env.NEXORA_BUILD_MODE == 'debug'
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew :app:assembleDebug --no-daemon \
+            -PnexoraVersionCode="$NEXORA_VERSION_CODE" \
+            -PnexoraVersionName="$NEXORA_VERSION_NAME"
+
+      - name: Decode Release Keystore (Opt-in Release Mode Only)
+        if: env.NEXORA_BUILD_MODE == 'release'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/nexora-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded keystore file is empty."
+            exit 1
+          fi
+          echo "NEXORA_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build Signed Universal Release APK (Opt-in Release Mode Only)
+        if: env.NEXORA_BUILD_MODE == 'release'
         env:
           NEXORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           NEXORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -130,14 +169,30 @@ jobs:
             -PnexoraVersionCode="$NEXORA_VERSION_CODE" \
             -PnexoraVersionName="$NEXORA_VERSION_NAME"
 
-      - name: Verify APK Signature & Metadata (apksigner + aapt2)
+      - name: Verify APK Signature, Signing Type & Compatibility Metadata
         run: |
-          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          if [ "$NEXORA_BUILD_MODE" = "release" ]; then
+            APK_DIR="android/app/build/outputs/apk/release"
+            APK_PATH="$APK_DIR/app-release.apk"
+          else
+            APK_DIR="android/app/build/outputs/apk/debug"
+            APK_PATH="$APK_DIR/app-debug.apk"
+          fi
+
           if [ ! -s "$APK_PATH" ]; then
-            echo "::error::Expected signed release APK not found at $APK_PATH"
-            ls -la android/app/build/outputs/apk/release/ || true
+            echo "::error::Expected APK not found or empty at $APK_PATH"
+            ls -la "$APK_DIR" || true
             exit 1
           fi
+
+          APK_COUNT=$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' | wc -l)
+          if [ "$APK_COUNT" -ne 1 ]; then
+            echo "::error::Expected exactly 1 standalone APK in $APK_DIR, found $APK_COUNT (split APKs detected)."
+            ls -la "$APK_DIR"
+            exit 1
+          fi
+
+          echo "NEXORA_APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
 
           BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/36.0.0"
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
@@ -147,30 +202,65 @@ jobs:
           ls -lh "$APK_PATH"
 
           echo "=== apksigner verify --verbose --print-certs ==="
-          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+          VERIFY_OUTPUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH" 2>&1) || {
+            echo "$VERIFY_OUTPUT"
+            echo "::error::APK signature verification failed for $APK_PATH"
+            exit 1
+          }
+          echo "$VERIFY_OUTPUT"
+
+          SIGNER_DN=$(echo "$VERIFY_OUTPUT" | grep -E "Signer #1 certificate DN:" | head -n 1 || true)
+          if echo "$SIGNER_DN" | grep -q "CN=Android Debug"; then
+            SIGNING_TYPE="Android standard automatic debug signing (ephemeral runner debug key; uninstall prior app before installing if key differs)"
+          elif [ "$NEXORA_BUILD_MODE" = "release" ]; then
+            SIGNING_TYPE="Custom release keystore signing"
+          else
+            SIGNING_TYPE="Debug build signing ($SIGNER_DN)"
+          fi
 
           echo "=== aapt2 dump badging ==="
           BADGING=$("$AAPT2" dump badging "$APK_PATH")
-          echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:)" || true
+          echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:|testOnly)" || true
 
-          if ! echo "$BADGING" | grep -q "package: name='com.nexora.education'"; then
-            echo "::error::APK package ID does not match com.nexora.education!"
+          PKG_NAME=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+          VER_CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)
+          VER_NAME=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+          MIN_SDK=$(echo "$BADGING" | sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p" | head -n 1)
+          TARGET_SDK=$(echo "$BADGING" | sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p" | head -n 1)
+          NATIVE_ARCHS=$(echo "$BADGING" | sed -n "s/^native-code: //p" | tr '\n' ' ' | xargs)
+          if [ -z "$NATIVE_ARCHS" ]; then
+            NATIVE_ARCHS="architecture-independent / universal (no ABI-specific native .so binaries)"
+          fi
+
+          echo "=== Verified Nexora APK Summary ==="
+          echo "Signing Type: $SIGNING_TYPE"
+          echo "Package Name: $PKG_NAME"
+          echo "Version Code: $VER_CODE"
+          echo "Version Name: $VER_NAME"
+          echo "Minimum SDK: $MIN_SDK (Android 10 is API 29)"
+          echo "Target SDK: $TARGET_SDK"
+          echo "Supported CPU Architectures: $NATIVE_ARCHS"
+
+          if [ "$PKG_NAME" != "com.nexora.education" ]; then
+            echo "::error::APK package ID does not match com.nexora.education (got: '$PKG_NAME')"
             exit 1
           fi
 
-          MIN_SDK=$(echo "$BADGING" | sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p")
-          TARGET_SDK=$(echo "$BADGING" | sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p")
           if [ -z "$MIN_SDK" ] || [ "$MIN_SDK" -gt 29 ]; then
             echo "::error::minSdkVersion ($MIN_SDK) is incompatible with Android 10 (API 29)!"
             exit 1
           fi
-          echo "Verified package=com.nexora.education minSdk=$MIN_SDK targetSdk=$TARGET_SDK"
 
-      - name: Upload Verified Release APK Artifact
+          if echo "$BADGING" | grep -qi "testOnly='-1'\|testOnly='true'"; then
+            echo "::error::APK has testOnly enabled, which blocks sideloading via Android package installer."
+            exit 1
+          fi
+
+      - name: Upload Nexora APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexora-Education-Release-APK
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: Nexora-Education-APK
+          path: ${{ env.NEXORA_APK_PATH }}
           if-no-files-found: error
           retention-days: 30
 
