@@ -4,17 +4,23 @@
     android:height="288dp"
     android:viewportWidth="288"
     android:viewportHeight="288">
-    <!-- Nexora Geometric Emblem sized inside Android 12+ 160dp circular safe zone -->
-    <!-- Left Pillar -->
-    <path
-        android:fillColor="@color/splashEmblemPrimary"
-        android:pathData="M90,108 L135,153 L135,198 L90,198 Z" />
-    <!-- Electric Royal Blue Diagonal Slash -->
-    <path
-        android:fillColor="@color/splashEmblemAccent"
-        android:pathData="M90,90 L198,198 L176.4,198 L90,111.6 Z" />
-    <!-- Right Pillar -->
-    <path
-        android:fillColor="@color/splashEmblemPrimary"
-        android:pathData="M198,180 L153,135 L153,90 L198,90 Z" />
+    <!-- New Nexora geometric N mark centered inside Android 12+ 160dp circular safe zone -->
+    <group
+        android:translateX="71.5"
+        android:translateY="71.5"
+        android:scaleX="1.45"
+        android:scaleY="1.45">
+        <!-- Electric Royal Blue Diagonal Ribbon -->
+        <path
+            android:fillColor="@color/splashEmblemAccent"
+            android:pathData="M13.3,8.2 L87.1,73.0 L87.1,92.2 L13.3,26.6 Z" />
+        <!-- Left Pillar & Diagonal Arm -->
+        <path
+            android:fillColor="@color/splashEmblemPrimary"
+            android:pathData="M13.3,33.2 L76.2,89.8 L61.7,89.8 L27.7,59.5 L27.7,83.8 L13.3,92.6 Z" />
+        <!-- Right Trapezoid Pillar -->
+        <path
+            android:fillColor="@color/splashEmblemPrimary"
+            android:pathData="M72.7,24.2 L87.1,14.5 L87.1,66.8 L72.7,53.5 Z" />
+    </group>
 </vector>

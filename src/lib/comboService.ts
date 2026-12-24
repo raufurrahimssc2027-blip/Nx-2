@@ -11,8 +11,8 @@ import {
   onSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db, auth } from './firebase';
-import { buildApiUrl } from './apiConfig';
+import { db, auth, confirmFirestoreWrite } from './firebase';
+import { buildApiUrl, isHtmlOrCookieGateResponse } from './apiConfig';
 import { calculateComboPricing, dedupeCourseIds, validateComboInput } from './comboPricing';
 import { OperationType, handleFirestoreError, sanitizeFirestoreData } from './firestoreUtils';
 import { logContentAudit } from './contentAuditService';
@@ -246,14 +246,16 @@ export async function saveComboCourseViaApi(
       }),
     });
 
-    const json: any = await res.json().catch(() => ({}));
-    if (res.ok && json?.ok && json?.combo) {
-      return { success: true, combo: json.combo as ComboCourse };
-    }
+    if (!isHtmlOrCookieGateResponse(res)) {
+      const json: any = await res.json().catch(() => ({}));
+      if (res.ok && json?.ok && json?.combo) {
+        return { success: true, combo: json.combo as ComboCourse };
+      }
 
-    // Return explicit server authorization or validation errors immediately
-    if (res.status >= 400 && res.status < 500) {
-      return { success: false, error: json?.error || `Request failed (${res.status})` };
+      // Return explicit server authorization or validation errors immediately
+      if (res.status >= 400 && res.status < 500 && json?.error) {
+        return { success: false, error: json.error };
+      }
     }
   } catch (networkErr) {
     console.warn('[ComboService] Backend API fallback to Firestore for admin combo save:', networkErr);
@@ -293,6 +295,7 @@ export async function saveComboCourseViaApi(
     };
 
     await setDoc(existingRef, sanitizeFirestoreData(record), { merge: true });
+    await confirmFirestoreWrite({ verifyDocRef: existingRef, requireServerSnapExists: true });
 
     await logContentAudit({
       action: isNew ? 'course_create' : 'course_update',
@@ -325,12 +328,14 @@ export async function deleteComboCourseViaApi(
       method: 'DELETE',
       headers,
     });
-    const json: any = await res.json().catch(() => ({}));
-    if (res.ok && json?.ok) {
-      return { success: true };
-    }
-    if (res.status >= 400 && res.status < 500) {
-      return { success: false, error: json?.error || `Delete rejected (${res.status})` };
+    if (!isHtmlOrCookieGateResponse(res)) {
+      const json: any = await res.json().catch(() => ({}));
+      if (res.ok && json?.ok) {
+        return { success: true };
+      }
+      if (res.status >= 400 && res.status < 500 && json?.error) {
+        return { success: false, error: json.error };
+      }
     }
   } catch (networkErr) {
     console.warn('[ComboService] Backend API fallback to Firestore for admin combo delete:', networkErr);

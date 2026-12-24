@@ -1,6 +1,6 @@
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { doc, setDoc, deleteDoc } from 'firebase/firestore';
-import { storage, db } from './firebase';
+import { storage, db, confirmFirestoreWrite, formatFirestoreErrorMessage } from './firebase';
 import { CourseRoutine } from '../types';
 import { sanitizeFirestoreData } from './firestoreUtils';
 import {
@@ -142,12 +142,16 @@ export async function uploadCourseRoutineFile(
     images: [fileUrl],
   };
 
-  // Sync to Firestore collection /courseRoutines/{courseId}
+  // Sync to Firestore collection /courseRoutines/{courseId} and verify server persistence
   try {
     const routineDocRef = doc(db, 'courseRoutines', cleanCourseId);
     await setDoc(routineDocRef, sanitizeFirestoreData(newRoutine), { merge: true });
+    await confirmFirestoreWrite({ verifyDocRef: routineDocRef, requireServerSnapExists: true });
   } catch (dbErr) {
-    console.warn('[Firestore] Notice updating /courseRoutines collection:', dbErr);
+    console.error('[Firestore] Error updating /courseRoutines collection:', dbErr);
+    throw new Error(
+      formatFirestoreErrorMessage(dbErr, 'রুটিন ফাইল Firebase-এ সংরক্ষণ করা যায়নি।')
+    );
   }
 
   return newRoutine;
@@ -231,12 +235,16 @@ export async function saveCourseRoutineDriveLinks(
     }
   }
 
-  // Sync to Firestore collection /courseRoutines/{courseId}
+  // Sync to Firestore collection /courseRoutines/{courseId} and verify server persistence
   try {
     const routineDocRef = doc(db, 'courseRoutines', cleanCourseId);
     await setDoc(routineDocRef, sanitizeFirestoreData(newRoutine), { merge: true });
+    await confirmFirestoreWrite({ verifyDocRef: routineDocRef, requireServerSnapExists: true });
   } catch (dbErr) {
-    console.warn('[Firestore] Notice updating /courseRoutines collection:', dbErr);
+    console.error('[Firestore] Error saving routine Drive link to /courseRoutines:', dbErr);
+    throw new Error(
+      formatFirestoreErrorMessage(dbErr, 'রুটিন লিংক Firebase-এ সংরক্ষণ করা যায়নি।')
+    );
   }
 
   return newRoutine;
@@ -263,8 +271,12 @@ export async function deleteCourseRoutineFile(routine: CourseRoutine): Promise<v
     try {
       const routineDocRef = doc(db, 'courseRoutines', routine.courseId);
       await deleteDoc(routineDocRef);
+      await confirmFirestoreWrite({ verifyDocRef: routineDocRef });
     } catch (err) {
-      console.warn('[Firestore] Delete routine doc notice:', err);
+      console.error('[Firestore] Delete routine doc error:', err);
+      throw new Error(
+        formatFirestoreErrorMessage(err, 'রুটিনটি Firebase থেকে মুছে ফেলা যায়নি।')
+      );
     }
   }
 }

@@ -142,3 +142,16 @@ export function buildApiUrl(endpointPath: string): string {
 
   return `http://localhost:3000${cleanPath}`;
 }
+
+/**
+ * Detects when an API request was intercepted by an HTML login/cookie-check gate
+ * (such as AI Studio's preview proxy redirecting non-browser APK requests to `/__cookie_check.html`).
+ */
+export function isHtmlOrCookieGateResponse(res: Response): boolean {
+  const contentType = (res.headers?.get?.('content-type') || '').toLowerCase();
+  const responseUrl = (res.url || '').toLowerCase();
+  if (responseUrl.includes('__cookie_check')) return true;
+  if (contentType.includes('text/html')) return true;
+  return false;
+}
+

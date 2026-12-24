@@ -5,13 +5,17 @@
     android:viewportWidth="100"
     android:viewportHeight="100"
     android:tint="#FFFFFF">
+    <!-- New Nexora geometric N mark (monochrome white silhouette for Android status bar & notifications) -->
+    <!-- Diagonal ribbon slash -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M20,30 L45,55 V80 H20 V30 Z" />
+        android:pathData="M13.3,8.2 L87.1,73.0 L87.1,92.2 L13.3,26.6 Z" />
+    <!-- Left vertical pillar & inner diagonal foot -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M20,20 L80,80 H68 L20,32 V20 Z" />
+        android:pathData="M13.3,33.2 L76.2,89.8 L61.7,89.8 L27.7,59.5 L27.7,83.8 L13.3,92.6 Z" />
+    <!-- Upper right trapezoid pillar -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M80,70 L55,45 V20 H80 V70 Z" />
+        android:pathData="M72.7,24.2 L87.1,14.5 L87.1,66.8 L72.7,53.5 Z" />
 </vector>

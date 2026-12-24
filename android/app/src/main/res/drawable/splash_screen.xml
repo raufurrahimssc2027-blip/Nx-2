@@ -5,4 +5,9 @@
             <solid android:color="@color/splashBackground" />
         </shape>
     </item>
+    <item
+        android:width="192dp"
+        android:height="192dp"
+        android:gravity="center"
+        android:drawable="@drawable/ic_splash_mark" />
 </layer-list>

@@ -165,6 +165,7 @@ export function createAdminAppUpdateRouter(deps: AppUpdateRouterDeps = {}): Rout
     }
 
     req.verifiedAdmin = result.admin;
+    req.callerIdToken = token;
     return next();
   };
 
@@ -203,7 +204,8 @@ export function createAdminAppUpdateRouter(deps: AppUpdateRouterDeps = {}): Rout
 
       const saved = await saveAppUpdateDraft(
         validation.fields,
-        req.verifiedAdmin?.email || req.verifiedAdmin?.uid || 'admin'
+        req.verifiedAdmin?.email || req.verifiedAdmin?.uid || 'admin',
+        req.callerIdToken
       );
 
       return res.json({
@@ -217,7 +219,8 @@ export function createAdminAppUpdateRouter(deps: AppUpdateRouterDeps = {}): Rout
           : null,
       });
     } catch (err: any) {
-      return res.status(500).json({
+      const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+      return res.status(status).json({
         ok: false,
         error: err?.message || 'Failed to save App Update configuration.',
       });
@@ -241,7 +244,8 @@ export function createAdminAppUpdateRouter(deps: AppUpdateRouterDeps = {}): Rout
 
       const published = await publishAppUpdateConfig(
         validation.fields,
-        req.verifiedAdmin?.email || req.verifiedAdmin?.uid || 'admin'
+        req.verifiedAdmin?.email || req.verifiedAdmin?.uid || 'admin',
+        req.callerIdToken
       );
 
       return res.json({
@@ -255,7 +259,8 @@ export function createAdminAppUpdateRouter(deps: AppUpdateRouterDeps = {}): Rout
           : null,
       });
     } catch (err: any) {
-      return res.status(500).json({
+      const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+      return res.status(status).json({
         ok: false,
         error: err?.message || 'Failed to publish App Update configuration.',
       });
@@ -265,14 +270,16 @@ export function createAdminAppUpdateRouter(deps: AppUpdateRouterDeps = {}): Rout
   router.post('/disable', async (req: Request, res: Response) => {
     try {
       const disabled = await disablePublishedAppUpdate(
-        req.verifiedAdmin?.email || req.verifiedAdmin?.uid || 'admin'
+        req.verifiedAdmin?.email || req.verifiedAdmin?.uid || 'admin',
+        req.callerIdToken
       );
       return res.json({
         ok: true,
         config: disabled,
       });
     } catch (err: any) {
-      return res.status(500).json({
+      const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+      return res.status(status).json({
         ok: false,
         error: err?.message || 'Failed to disable App Update.',
       });

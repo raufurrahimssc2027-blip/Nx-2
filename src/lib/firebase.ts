@@ -34,7 +34,11 @@ import {
   type AppCheck,
 } from 'firebase/app-check';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { isFirebasePausedForReading, registerFirebaseIsolationDriver } from './firebaseReadingIsolation';
+import {
+  isFirebasePausedForReading,
+  registerFirebaseIsolationDriver,
+  runWithFirebaseNetworkEnabled,
+} from './firebaseReadingIsolation';
 
 // Wipe any cached client state from a previous Firebase project when switching projects
 if (typeof window !== 'undefined' && window.localStorage) {
@@ -260,40 +264,59 @@ export async function confirmFirestoreWrite(options?: {
   verifyDocRef?: DocumentReference;
   requireServerSnapExists?: boolean;
 }): Promise<void> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    const offlineErr = new Error('ডিভাইস অফলাইনে রয়েছে। ইন্টারনেট সংযোগ ছাড়া Firebase-এ ডেটা সেভ করা যায় না।');
-    (offlineErr as any).code = 'unavailable';
-    throw offlineErr;
-  }
+  const timeoutMs = options?.timeoutMs ?? 15000;
 
-  const timeoutMs = options?.timeoutMs ?? 12000;
-  let timerId: ReturnType<typeof setTimeout> | undefined;
-
-  const waitPromise = waitForPendingWrites(db);
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timerId = setTimeout(() => {
-      const timeoutErr = new Error(
-        'Firebase সার্ভারে ডেটা সিঙ্ক নিশ্চিত হয়নি (সময়সীমা অতিক্রম)। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।'
-      );
-      (timeoutErr as any).code = 'unavailable';
-      reject(timeoutErr);
-    }, timeoutMs);
-  });
-
-  try {
-    await Promise.race([waitPromise, timeoutPromise]);
-  } finally {
-    if (timerId !== undefined) clearTimeout(timerId);
-  }
-
-  if (options?.verifyDocRef) {
-    const serverSnap = await getDocFromServer(options.verifyDocRef);
-    if (options.requireServerSnapExists && !serverSnap.exists()) {
-      const notPersistedErr = new Error('সার্ভারে ডকুমেন্ট সংরক্ষণ নিশ্চিত করা যায়নি।');
-      (notPersistedErr as any).code = 'aborted';
-      throw notPersistedErr;
+  const raceWithTimeout = async <T,>(promise: Promise<T>, label: string): Promise<T> => {
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timerId = setTimeout(() => {
+        const reportedOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        const timeoutErr = new Error(
+          reportedOffline
+            ? 'ডিভাইস অফলাইনে রয়েছে। ইন্টারনেট সংযোগ চালু করে আবার চেষ্টা করুন।'
+            : `Firebase সার্ভারে ডেটা সিঙ্ক নিশ্চিত হয়নি (${label}, সময়সীমা অতিক্রম)। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।`
+        );
+        (timeoutErr as any).code = 'unavailable';
+        reject(timeoutErr);
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([promise, timeoutPromise]);
+    } finally {
+      if (timerId !== undefined) clearTimeout(timerId);
     }
-  }
+  };
+
+  // Ensure Firestore network is active (e.g. if e-book reading isolation paused it)
+  // without stalling behind unrelated stale IndexedDB queued writes when verifying a specific doc.
+  await runWithFirebaseNetworkEnabled(async () => {
+    await enableNetwork(db).catch(() => {});
+
+    if (options?.verifyDocRef) {
+      let serverSnap = await raceWithTimeout(
+        getDocFromServer(options.verifyDocRef),
+        'server-verify'
+      );
+
+      // On slow mobile/WebView networks, give the local write one brief retry if server read ran early
+      if (options.requireServerSnapExists && !serverSnap.exists()) {
+        await raceWithTimeout(waitForPendingWrites(db), 'pending-writes').catch(() => {});
+        serverSnap = await raceWithTimeout(
+          getDocFromServer(options.verifyDocRef),
+          'server-verify-retry'
+        );
+      }
+
+      if (options.requireServerSnapExists && !serverSnap.exists()) {
+        const notPersistedErr = new Error('সার্ভারে ডকুমেন্ট সংরক্ষণ নিশ্চিত করা যায়নি।');
+        (notPersistedErr as any).code = 'aborted';
+        throw notPersistedErr;
+      }
+      return;
+    }
+
+    await raceWithTimeout(waitForPendingWrites(db), 'pending-writes');
+  });
 }
 
 // Validate initial Firestore server connection on boot with resilient retry
@@ -357,6 +380,12 @@ if (typeof window !== 'undefined') {
   window.setTimeout(() => {
     void testConnection();
   }, 1200);
+  window.addEventListener('online', () => {
+    if (!isFirebasePausedForReading()) {
+      void enableNetwork(db).catch(() => {});
+      void testConnection();
+    }
+  });
 }
 
 export default app;

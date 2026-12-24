@@ -573,6 +573,13 @@ const AppContent: React.FC = () => {
       let hasVisibleModal = false;
       for (let i = 0; i < candidates.length; i++) {
         const el = candidates[i] as HTMLElement;
+        if (
+          el.id === 'nexora-splash-screen' ||
+          el.hasAttribute('data-splash-screen') ||
+          el.hasAttribute('data-ambient-layer')
+        ) {
+          continue;
+        }
         if (el.getClientRects().length === 0) {
           continue;
         }
@@ -580,7 +587,8 @@ const AppContent: React.FC = () => {
         if (
           style.display === 'none' ||
           style.visibility === 'hidden' ||
-          style.pointerEvents === 'none'
+          style.pointerEvents === 'none' ||
+          style.opacity === '0'
         ) {
           continue;
         }

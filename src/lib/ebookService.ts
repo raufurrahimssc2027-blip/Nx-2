@@ -23,7 +23,7 @@ import {
 } from './firebase';
 import { sanitizeFirestoreData } from './firestoreUtils';
 import { SOLE_SUPER_ADMIN_EMAIL, normalizeEmail } from './studentIdentity';
-import { buildApiUrl } from './apiConfig';
+import { buildApiUrl, isHtmlOrCookieGateResponse, isNativeWebViewOrigin } from './apiConfig';
 import { getAndroidVersionHeaders } from './appUpdateService';
 import { setCachedCatalogBooksIdb } from './ebookPdfCache';
 import {
@@ -803,24 +803,125 @@ export async function disconnectAdminDriveOAuth(): Promise<EbookDriveConnectionS
   return json.status as EbookDriveConnectionStatus;
 }
 
+function buildClientSideDriveValidationFallback(
+  params: { thumbnailLink?: string; pdfLink?: string },
+  reasonNote?: string
+): EbookDriveValidationResult {
+  const thumbRaw = (params.thumbnailLink || '').trim();
+  const pdfRaw = (params.pdfLink || '').trim();
+
+  const thumbParsed = thumbRaw ? parseEbookDriveLink(thumbRaw) : null;
+  const pdfParsed = pdfRaw ? parseEbookDriveLink(pdfRaw) : null;
+
+  const thumbnail = thumbParsed
+    ? {
+        ok: thumbParsed.valid,
+        valid: thumbParsed.valid,
+        fileId: thumbParsed.fileId,
+        normalizedShareUrl: thumbParsed.normalizedShareUrl,
+        fileName: null,
+        mimeType: thumbParsed.valid ? 'image/*' : null,
+        fileSizeBytes: null,
+        accessMode: 'unknown' as const,
+        error: thumbParsed.valid ? undefined : thumbParsed.error,
+        errorCode: thumbParsed.valid ? undefined : thumbParsed.errorCode,
+      }
+    : null;
+
+  const pdf = pdfParsed
+    ? {
+        ok: pdfParsed.valid,
+        valid: pdfParsed.valid,
+        fileId: pdfParsed.fileId,
+        normalizedShareUrl: pdfParsed.normalizedShareUrl,
+        pdfPreviewUrl: pdfParsed.pdfPreviewUrl,
+        pdfDownloadUrl: pdfParsed.pdfDownloadUrl,
+        fileName: null,
+        mimeType: pdfParsed.valid ? 'application/pdf' : null,
+        fileSizeBytes: null,
+        accessMode: 'unknown' as const,
+        error: pdfParsed.valid ? undefined : pdfParsed.error,
+        errorCode: pdfParsed.valid ? undefined : pdfParsed.errorCode,
+      }
+    : null;
+
+  const hasThumbError = Boolean(thumbnail && !thumbnail.ok);
+  const hasPdfError = Boolean(pdf && !pdf.ok);
+  const canPublish = Boolean((!thumbRaw || thumbnail?.ok) && (!pdfRaw || pdf?.ok) && (thumbnail?.ok || pdf?.ok));
+
+  return {
+    ok: !hasThumbError && !hasPdfError && Boolean(thumbRaw || pdfRaw),
+    canPublish,
+    thumbnail,
+    pdf,
+    serverDriveConfigured: false,
+    serverDriveMode: 'public_link',
+    adminTokenProvided: false,
+    message: canPublish
+      ? reasonNote ||
+        'লিংক ফরম্যাট ডিভাইসেই যাচাই করা হয়েছে (সার্ভার যাচাই উপলব্ধ নয়)। অনুগ্রহ করে Google Drive-এ "Anyone with the link — Viewer" চালু রাখুন।'
+      : pdf?.error || thumbnail?.error || 'সঠিক Google Drive লিংক অথবা File ID দিন।',
+  };
+}
+
 export async function validateEbookDriveLinksViaApi(params: {
   thumbnailLink?: string;
   pdfLink?: string;
 }): Promise<EbookDriveValidationResult> {
-  const headers = await buildAuthorizedHeaders({ includeJson: true, includeDriveToken: false });
-  const res = await fetch(buildApiUrl('/api/admin/ebooks/validate-drive'), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      thumbnailLink: params.thumbnailLink || '',
-      pdfLink: params.pdfLink || '',
-    }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (typeof json?.ok !== 'boolean') {
-    throw new Error(json?.error || 'Drive verification request failed.');
+  try {
+    const headers = await buildAuthorizedHeaders({ includeJson: true, includeDriveToken: false });
+    const res = await fetch(buildApiUrl('/api/admin/ebooks/validate-drive'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        thumbnailLink: params.thumbnailLink || '',
+        pdfLink: params.pdfLink || '',
+      }),
+    });
+
+    if (isHtmlOrCookieGateResponse(res)) {
+      return buildClientSideDriveValidationFallback(
+        params,
+        'APK থেকে ব্যাকএন্ড যাচাই সার্ভার পাওয়া যায়নি (preview cookie gate), তাই লিংক ফরম্যাট ডিভাইসেই যাচাই করা হয়েছে। Firebase-এ সেভ করতে পারবেন; Google Drive শেয়ারিং "Anyone with the link — Viewer" রাখুন।'
+      );
+    }
+
+    const json = await res.json().catch(() => null);
+    if (json && typeof json.ok === 'boolean') {
+      return json as EbookDriveValidationResult;
+    }
+
+    // Respect explicit JSON auth/validation errors from a real reachable backend
+    if (res.status >= 400 && res.status < 500 && json?.error) {
+      const apiErr = new Error(String(json.error)) as Error & { isExplicitBackendError?: boolean };
+      apiErr.isExplicitBackendError = true;
+      throw apiErr;
+    }
+
+    return buildClientSideDriveValidationFallback(
+      params,
+      isNativeWebViewOrigin()
+        ? 'সার্ভার যাচাই রেসপন্স পাওয়া যায়নি, তাই লিংক ফরম্যাট ডিভাইসেই যাচাই করা হয়েছে।'
+        : 'Drive verification endpoint unavailable; validated link format locally.'
+    );
+  } catch (err: any) {
+    if (err?.isExplicitBackendError) {
+      throw err;
+    }
+    // Only fall back on transport/CORS/non-JSON errors; rethrow unexpected non-transport errors on web
+    const msg = String(err?.message || '');
+    const isTransportFailure =
+      err?.name === 'TypeError' ||
+      err?.name === 'BackendApiConfigError' ||
+      /failed to fetch|networkerror|load failed|cors|redirect/i.test(msg);
+    if (isTransportFailure || isNativeWebViewOrigin()) {
+      return buildClientSideDriveValidationFallback(
+        params,
+        'সার্ভারে সংযোগ পাওয়া যায়নি, তাই লিংক ফরম্যাট ডিভাইসেই যাচাই করা হয়েছে। Firebase-এ সরাসরি সেভ করতে পারবেন; Google Drive শেয়ারিং "Anyone with the link — Viewer" রাখুন।'
+      );
+    }
+    throw err;
   }
-  return json as EbookDriveValidationResult;
 }
 
 async function syncAdminEbookCacheToServer(payload: {
@@ -1000,7 +1101,7 @@ export async function saveEbookViaApi(
       setDoc(privRef, sanitizedPrivate),
     ]);
 
-    await confirmFirestoreWrite({ timeoutMs: 12000 });
+    await confirmFirestoreWrite({ timeoutMs: 15000, verifyDocRef: pubRef, requireServerSnapExists: true });
 
     const [verifyPubSnap, verifyPrivSnap] = await Promise.all([
       getDocFromServer(pubRef),
@@ -1131,7 +1232,7 @@ export async function updateEbookStatusViaApi(
     }
 
     await updateDoc(ref, updateFields);
-    await confirmFirestoreWrite({ timeoutMs: 12000 });
+    await confirmFirestoreWrite({ timeoutMs: 15000, verifyDocRef: ref, requireServerSnapExists: true });
     const verifySnap = await getDocFromServer(ref);
     if (!verifySnap.exists() || verifySnap.data()?.status !== status) {
       throw new Error(`Status verification failed for ${EBOOKS_COLLECTION}/${cleanId}.`);

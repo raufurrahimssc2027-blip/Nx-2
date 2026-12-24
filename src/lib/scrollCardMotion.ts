@@ -50,7 +50,13 @@ let globalScannerInitialized = false;
 let pendingRoots: Set<Element> = new Set();
 let rafId: number | null = null;
 
+function isNativeAndroidWebView(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.documentElement.classList.contains('nexora-native-android');
+}
+
 function prefersReducedMotion(): boolean {
+  if (isNativeAndroidWebView()) return false;
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }

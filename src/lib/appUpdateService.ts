@@ -14,7 +14,7 @@ import {
   db,
   formatFirestoreErrorMessage,
 } from './firebase';
-import { buildApiUrl, getBackendBaseUrl } from './apiConfig';
+import { buildApiUrl, getBackendBaseUrl, isHtmlOrCookieGateResponse } from './apiConfig';
 import {
   EXPECTED_NEXORA_PACKAGE,
   shouldShowUpdatePopup,
@@ -961,15 +961,42 @@ export async function testAdminAppUpdateLink(
   if (!user) {
     throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি।');
   }
-  const token = await user.getIdToken();
-  const res = await fetch(buildApiUrl('/api/admin/app-update/test-link'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ apkDriveUrl }),
-  });
-  const data = (await res.json().catch(() => ({}))) as AppUpdateLinkTestResult;
-  return data;
+  const localCheck = validateGoogleDriveUrlClient(apkDriveUrl);
+  try {
+    const token = await user.getIdToken();
+    const res = await fetch(buildApiUrl('/api/admin/app-update/test-link'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ apkDriveUrl }),
+    });
+    if (!isHtmlOrCookieGateResponse(res)) {
+      const data = (await res.json().catch(() => null)) as AppUpdateLinkTestResult | null;
+      if (data && typeof data.ok === 'boolean') {
+        return data;
+      }
+    }
+  } catch {
+    // Fall through to client-side URL format check when APK cannot reach preview backend
+  }
+
+  return {
+    ok: localCheck.valid,
+    valid: localCheck.valid,
+    fileId: localCheck.fileId,
+    normalizedShareUrl: localCheck.normalizedShareUrl,
+    resolvedDownloadUrl: localCheck.fileId
+      ? `https://drive.usercontent.google.com/download?id=${localCheck.fileId}&export=download&confirm=t`
+      : null,
+    fileName: null,
+    contentType: null,
+    contentLength: null,
+    isApkZipSignature: false,
+    requiresConfirmationBypass: Boolean(localCheck.fileId),
+    error: localCheck.valid
+      ? 'সার্ভার লিংক টেস্ট এখন উপলব্ধ নয়; তবে লিংক ফরম্যাট সঠিক। Google Drive-এ "Anyone with the link — Viewer" চালু রাখুন।'
+      : localCheck.error || 'সঠিক Google Drive APK শেয়ার লিংক দিন।',
+  };
 }

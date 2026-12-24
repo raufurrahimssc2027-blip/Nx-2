@@ -1,19 +1,21 @@
 import {
+  addDoc,
   collection,
   doc,
   getDoc,
   getDocs,
   setDoc,
   updateDoc,
+  writeBatch,
   query,
   where,
   limit,
   onSnapshot,
   runTransaction,
+  serverTimestamp,
 } from 'firebase/firestore';
 import { db, auth } from './firebase';
 import { isNativeAndroid } from './capacitor';
-import { buildApiUrl } from './apiConfig';
 import { isSuperAdminEmail } from './studentIdentity';
 import type { UserSession, DeviceType, SessionStatus } from '../types';
 
@@ -32,7 +34,86 @@ export interface DeviceDetails {
 
 const LOCAL_SESSION_KEY = 'nexora_session_id';
 const LOCAL_DEVICE_KEY = 'nexora_device_id';
+const HEARTBEAT_MIN_INTERVAL_MS = 15 * 60 * 1000;
 export const MAX_ACTIVE_SESSIONS = 2;
+
+const lastHeartbeatWriteMsBySession = new Map<string, number>();
+
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo: Array<{
+      providerId?: string | null;
+      email?: string | null;
+    }>;
+  };
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code || '').toLowerCase();
+  const msg = String((err as { message?: unknown }).message || err).toLowerCase();
+  return code === 'permission-denied' || msg.includes('permission_denied') || msg.includes('missing or insufficient permissions');
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code || '').toLowerCase();
+  const msg = String((err as { message?: unknown }).message || err).toLowerCase();
+  return code === 'resource-exhausted' || msg.includes('resource_exhausted') || msg.includes('quota exceeded');
+}
+
+function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+function formatSessionAdminActionError(err: unknown, fallbackMessage: string): Error {
+  if (isQuotaExceededError(err)) {
+    return new Error(
+      'Firestore daily quota exceeded (RESOURCE_EXHAUSTED). Quota resets daily at midnight Pacific Time.'
+    );
+  }
+  if (err instanceof Error) return err;
+  return new Error(fallbackMessage);
+}
 
 /**
  * Returns existing sessionId from localStorage, or generates a new one.
@@ -91,14 +172,13 @@ export function getDeviceDetails(): DeviceDetails {
   let platform: DeviceType = 'unknown';
   let deviceName = 'Device';
   let os = 'Unknown OS';
-  let appVersion = isNative ? '1.0.6' : 'Web 1.0.0';
+  const appVersion = isNative ? '1.0.6' : 'Web 1.0.0';
 
   if (/android/i.test(ua) || isNative) {
     platform = 'android';
     const osVerMatch = ua.match(/Android\s+([0-9.]+)/i);
     os = osVerMatch ? `Android ${osVerMatch[1]}` : 'Android';
 
-    // Model matching: e.g. "SM-G998B", "Pixel 7", "Redmi Note 12", etc.
     const modelMatch =
       ua.match(/;\s*([A-Za-z0-9\s_-]+?)\s*Build/i) ||
       ua.match(/Android[^;]+;\s*([^;)]+)/i);
@@ -257,7 +337,7 @@ export async function hasUnlimitedDeviceSessions(userId: string): Promise<boolea
  * Registers or validates a session for a user in Firestore.
  * Enforces maximum 2 active sessions hard limit for everyone except verified Super Admins
  * without stalling auth on slow connections.
- * If 2 active sessions exist and this is a 3rd session for a non-Super-Admin, throws DeviceLimitReachedError.
+ * Skips redundant heartbeat writes when already active and recently updated to conserve Firestore quota.
  */
 export async function registerOrValidateSession(
   userId: string,
@@ -269,6 +349,7 @@ export async function registerOrValidateSession(
 
   const targetSessionId = sessionId || getOrCreateSessionId();
   const device = getDeviceDetails();
+  const sessionPath = `users/${userId}/sessions/${targetSessionId}`;
   const sessionDocRef = doc(db, 'users', userId, 'sessions', targetSessionId);
   const sessionsColRef = collection(db, 'users', userId, 'sessions');
   const activeQuery = query(
@@ -286,14 +367,12 @@ export async function registerOrValidateSession(
     let otherActiveSessions: UserSession[] = [];
 
     if (isBootstrappedSuperAdmin) {
-      // Super Admin has no device limit; skip querying other active sessions to save Firestore reads
       currentSessionSnap = await withSessionTimeout(
         getDoc(sessionDocRef),
         4500,
         'SESSION_CHECK_TIMEOUT'
       );
     } else {
-      // Run reads in parallel with a tight timeout so login/register never hangs on slow WebView connections
       const [sessionSnap, activeSnaps] = await withSessionTimeout(
         Promise.all([getDoc(sessionDocRef), getDocs(activeQuery)]),
         4500,
@@ -309,29 +388,42 @@ export async function registerOrValidateSession(
       otherActiveSessions = activeDocs.filter((s) => s.id !== targetSessionId);
     }
 
-    // If current session is already active (e.g. app restart or page refresh), refresh heartbeat
+    // If current session is already active, only refresh heartbeat if stale (>= 15 min) or device info changed
     if (currentSessionSnap.exists() && currentSessionSnap.data().isActive === true) {
-      await withSessionTimeout(
-        updateDoc(sessionDocRef, {
-          lastActiveAt: new Date().toISOString(),
-          deviceInfo: device.deviceInfo,
-          deviceName: device.deviceName,
-          deviceType: device.deviceType,
-          platform: device.platform,
-          os: device.os,
-          browser: device.browser,
-          appVersion: device.appVersion,
-          status: 'active',
-        }),
-        2500,
-        'SESSION_HEARTBEAT_TIMEOUT'
-      ).catch(() => {});
+      const existingData = currentSessionSnap.data();
+      const lastActiveMs = new Date(existingData.lastActiveAt || existingData.createdAt || 0).getTime();
+      const nowMs = Date.now();
+      const heartbeatStale = !Number.isFinite(lastActiveMs) || nowMs - lastActiveMs >= HEARTBEAT_MIN_INTERVAL_MS;
+      const metadataChanged =
+        existingData.deviceInfo !== device.deviceInfo || existingData.appVersion !== device.appVersion;
+
+      if (heartbeatStale || metadataChanged) {
+        await withSessionTimeout(
+          updateDoc(sessionDocRef, {
+            lastActiveAt: new Date(nowMs).toISOString(),
+            deviceInfo: device.deviceInfo,
+            deviceName: device.deviceName,
+            deviceType: device.deviceType,
+            platform: device.platform,
+            os: device.os,
+            browser: device.browser,
+            appVersion: device.appVersion,
+            status: 'active',
+          }),
+          2500,
+          'SESSION_HEARTBEAT_TIMEOUT'
+        )
+          .then(() => {
+            lastHeartbeatWriteMsBySession.set(targetSessionId, nowMs);
+          })
+          .catch(() => {});
+      } else {
+        lastHeartbeatWriteMsBySession.set(targetSessionId, lastActiveMs);
+      }
 
       return { sessionId: targetSessionId, activeCount: otherActiveSessions.length + 1 };
     }
 
-    // If this is a new or previously revoked session attempting to become active,
-    // verify whether the account is an exempt Super Admin only when at/above the limit
     if (!isBootstrappedSuperAdmin && otherActiveSessions.length >= MAX_ACTIVE_SESSIONS) {
       const isUnlimited = await hasUnlimitedDeviceSessions(userId);
       if (isDeviceLimitExceeded(otherActiveSessions.length, isUnlimited, MAX_ACTIVE_SESSIONS)) {
@@ -339,11 +431,11 @@ export async function registerOrValidateSession(
       }
     }
 
-    // Under the limit: atomically verify & activate this session
+    const nowMs = Date.now();
     await withSessionTimeout(
       runTransaction(db, async (transaction) => {
         const latestSnap = await transaction.get(sessionDocRef);
-        const nowIso = new Date().toISOString();
+        const nowIso = new Date(nowMs).toISOString();
         const newSessionData = {
           id: targetSessionId,
           userId,
@@ -368,15 +460,22 @@ export async function registerOrValidateSession(
       3500,
       'SESSION_WRITE_TIMEOUT'
     );
+    lastHeartbeatWriteMsBySession.set(targetSessionId, nowMs);
 
     return { sessionId: targetSessionId, activeCount: otherActiveSessions.length + 1 };
   } catch (err: any) {
     if (err?.code === 'DEVICE_LIMIT_FULL' || err instanceof DeviceLimitReachedError) {
       throw err;
     }
-    // Fail open on transient network/timeout issues so auth is never blocked forever
+    if (isQuotaExceededError(err)) {
+      console.warn('[SessionService] Firestore quota exceeded during session check; skipping fallback write.');
+      return { sessionId: targetSessionId, activeCount: 1 };
+    }
+    if (isPermissionDeniedError(err)) {
+      console.warn('[SessionService] Permission denied checking session at', sessionPath);
+      return { sessionId: targetSessionId, activeCount: 1 };
+    }
     console.warn('[SessionService] Non-fatal session registration notice:', err?.message || err);
-    // Still attempt a background fire-and-forget registration
     setDoc(
       sessionDocRef,
       {
@@ -412,14 +511,16 @@ export function subscribeUserSessions(
   currentSessionId: string,
   callback: (sessions: UserSession[]) => void
 ): () => void {
-  if (!userId) {
+  if (!userId || !auth.currentUser) {
     callback([]);
     return () => {};
   }
 
+  const sessionsPath = `users/${userId}/sessions`;
   const q = query(
     collection(db, 'users', userId, 'sessions'),
-    where('isActive', '==', true)
+    where('isActive', '==', true),
+    limit(10)
   );
 
   return onSnapshot(
@@ -435,7 +536,6 @@ export function subscribeUserSessions(
         });
       });
 
-      // Sort: current session first, then most recently active
       list.sort((a, b) => {
         if (a.isCurrent) return -1;
         if (b.isCurrent) return 1;
@@ -447,6 +547,10 @@ export function subscribeUserSessions(
       callback(list);
     },
     (err) => {
+      if (isPermissionDeniedError(err)) {
+        console.warn('[SessionService] Permission denied listening to sessions at', sessionsPath);
+        return;
+      }
       console.warn('[SessionService] Session listener notice:', err);
     }
   );
@@ -460,7 +564,7 @@ export async function revokeUserSession(
   sessionIdToRevoke: string,
   reason: string = 'manual_removal'
 ): Promise<void> {
-  if (!userId || !sessionIdToRevoke) return;
+  if (!userId || !sessionIdToRevoke || !auth.currentUser) return;
 
   const sessionDocRef = doc(db, 'users', userId, 'sessions', sessionIdToRevoke);
   await withSessionTimeout(
@@ -478,24 +582,28 @@ export async function revokeUserSession(
 }
 
 /**
- * Periodically updates the current session's heartbeat.
+ * Periodically updates the current session's heartbeat without an extra read.
+ * Enforces a minimum 15-minute cooldown in memory to conserve Firestore quota.
  */
 export async function updateSessionHeartbeat(
   userId: string,
   currentSessionId: string
 ): Promise<void> {
-  if (!userId || !currentSessionId) return;
+  if (!userId || !currentSessionId || auth.currentUser?.uid !== userId) return;
+
+  const nowMs = Date.now();
+  const lastWriteMs = lastHeartbeatWriteMsBySession.get(currentSessionId) || 0;
+  if (nowMs - lastWriteMs < HEARTBEAT_MIN_INTERVAL_MS) {
+    return;
+  }
 
   try {
     const sessionDocRef = doc(db, 'users', userId, 'sessions', currentSessionId);
-    const snap = await getDoc(sessionDocRef);
-    if (snap.exists() && snap.data().isActive === true) {
-      await updateDoc(sessionDocRef, {
-        lastActiveAt: new Date().toISOString(),
-      });
-    }
+    await updateDoc(sessionDocRef, {
+      lastActiveAt: new Date(nowMs).toISOString(),
+    });
+    lastHeartbeatWriteMsBySession.set(currentSessionId, nowMs);
   } catch (e) {
-    // Non-fatal heartbeat warning
     console.debug('[SessionService] Heartbeat notice:', e);
   }
 }
@@ -510,7 +618,7 @@ export function subscribeCurrentSessionWatcher(
   currentSessionId: string,
   onRevoked: (reason?: string) => void
 ): () => void {
-  if (!userId || !currentSessionId) return () => {};
+  if (!userId || !currentSessionId || !auth.currentUser) return () => {};
 
   const sessionDocRef = doc(db, 'users', userId, 'sessions', currentSessionId);
 
@@ -535,41 +643,14 @@ export function subscribeCurrentSessionWatcher(
 // ADMIN FUNCTIONS FOR STUDENT DEVICE & LOGIN SESSION MANAGEMENT
 // =========================================================================
 
-/**
- * Fetches all sessions for a specific student, trying backend API first,
- * with Firestore collection query fallback.
- */
-export async function getStudentSessionsAdmin(studentUid: string): Promise<UserSession[]> {
-  if (!studentUid) return [];
-
-  const user = auth.currentUser;
-  if (user) {
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(buildApiUrl(`/api/admin/student-sessions/${encodeURIComponent(studentUid)}`), {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-        },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.ok && Array.isArray(data.sessions)) {
-          return data.sessions;
-        }
-      }
-    } catch (e) {
-      console.warn('[SessionService] Backend fetch sessions notice:', e);
-    }
-  }
-
-  // Fallback to direct Firestore collection read
-  const snap = await getDocs(collection(db, 'users', studentUid, 'sessions'));
+function mapAndSortStudentSessions(
+  studentUid: string,
+  rawDocs: Array<{ id: string; data: Record<string, any> }>
+): UserSession[] {
   const now = Date.now();
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
-  const list: UserSession[] = snap.docs.map((d) => {
-    const data = d.data() as UserSession;
+  const list: UserSession[] = rawDocs.map(({ id, data }) => {
     let status: SessionStatus = 'active';
     if (data.isActive === false) {
       status = 'revoked';
@@ -580,10 +661,10 @@ export async function getStudentSessionsAdmin(studentUid: string): Promise<UserS
       }
     }
     return {
-      ...data,
-      id: d.id,
+      ...(data as UserSession),
+      id,
       userId: studentUid,
-      deviceId: data.deviceId || `DEV-${d.id.slice(-8).toUpperCase()}`,
+      deviceId: data.deviceId || `DEV-${id.slice(-8).toUpperCase()}`,
       deviceName: data.deviceName || data.deviceInfo || 'Unknown Device',
       deviceType: data.deviceType || data.platform || 'unknown',
       platform: data.platform || data.deviceType || 'unknown',
@@ -607,8 +688,59 @@ export async function getStudentSessionsAdmin(studentUid: string): Promise<UserS
   return list;
 }
 
+async function recordAdminSessionAuditLogClient(params: {
+  action: 'revoke_student_session' | 'revoke_all_student_sessions';
+  targetUserId: string;
+  sessionId?: string;
+  details?: Record<string, unknown>;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  try {
+    await addDoc(collection(db, 'adminActivity'), {
+      performedBy: user.email || 'admin',
+      performedByUid: user.uid,
+      targetUserId: params.targetUserId,
+      sessionId: params.sessionId || null,
+      action: params.action,
+      role: 'super_admin',
+      details: params.details || {},
+      timestamp: serverTimestamp(),
+      createdAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    if (!isQuotaExceededError(err)) {
+      console.warn('[SessionAuditLog] Non-fatal audit log notice:', err);
+    }
+  }
+}
+
 /**
- * Revokes a student's session by Admin with backend verification & audit log.
+ * Fetches sessions for a specific student directly via authenticated client Firestore SDK
+ * (enforced by firestore.rules isAdmin()) with bounded reads and structured error handling.
+ */
+export async function getStudentSessionsAdmin(studentUid: string): Promise<UserSession[]> {
+  if (!studentUid || !auth.currentUser) return [];
+
+  const path = `users/${studentUid}/sessions`;
+  try {
+    const q = query(collection(db, 'users', studentUid, 'sessions'), limit(25));
+    const snap = await getDocs(q);
+    return mapAndSortStudentSessions(
+      studentUid,
+      snap.docs.map((d) => ({ id: d.id, data: d.data() }))
+    );
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+    throw formatSessionAdminActionError(err, 'Failed to load student login sessions.');
+  }
+}
+
+/**
+ * Revokes a student's session directly via authenticated Super Admin Firestore write
+ * + non-blocking adminActivity audit entry.
  */
 export async function revokeStudentSessionAdmin(
   studentUid: string,
@@ -617,48 +749,42 @@ export async function revokeStudentSessionAdmin(
 ): Promise<boolean> {
   if (!studentUid || !sessionId) return false;
   const user = auth.currentUser;
-  let backendSuccess = false;
-
-  if (user) {
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(
-        buildApiUrl(`/api/admin/student-sessions/${encodeURIComponent(studentUid)}/revoke`),
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ sessionId, reason }),
-        }
-      );
-      if (res.ok) {
-        backendSuccess = true;
-      }
-    } catch (e) {
-      console.warn('[SessionService] Backend revoke session notice:', e);
-    }
+  if (!user) {
+    throw new Error('Authentication required to revoke student sessions.');
   }
 
-  // Also update Firestore directly to ensure instant real-time synchronization
+  const path = `users/${studentUid}/sessions/${sessionId}`;
+  const revocationReason = String(reason || 'admin_force_logout').slice(0, 120);
+
   try {
     const sessionRef = doc(db, 'users', studentUid, 'sessions', sessionId);
     await updateDoc(sessionRef, {
       isActive: false,
       status: 'revoked',
       revokedAt: new Date().toISOString(),
-      revokedReason: reason,
-      revokedBy: user?.email || 'admin',
+      revokedReason: revocationReason,
+      revokedBy: user.email || 'admin',
     });
+
+    void recordAdminSessionAuditLogClient({
+      action: 'revoke_student_session',
+      targetUserId: studentUid,
+      sessionId,
+      details: { reason: revocationReason },
+    });
+
     return true;
   } catch (err) {
-    return backendSuccess;
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+    throw formatSessionAdminActionError(err, 'Failed to revoke student session.');
   }
 }
 
 /**
- * Revokes ALL sessions for a student across all devices with backend verification & audit log.
+ * Revokes ALL active sessions for a student atomically via Firestore writeBatch
+ * + non-blocking adminActivity audit entry.
  */
 export async function revokeAllStudentSessionsAdmin(
   studentUid: string,
@@ -666,51 +792,47 @@ export async function revokeAllStudentSessionsAdmin(
 ): Promise<boolean> {
   if (!studentUid) return false;
   const user = auth.currentUser;
-  let backendSuccess = false;
-
-  if (user) {
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(
-        buildApiUrl(`/api/admin/student-sessions/${encodeURIComponent(studentUid)}/revoke-all`),
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ reason }),
-        }
-      );
-      if (res.ok) {
-        backendSuccess = true;
-      }
-    } catch (e) {
-      console.warn('[SessionService] Backend revoke all notice:', e);
-    }
+  if (!user) {
+    throw new Error('Authentication required to revoke student sessions.');
   }
 
-  // Also update Firestore directly in batch
+  const path = `users/${studentUid}/sessions`;
+  const revocationReason = String(reason || 'admin_logout_all').slice(0, 120);
+
   try {
     const qActive = query(
       collection(db, 'users', studentUid, 'sessions'),
-      where('isActive', '==', true)
+      where('isActive', '==', true),
+      limit(25)
     );
     const snap = await getDocs(qActive);
     const nowIso = new Date().toISOString();
-    const promises = snap.docs.map((d) =>
-      updateDoc(d.ref, {
-        isActive: false,
-        status: 'revoked',
-        revokedAt: nowIso,
-        revokedReason: reason,
-        revokedBy: user?.email || 'admin',
-      })
-    );
-    await Promise.all(promises);
+    if (!snap.empty) {
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => {
+        batch.update(d.ref, {
+          isActive: false,
+          status: 'revoked',
+          revokedAt: nowIso,
+          revokedReason: revocationReason,
+          revokedBy: user.email || 'admin',
+        });
+      });
+      await batch.commit();
+    }
+
+    void recordAdminSessionAuditLogClient({
+      action: 'revoke_all_student_sessions',
+      targetUserId: studentUid,
+      details: { count: snap.size, reason: revocationReason },
+    });
+
     return true;
   } catch (err) {
-    return backendSuccess;
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+    throw formatSessionAdminActionError(err, 'Failed to logout student from all devices.');
   }
 }
 
@@ -721,60 +843,32 @@ export function subscribeStudentSessionsAdmin(
   studentUid: string,
   callback: (sessions: UserSession[]) => void
 ): () => void {
-  if (!studentUid) {
+  if (!studentUid || !auth.currentUser) {
     callback([]);
     return () => {};
   }
 
-  const q = collection(db, 'users', studentUid, 'sessions');
-  const now = Date.now();
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+  const path = `users/${studentUid}/sessions`;
+  const q = query(collection(db, 'users', studentUid, 'sessions'), limit(25));
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const list: UserSession[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as UserSession;
-        let status: SessionStatus = 'active';
-        if (data.isActive === false) {
-          status = 'revoked';
-        } else {
-          const lastActive = new Date(data.lastActiveAt || data.createdAt || 0).getTime();
-          if (now - lastActive > THIRTY_DAYS_MS) {
-            status = 'expired';
-          }
-        }
-
-        list.push({
-          ...data,
-          id: docSnap.id,
-          userId: studentUid,
-          deviceId: data.deviceId || `DEV-${docSnap.id.slice(-8).toUpperCase()}`,
-          deviceName: data.deviceName || data.deviceInfo || 'Unknown Device',
-          deviceType: data.deviceType || data.platform || 'unknown',
-          platform: data.platform || data.deviceType || 'unknown',
-          os: data.os || data.platform || 'Unknown OS',
-          browser: data.browser || 'Unknown Browser',
-          appVersion: data.appVersion || 'Web',
-          deviceInfo:
-            data.deviceInfo || `${data.platform || 'Web'} • ${data.browser || 'Browser'}`,
-          status,
-          isActive: Boolean(data.isActive),
-        });
-      });
-
-      list.sort((a, b) => {
-        if (a.isActive && !b.isActive) return -1;
-        if (!a.isActive && b.isActive) return 1;
-        const timeA = new Date(a.lastActiveAt || a.createdAt || 0).getTime();
-        const timeB = new Date(b.lastActiveAt || b.createdAt || 0).getTime();
-        return timeB - timeA;
-      });
-
+      const list = mapAndSortStudentSessions(
+        studentUid,
+        snapshot.docs.map((d) => ({ id: d.id, data: d.data() }))
+      );
       callback(list);
     },
     (err) => {
+      if (isPermissionDeniedError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, path);
+        } catch {
+          // Listener callback must not throw unhandled async rejections
+        }
+        return;
+      }
       console.warn('[SessionService] Admin student sessions listener notice:', err);
     }
   );

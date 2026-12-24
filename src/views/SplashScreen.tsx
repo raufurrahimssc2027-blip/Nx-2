@@ -6,16 +6,42 @@ import { useTheme } from '../context/ThemeContext';
 import { auth } from '../lib/firebase';
 import { hideNativeSplash } from '../lib/capacitor';
 
+const MIN_SPLASH_DURATION_MS = 1200;
+const SPLASH_EXIT_FADE_MS = 320;
+const MAX_AUTH_WAIT_MS = 3500;
+const HARD_FAILSAFE_MS = 4500;
+
+function hasPersistedFirebaseAuthHint(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('firebase:authUser:')) {
+        const raw = window.localStorage.getItem(key);
+        if (raw && raw.includes('"uid"')) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors in restricted WebViews
+  }
+  return false;
+}
+
 export const SplashScreen: React.FC = () => {
   const { navigateTo, currentUser, authInitializing } = useApp();
   const { resolvedTheme } = useTheme();
 
-  const [progress, setProgress] = useState<number>(36);
-  const [minTimeElapsed, setMinTimeElapsed] = useState<boolean>(true);
+  const [progress, setProgress] = useState<number>(18);
+  const [entered, setEntered] = useState<boolean>(false);
+  const [minTimeElapsed, setMinTimeElapsed] = useState<boolean>(false);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authTimedOut, setAuthTimedOut] = useState<boolean>(false);
   const [exiting, setExiting] = useState<boolean>(false);
+
   const hasNavigatedRef = useRef<boolean>(false);
+  const persistedHintRef = useRef<boolean>(hasPersistedFirebaseAuthHint());
   const navigateToRef = useRef(navigateTo);
   navigateToRef.current = navigateTo;
 
@@ -26,19 +52,36 @@ export const SplashScreen: React.FC = () => {
     return currentUserRef.current || auth.currentUser ? 'main' : 'welcome';
   };
 
-  // Navigate once Firebase Auth has finished restoring any persisted session (or after safety timeout).
-  // Never force a logged-in user to 'welcome' before auth persistence resolves.
-  const isAuthDone = (authReady && (!authInitializing || Boolean(auth.currentUser))) || authTimedOut;
+  // Wait for Firebase Auth persistence before leaving splash.
+  // If a persisted auth record exists in localStorage, wait for authInitializing to finish
+  // so a signed-in student never gets flashed straight to the login screen on cold boot.
+  const hasResolvedUser = Boolean(currentUser || auth.currentUser);
+  const waitingForPersistedHint = persistedHintRef.current && authInitializing && !hasResolvedUser && !authTimedOut;
+  const isAuthDone =
+    (authReady && (!authInitializing || hasResolvedUser) && !waitingForPersistedHint) || authTimedOut;
 
-  // Ensure any native Android splash container is hidden immediately so only this splash screen renders
+  // Hide native Android splash smoothly once Web Splash mounts, trigger logo entrance animation,
+  // and enforce a clean minimum splash display window so it never flashes or skips.
   useEffect(() => {
     let active = true;
-    hideNativeSplash(0);
+
+    const enterRaf = window.requestAnimationFrame(() => {
+      if (active) setEntered(true);
+    });
+
+    // Brief 60ms settle lets WebView paint the branded splash before hiding native splash layer
+    const hideNativeTimer = window.setTimeout(() => {
+      hideNativeSplash(120);
+    }, 60);
+
+    const minSplashTimer = window.setTimeout(() => {
+      if (active) setMinTimeElapsed(true);
+    }, MIN_SPLASH_DURATION_MS);
+
     if (auth.currentUser) {
       setAuthReady(true);
     }
 
-    // Wait for Firebase Auth to finish reading persisted credentials from storage (localStorage / IndexedDB)
     if (typeof auth.authStateReady === 'function') {
       auth
         .authStateReady()
@@ -52,12 +95,10 @@ export const SplashScreen: React.FC = () => {
       setAuthReady(true);
     }
 
-    // Generous timeout for slow Android WebViews / cold starts so auth restoration finishes cleanly
     const maxAuthWaitTimer = window.setTimeout(() => {
       if (active) setAuthTimedOut(true);
-    }, 2500);
+    }, MAX_AUTH_WAIT_MS);
 
-    // Absolute failsafe guarantee: never allow SplashScreen to remain stuck beyond 3000ms
     const hardFailsafeTimer = window.setTimeout(() => {
       if (!hasNavigatedRef.current) {
         hasNavigatedRef.current = true;
@@ -67,32 +108,34 @@ export const SplashScreen: React.FC = () => {
           navigateToRef.current('welcome');
         }
       }
-    }, 3000);
+    }, HARD_FAILSAFE_MS);
 
     return () => {
       active = false;
+      window.cancelAnimationFrame(enterRaf);
+      window.clearTimeout(hideNativeTimer);
+      window.clearTimeout(minSplashTimer);
       window.clearTimeout(maxAuthWaitTimer);
       window.clearTimeout(hardFailsafeTimer);
     };
   }, []);
 
-  // Smooth, fast progress fill while Firebase Auth restores session
+  // Smooth progress indicator fill synced with the splash display duration
   useEffect(() => {
     const progressInterval = window.setInterval(() => {
       setProgress((prev) => {
         if (isAuthDone && minTimeElapsed) {
           return 100;
         }
-        if (prev >= 90) return 90;
-        return prev + (prev < 60 ? 12 : 4);
+        if (prev >= 92) return 92;
+        return prev + (prev < 55 ? 8 : 3);
       });
-    }, 45);
+    }, 65);
 
     return () => window.clearInterval(progressInterval);
   }, [isAuthDone, minTimeElapsed]);
 
-  // Navigate once smoothly after auth check and minimum splash display complete.
-  // Keep currentUser out of dependencies so background profile/progress updates never cancel the exit timer.
+  // Smooth fade-out transition once BOTH minimum splash time and auth restoration complete
   useEffect(() => {
     if (!isAuthDone || !minTimeElapsed || hasNavigatedRef.current) return;
 
@@ -107,7 +150,7 @@ export const SplashScreen: React.FC = () => {
         console.warn('[SplashScreen] Navigation fallback notice:', err);
         navigateToRef.current('welcome');
       }
-    }, 16);
+    }, SPLASH_EXIT_FADE_MS);
 
     return () => {
       window.clearTimeout(navTimer);
@@ -119,8 +162,9 @@ export const SplashScreen: React.FC = () => {
   return (
     <div
       id="nexora-splash-screen"
-      className={`fixed inset-0 z-[9999] w-full h-[100dvh] min-h-screen flex flex-col items-center justify-between px-6 py-10 select-none overflow-hidden transition-opacity duration-200 ease-out ${
-        exiting ? 'opacity-0' : 'opacity-100'
+      data-splash-screen="true"
+      className={`fixed inset-0 z-[9999] w-full h-[100dvh] min-h-screen flex flex-col items-center justify-between px-6 py-10 select-none overflow-hidden transition-opacity duration-300 ease-out ${
+        exiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
       } ${isDark ? 'bg-[#060A12]' : 'bg-[#F8FAFC]'}`}
     >
       <GlobalAmbientBackground />
@@ -128,11 +172,16 @@ export const SplashScreen: React.FC = () => {
       {/* Safe-area top spacer matching footer height so main stays dead-center */}
       <div className="h-10 shrink-0" />
 
-      {/* Center focal anchor: Unboxed, razor-sharp Nexora mark */}
+      {/* Center focal anchor: Unboxed, razor-sharp animated Nexora mark */}
       <main className="relative z-10 flex-1 w-full flex flex-col items-center justify-center text-center">
         <div
-          className="transition-transform duration-300 ease-out"
-          style={{ transform: exiting ? 'scale(0.98) translate3d(0,0,0)' : 'scale(1) translate3d(0,0,0)' }}
+          className={`transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            exiting
+              ? 'opacity-0 scale-95 translate-y-1'
+              : entered
+              ? 'opacity-100 scale-100 translate-y-0'
+              : 'opacity-0 scale-90 translate-y-3'
+          }`}
         >
           <NexoraLogo
             variant="full"
@@ -147,7 +196,7 @@ export const SplashScreen: React.FC = () => {
       {/* Bottom minimalist precision indicator */}
       <footer className="relative z-10 w-full h-10 shrink-0 flex flex-col items-center justify-center">
         <div
-          className={`w-24 h-[2px] rounded-full overflow-visible ${
+          className={`w-28 h-[3px] rounded-full overflow-hidden ${
             isDark ? 'bg-slate-800/90' : 'bg-slate-200/90'
           }`}
           role="progressbar"

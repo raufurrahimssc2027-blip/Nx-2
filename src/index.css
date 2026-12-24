@@ -2089,10 +2089,23 @@ html, body {
    ========================================================= */
 @keyframes fadeIn {
   from {
-    opacity: 0.96;
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tabEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -2102,11 +2115,11 @@ html, body {
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.08s ease-out both;
+  animation: fadeIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-tab-enter {
-  animation: none;
+  animation: tabEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Lock background scroll and clear any ancestor transform/animation while any popup modal is open
@@ -2201,11 +2214,8 @@ html.nexora-modal-open #root {
   transition-duration: 0.12s;
 }
 
-html.nexora-modal-open .animate-fade-in,
-html.nexora-modal-open .animate-tab-enter,
 html.nexora-modal-open [data-sc-card="true"],
 html.nexora-modal-open [data-animated-inner="true"] {
-  animation: none !important;
   transition: none !important;
   opacity: 1 !important;
   transform: none !important;
@@ -2213,44 +2223,44 @@ html.nexora-modal-open [data-animated-inner="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .adaptive-glow::before,
-  .adaptive-glow-edge,
-  .glow-control,
-  .glow-tab-inline,
-  .glow-badge,
-  .glow-icon,
-  .glow-nav-pill,
-  .glow-table-row,
-  .recharts-bar-rectangle path,
-  .btn-nexora-primary,
-  .btn-nexora-secondary,
-  .btn-sky-soft-glow,
-  .btn-sky-soft-glow svg,
-  .input-nexora,
-  .featured-stack-card,
-  .featured-stack-card > div,
-  .featured-stack-nav-btn,
-  .featured-stack-next-btn {
+  html:not(.nexora-native-android) .adaptive-glow::before,
+  html:not(.nexora-native-android) .adaptive-glow-edge,
+  html:not(.nexora-native-android) .glow-control,
+  html:not(.nexora-native-android) .glow-tab-inline,
+  html:not(.nexora-native-android) .glow-badge,
+  html:not(.nexora-native-android) .glow-icon,
+  html:not(.nexora-native-android) .glow-nav-pill,
+  html:not(.nexora-native-android) .glow-table-row,
+  html:not(.nexora-native-android) .recharts-bar-rectangle path,
+  html:not(.nexora-native-android) .btn-nexora-primary,
+  html:not(.nexora-native-android) .btn-nexora-secondary,
+  html:not(.nexora-native-android) .btn-sky-soft-glow,
+  html:not(.nexora-native-android) .btn-sky-soft-glow svg,
+  html:not(.nexora-native-android) .input-nexora,
+  html:not(.nexora-native-android) .featured-stack-card,
+  html:not(.nexora-native-android) .featured-stack-card > div,
+  html:not(.nexora-native-android) .featured-stack-nav-btn,
+  html:not(.nexora-native-android) .featured-stack-next-btn {
     transition: none !important;
   }
-  .animate-fade-in,
-  .animate-tab-enter,
-  .nexora-neon-orb,
-  .featured-stack-halo,
-  .featured-stack-enter-right,
-  .featured-stack-enter-left,
-  .featured-stack-info-next,
-  .featured-stack-info-prev {
+  html:not(.nexora-native-android) .animate-fade-in,
+  html:not(.nexora-native-android) .animate-tab-enter,
+  html:not(.nexora-native-android) .nexora-neon-orb,
+  html:not(.nexora-native-android) .featured-stack-halo,
+  html:not(.nexora-native-android) .featured-stack-enter-right,
+  html:not(.nexora-native-android) .featured-stack-enter-left,
+  html:not(.nexora-native-android) .featured-stack-info-next,
+  html:not(.nexora-native-android) .featured-stack-info-prev {
     animation: none !important;
   }
-  [data-animated-view="true"],
-  [data-animated-inner="true"],
-  [data-sc-card="true"] {
+  html:not(.nexora-native-android) [data-animated-view="true"],
+  html:not(.nexora-native-android) [data-animated-inner="true"],
+  html:not(.nexora-native-android) [data-sc-card="true"] {
     transition: none !important;
     opacity: 1 !important;
     transform: none !important;
   }
-  .adaptive-glow:hover::before {
+  html:not(.nexora-native-android) .adaptive-glow:hover::before {
     transform: none !important;
   }
 }
@@ -2393,9 +2403,9 @@ html.nexora-modal-open [data-animated-inner="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nexora-soft-card,
-  .nexora-card-settle,
-  .nexora-soft-sheen::after {
+  html:not(.nexora-native-android) .nexora-soft-card,
+  html:not(.nexora-native-android) .nexora-card-settle,
+  html:not(.nexora-native-android) .nexora-soft-sheen::after {
     animation: none !important;
     transition: none !important;
     transform: none !important;
@@ -2859,7 +2869,7 @@ html.nexora-modal-open [data-animated-inner="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nexora-reaction-particle {
+  html:not(.nexora-native-android) .nexora-reaction-particle {
     animation: none !important;
     opacity: 0.72;
   }
@@ -2881,7 +2891,7 @@ html.nexora-modal-open [data-animated-inner="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nexora-quiz-question-enter {
+  html:not(.nexora-native-android) .nexora-quiz-question-enter {
     animation: none !important;
   }
 }
@@ -2922,7 +2932,7 @@ html.nexora-modal-open [data-animated-inner="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nexora-marquee-track {
+  html:not(.nexora-native-android) .nexora-marquee-track {
     animation: none !important;
   }
 }
@@ -2950,7 +2960,7 @@ html.nexora-modal-open [data-animated-inner="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nexora-smooth-float {
+  html:not(.nexora-native-android) .nexora-smooth-float {
     animation: none !important;
   }
 }

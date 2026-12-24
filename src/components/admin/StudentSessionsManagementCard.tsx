@@ -90,8 +90,9 @@ export const StudentSessionsManagementCard: React.FC<StudentSessionsManagementCa
         isBn ? 'সেশন তালিকা সফলভাবে রিফ্রেশ হয়েছে' : 'Sessions refreshed successfully',
         'success'
       );
-    } catch (e) {
+    } catch (e: any) {
       console.warn('[StudentSessions] Manual refresh notice:', e);
+      showToast?.(e?.message || (isBn ? 'সেশন লোড করা যায়নি' : 'Failed to load sessions'), 'error');
     } finally {
       setRefreshing(false);
     }

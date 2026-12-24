@@ -1,7 +1,8 @@
-import { doc, getDoc, getFirestore, setDoc } from 'firebase/firestore';
+import { doc, getDoc, getFirestore } from 'firebase/firestore';
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { getAdminFirestorePrepared } from '../firebaseAdmin';
+import { getAdminFirestorePrepared, getFirebaseAdminReadiness } from '../firebaseAdmin';
+import { isFirestoreQuotaExhaustedError } from '../mcqAi/mcqFirestoreBridge';
 import { extractGoogleDriveFileId, validateGoogleDriveApkUrl } from './driveResolver';
 
 export type AppUpdateStatus = 'disabled' | 'active' | 'maintenance';
@@ -236,7 +237,8 @@ export async function getStoredAppUpdateDocument(useCache = true): Promise<Store
     return _cachedDoc;
   }
 
-  const adminDb = getAdminFirestorePrepared();
+  const readiness = getFirebaseAdminReadiness();
+  const adminDb = readiness.hasServiceAccountEnv ? getAdminFirestorePrepared() : null;
   if (adminDb) {
     try {
       const snap = await adminDb.collection(APP_UPDATE_DOC_PATH[0]).doc(APP_UPDATE_DOC_PATH[1]).get();
@@ -262,31 +264,136 @@ export async function getStoredAppUpdateDocument(useCache = true): Promise<Store
   }
 }
 
-async function persistAppUpdateDocument(nextDoc: StoredAppUpdateDocument): Promise<void> {
-  const adminDb = getAdminFirestorePrepared();
+function toFirestoreRestValue(val: unknown): Record<string, unknown> {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return { nullValue: null };
+    if (Number.isInteger(val)) return { integerValue: String(val) };
+    return { doubleValue: val };
+  }
+  if (Array.isArray(val)) {
+    return {
+      arrayValue: {
+        values: val.filter((v) => v !== undefined).map((item) => toFirestoreRestValue(item)),
+      },
+    };
+  }
+  if (typeof val === 'object') {
+    const fields: Record<string, Record<string, unknown>> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) {
+        fields[k] = toFirestoreRestValue(v);
+      }
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function buildRuleCompliantAppUpdateDoc(nextDoc: StoredAppUpdateDocument): Record<string, unknown> {
+  const source = nextDoc.published || nextDoc.draft;
+  const apkUrl = (source.apkDriveUrl || '').trim();
+  const hasHttpsApk = apkUrl.length >= 12 && apkUrl.startsWith('https://');
+  const tutorialVideoUrl = (source.tutorialVideoUrl || '').trim();
+
+  return {
+    versionCode: Math.max(1, Math.floor(source.latestVersionCode || 1)),
+    versionName: (source.latestVersionName || '1.0.0').trim().slice(0, 40),
+    packageName: 'com.nexora.education',
+    apkUrl: apkUrl.slice(0, 512),
+    updateTitle: (source.updateTitle || 'A New Version Is Available').trim().slice(0, 160),
+    updateMessage: (source.updateDescription || '').trim().slice(0, 2000),
+    changelog: '',
+    enabled: Boolean(nextDoc.isPublished && nextDoc.published && hasHttpsApk),
+    tutorialVideoUrl: tutorialVideoUrl ? tutorialVideoUrl.slice(0, 512) : null,
+    isPublished: nextDoc.isPublished,
+    status: nextDoc.status,
+    draft: nextDoc.draft,
+    published: nextDoc.published,
+    updatedAt: nextDoc.updatedAt,
+    updatedBy: nextDoc.updatedBy,
+    publishedAt: nextDoc.publishedAt,
+    publishedBy: nextDoc.publishedBy,
+  };
+}
+
+function buildSettingsRestDocUrl(): string {
+  const projectId = encodeURIComponent(firebaseConfig.projectId);
+  const rawDb = (firebaseConfig.firestoreDatabaseId || '').trim();
+  const dbSegment = encodeURIComponent(rawDb && rawDb !== '(default)' ? rawDb : '(default)');
+  return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbSegment}/documents/${APP_UPDATE_DOC_PATH[0]}/${APP_UPDATE_DOC_PATH[1]}`;
+}
+
+async function persistAppUpdateDocument(
+  nextDoc: StoredAppUpdateDocument,
+  idToken?: string
+): Promise<void> {
+  const payload = buildRuleCompliantAppUpdateDoc(nextDoc);
+  const readiness = getFirebaseAdminReadiness();
+  const adminDb = readiness.hasServiceAccountEnv ? getAdminFirestorePrepared() : null;
+
   if (adminDb) {
-    await adminDb
-      .collection(APP_UPDATE_DOC_PATH[0])
-      .doc(APP_UPDATE_DOC_PATH[1])
-      .set(nextDoc, { merge: false });
-    _cachedDoc = nextDoc;
-    _cacheLoadedAt = Date.now();
-    return;
+    try {
+      await adminDb
+        .collection(APP_UPDATE_DOC_PATH[0])
+        .doc(APP_UPDATE_DOC_PATH[1])
+        .set(payload, { merge: false });
+      _cachedDoc = nextDoc;
+      _cacheLoadedAt = Date.now();
+      return;
+    } catch (err) {
+      if (isFirestoreQuotaExhaustedError(err)) {
+        const quotaErr = new Error('Firestore quota exceeded. Please try again after the quota resets.') as Error & {
+          status?: number;
+        };
+        quotaErr.status = 429;
+        throw quotaErr;
+      }
+      if (!idToken) {
+        throw err;
+      }
+    }
   }
 
-  const clientDb = getFallbackClientDb();
-  const serverSecret = (process.env.SERVER_WRITE_SECRET || '').trim();
-  await setDoc(
-    doc(clientDb, APP_UPDATE_DOC_PATH[0], APP_UPDATE_DOC_PATH[1]),
-    serverSecret ? { ...nextDoc, serverSecret } : nextDoc
-  );
+  if (!idToken) {
+    throw new Error(
+      'Server-side App Update persistence requires Firebase Admin credentials or an authenticated admin token.'
+    );
+  }
+
+  const fields: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(payload)) {
+    if (v !== undefined) {
+      fields[k] = toFirestoreRestValue(v);
+    }
+  }
+
+  const res = await fetch(buildSettingsRestDocUrl(), {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ fields }),
+  });
+
+  if (!res.ok) {
+    const json: any = await res.json().catch(() => ({}));
+    const msg = json?.error?.message || `Firestore REST write failed (${res.status})`;
+    const restErr = new Error(msg) as Error & { status?: number };
+    restErr.status = res.status;
+    throw restErr;
+  }
+
   _cachedDoc = nextDoc;
   _cacheLoadedAt = Date.now();
 }
 
 export async function saveAppUpdateDraft(
   fields: AppUpdateConfigFields,
-  adminEmail: string
+  adminEmail: string,
+  idToken?: string
 ): Promise<StoredAppUpdateDocument> {
   const current = await getStoredAppUpdateDocument(false);
   const nextDoc: StoredAppUpdateDocument = {
@@ -295,13 +402,14 @@ export async function saveAppUpdateDraft(
     updatedAt: new Date().toISOString(),
     updatedBy: adminEmail,
   };
-  await persistAppUpdateDocument(nextDoc);
+  await persistAppUpdateDocument(nextDoc, idToken);
   return nextDoc;
 }
 
 export async function publishAppUpdateConfig(
   fields: AppUpdateConfigFields,
-  adminEmail: string
+  adminEmail: string,
+  idToken?: string
 ): Promise<StoredAppUpdateDocument> {
   const nowIso = new Date().toISOString();
   const nextStatus: AppUpdateStatus = fields.maintenanceMode ? 'maintenance' : 'active';
@@ -315,11 +423,14 @@ export async function publishAppUpdateConfig(
     publishedAt: nowIso,
     publishedBy: adminEmail,
   };
-  await persistAppUpdateDocument(nextDoc);
+  await persistAppUpdateDocument(nextDoc, idToken);
   return nextDoc;
 }
 
-export async function disablePublishedAppUpdate(adminEmail: string): Promise<StoredAppUpdateDocument> {
+export async function disablePublishedAppUpdate(
+  adminEmail: string,
+  idToken?: string
+): Promise<StoredAppUpdateDocument> {
   const current = await getStoredAppUpdateDocument(false);
   const nowIso = new Date().toISOString();
   const nextDoc: StoredAppUpdateDocument = {
@@ -329,7 +440,7 @@ export async function disablePublishedAppUpdate(adminEmail: string): Promise<Sto
     updatedAt: nowIso,
     updatedBy: adminEmail,
   };
-  await persistAppUpdateDocument(nextDoc);
+  await persistAppUpdateDocument(nextDoc, idToken);
   return nextDoc;
 }
 
