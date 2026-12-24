@@ -203,7 +203,7 @@ if (fs.existsSync(googleAuthDir)) {
   }
 })();
 
-// 3. @capacitor/push-notifications@8.1.2 — null-check task.getException() before getLocalizedMessage()
+// 3. @capacitor/push-notifications@8.1.2 — null-check task.getException() and guard missing FirebaseApp
 const pushPluginJavaPath = path.join(
   rootDir,
   'node_modules',
@@ -220,14 +220,72 @@ const pushPluginJavaPath = path.join(
   'PushNotificationsPlugin.java'
 );
 if (fs.existsSync(pushPluginJavaPath)) {
-  const pushJava = fs.readFileSync(pushPluginJavaPath, 'utf8');
-  const updated = pushJava.replace(
+  let pushJava = fs.readFileSync(pushPluginJavaPath, 'utf8');
+  const origPush = pushJava;
+  pushJava = pushJava.replace(
     'sendError(task.getException().getLocalizedMessage());',
     'sendError(task.getException() != null ? task.getException().getLocalizedMessage() : "FCM token error");'
   );
-  if (updated !== pushJava) {
-    fs.writeFileSync(pushPluginJavaPath, updated, 'utf8');
-    console.log('[Patch] Added null guard for task.getException() in PushNotificationsPlugin.java');
+  if (
+    pushJava.includes('    @PluginMethod\n    public void register(PluginCall call) {\n        FirebaseMessaging.getInstance().setAutoInitEnabled(true);') &&
+    !pushJava.includes('Push notifications are unavailable on this build')
+  ) {
+    pushJava = pushJava.replace(
+      `    @PluginMethod
+    public void register(PluginCall call) {
+        FirebaseMessaging.getInstance().setAutoInitEnabled(true);
+        FirebaseMessaging.getInstance()
+            .getToken()
+            .addOnCompleteListener((task) -> {
+                if (!task.isSuccessful()) {
+                    sendError(task.getException() != null ? task.getException().getLocalizedMessage() : "FCM token error");
+                    return;
+                }
+                sendToken(task.getResult());
+            });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void unregister(PluginCall call) {
+        FirebaseMessaging.getInstance().setAutoInitEnabled(false);
+        FirebaseMessaging.getInstance().deleteToken();
+        call.resolve();
+    }`,
+      `    @PluginMethod
+    public void register(PluginCall call) {
+        try {
+            FirebaseMessaging.getInstance().setAutoInitEnabled(true);
+            FirebaseMessaging.getInstance()
+                .getToken()
+                .addOnCompleteListener((task) -> {
+                    if (!task.isSuccessful()) {
+                        sendError(task.getException() != null ? task.getException().getLocalizedMessage() : "FCM token error");
+                        return;
+                    }
+                    sendToken(task.getResult());
+                });
+            call.resolve();
+        } catch (Exception e) {
+            sendError(e.getMessage() != null ? e.getMessage() : "FirebaseMessaging unavailable");
+            call.reject("Push notifications are unavailable on this build: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void unregister(PluginCall call) {
+        try {
+            FirebaseMessaging.getInstance().setAutoInitEnabled(false);
+            FirebaseMessaging.getInstance().deleteToken();
+        } catch (Exception ignored) {
+        }
+        call.resolve();
+    }`
+    );
+  }
+  if (pushJava !== origPush) {
+    fs.writeFileSync(pushPluginJavaPath, pushJava, 'utf8');
+    console.log('[Patch] Updated PushNotificationsPlugin.java with null/init guards');
   }
 }
 

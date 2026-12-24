@@ -107,61 +107,75 @@ jobs:
           rm -f dist/server.cjs dist/server.cjs.map
 
       - name: Verify android/app/google-services.json & Sync Capacitor Android
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           GS_ANDROID="android/app/google-services.json"
           GS_ROOT="google-services.json"
+          HAS_GS="false"
 
-          if [ ! -f "$GS_ANDROID" ]; then
-            if [ -f "$GS_ROOT" ]; then
-              echo "Copying Firebase config from repository root to $GS_ANDROID"
-              mkdir -p android/app
-              cp -f "$GS_ROOT" "$GS_ANDROID"
-            else
-              echo "::error::Firebase Android configuration missing: expected $GS_ANDROID (not found in android/app/ or repository root)."
-              echo "Add your Firebase Android google-services.json file at android/app/google-services.json for project nexora-2023 (com.nexora.education)."
-              exit 1
-            fi
-          else
+          if [ -f "$GS_ANDROID" ]; then
             echo "Using existing Firebase configuration at $GS_ANDROID"
-          fi
-
-          node -e '
-            const fs = require("fs");
-            const gsPath = "android/app/google-services.json";
-            const gs = JSON.parse(fs.readFileSync(gsPath, "utf8"));
-            const projectId = gs?.project_info?.project_id;
-            const clients = Array.isArray(gs?.client) ? gs.client : [];
-            const packages = clients
-              .map((c) => c?.client_info?.android_client_info?.package_name)
-              .filter(Boolean);
-            console.log("Firebase project_id:", projectId);
-            console.log("Configured Android package(s):", packages.join(", "));
-            if (projectId !== "nexora-2023") {
-              console.error("::error::Expected Firebase project_id \"nexora-2023\", got:", projectId);
-              process.exit(1);
-            }
-            if (!packages.includes("com.nexora.education")) {
-              console.error("::error::Expected Android package_name \"com.nexora.education\" in google-services.json, got:", packages.join(", "));
-              process.exit(1);
-            }
-          '
-
-          cp -f "$GS_ANDROID" "$RUNNER_TEMP/google-services.json.bak"
-          npx cap sync android
-          if [ ! -s "$GS_ANDROID" ]; then
-            echo "Restoring $GS_ANDROID after Capacitor sync"
+            HAS_GS="true"
+          elif [ -f "$GS_ROOT" ]; then
+            echo "Copying Firebase config from repository root to $GS_ANDROID"
             mkdir -p android/app
-            cp -f "$RUNNER_TEMP/google-services.json.bak" "$GS_ANDROID"
+            cp -f "$GS_ROOT" "$GS_ANDROID"
+            HAS_GS="true"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Restoring $GS_ANDROID from GOOGLE_SERVICES_JSON GitHub Actions secret"
+            mkdir -p android/app
+            printf '%s' "$GOOGLE_SERVICES_JSON" > "$GS_ANDROID"
+            HAS_GS="true"
+          else
+            echo "::warning::google-services.json was not found at android/app/google-services.json, repository root, or GOOGLE_SERVICES_JSON secret. Continuing build using firebase-applet-config.json (project nexora-2023); native FCM push notifications require adding your real google-services.json to android/app/google-services.json or the GOOGLE_SERVICES_JSON secret."
           fi
-          rm -f "$RUNNER_TEMP/google-services.json.bak"
+
+          if [ "$HAS_GS" = "true" ]; then
+            node -e '
+              const fs = require("fs");
+              const gsPath = "android/app/google-services.json";
+              const gs = JSON.parse(fs.readFileSync(gsPath, "utf8"));
+              const projectId = gs?.project_info?.project_id;
+              const clients = Array.isArray(gs?.client) ? gs.client : [];
+              const packages = clients
+                .map((c) => c?.client_info?.android_client_info?.package_name)
+                .filter(Boolean);
+              console.log("Firebase project_id:", projectId);
+              console.log("Configured Android package(s):", packages.join(", "));
+              if (projectId !== "nexora-2023") {
+                console.error("::error::Expected Firebase project_id \"nexora-2023\", got:", projectId);
+                process.exit(1);
+              }
+              if (!packages.includes("com.nexora.education")) {
+                console.error("::error::Expected Android package_name \"com.nexora.education\" in google-services.json, got:", packages.join(", "));
+                process.exit(1);
+              }
+            '
+            cp -f "$GS_ANDROID" "$RUNNER_TEMP/google-services.json.bak"
+          fi
+
+          npx cap sync android
+
+          if [ "$HAS_GS" = "true" ]; then
+            if [ ! -s "$GS_ANDROID" ]; then
+              echo "Restoring $GS_ANDROID after Capacitor sync"
+              mkdir -p android/app
+              cp -f "$RUNNER_TEMP/google-services.json.bak" "$GS_ANDROID"
+            fi
+            rm -f "$RUNNER_TEMP/google-services.json.bak"
+          fi
 
           node scripts/patch-plugins.js
 
-          if [ ! -s "$GS_ANDROID" ]; then
-            echo "::error::$GS_ANDROID is missing after Capacitor sync!"
-            exit 1
+          if [ "$HAS_GS" = "true" ]; then
+            if [ ! -s "$GS_ANDROID" ]; then
+              echo "::error::$GS_ANDROID is missing after Capacitor sync!"
+              exit 1
+            fi
+            echo "Verified $GS_ANDROID remains available after Capacitor sync."
           fi
-          echo "Verified $GS_ANDROID remains available after Capacitor sync."
+          echo "NEXORA_HAS_GOOGLE_SERVICES=$HAS_GS" >> "$GITHUB_ENV"
 
       - name: Resolve Version Metadata
         env:
@@ -286,6 +300,7 @@ jobs:
           echo "Minimum SDK: $MIN_SDK (Android 10 is API 29)"
           echo "Target SDK: $TARGET_SDK"
           echo "Supported CPU Architectures: $NATIVE_ARCHS"
+          echo "google-services.json Bundled: ${NEXORA_HAS_GOOGLE_SERVICES:-false}"
 
           if [ "$PKG_NAME" != "com.nexora.education" ]; then
             echo "::error::APK package ID does not match com.nexora.education (got: '$PKG_NAME')"

@@ -18,7 +18,7 @@ workflows:
 
       - name: Sync Capacitor Android
         script: |
-          if [ -f "google-services.json" ]; then
+          if [ ! -f "android/app/google-services.json" ] && [ -f "google-services.json" ]; then
             mkdir -p android/app
             cp -f google-services.json android/app/google-services.json
           fi
