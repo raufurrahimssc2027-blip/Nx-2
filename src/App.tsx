@@ -10,7 +10,6 @@ import { resetScrollVelocityTracker } from './components/common/AnimatedView';
 import { scheduleIdleTask, shouldAvoidHeavyPrefetch } from './lib/appViewCache';
 import { isFirebasePausedForReading } from './lib/firebaseReadingIsolation';
 import { Capacitor } from '@capacitor/core';
-import { App as CapApp } from '@capacitor/app';
 import {
   checkForAppUpdate,
   dismissOptionalUpdateForSession,
@@ -265,7 +264,6 @@ const AppContent: React.FC = () => {
     setIsRecheckingUpdate(true);
     try {
       const res = await checkForAppUpdate();
-      // Only apply update states confirmed by the backend (never block on temporary network errors)
       if (res.ok) {
         setAppUpdateResult(res);
       }
@@ -274,7 +272,7 @@ const AppContent: React.FC = () => {
     }
   }, []);
 
-  // Check for Android APK updates cleanly on startup & app foreground resume
+  // Check for Android APK updates cleanly once per native Android launch (cached in memory for session)
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
       return;
@@ -284,26 +282,8 @@ const AppContent: React.FC = () => {
       void runAppUpdateCheck();
     }, 650);
 
-    let cancelled = false;
-    let resumeHandle: { remove: () => Promise<void> } | null = null;
-    void CapApp.addListener('appStateChange', ({ isActive }) => {
-      if (isActive && !cancelled) {
-        void runAppUpdateCheck();
-      }
-    }).then((h) => {
-      if (cancelled) {
-        void h.remove();
-      } else {
-        resumeHandle = h;
-      }
-    });
-
     return () => {
-      cancelled = true;
       window.clearTimeout(startupTimer);
-      if (resumeHandle) {
-        void resumeHandle.remove();
-      }
     };
   }, [runAppUpdateCheck]);
 

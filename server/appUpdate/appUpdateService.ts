@@ -106,34 +106,37 @@ function sanitizeFields(raw: any): AppUpdateConfigFields {
   const defaults = getDefaultAppUpdateFields();
   if (!raw || typeof raw !== 'object') return defaults;
 
-  const latestCodeRaw = Number(raw.latestVersionCode);
+  const latestCodeRaw = Number(raw.latestVersionCode ?? raw.versionCode);
   const latestVersionCode =
     Number.isFinite(latestCodeRaw) && latestCodeRaw >= 1 ? Math.floor(latestCodeRaw) : defaults.latestVersionCode;
 
   const minCodeRaw = Number(raw.minSupportedVersionCode);
   const minSupportedVersionCode =
-    Number.isFinite(minCodeRaw) && minCodeRaw >= 1 ? Math.floor(minCodeRaw) : defaults.minSupportedVersionCode;
+    Number.isFinite(minCodeRaw) && minCodeRaw >= 1 ? Math.floor(minCodeRaw) : 1;
 
   const maintenanceMode = Boolean(raw.maintenanceMode);
   const forceUpdate = Boolean(raw.forceUpdate);
-  const optionalUpdate = forceUpdate ? false : Boolean(raw.optionalUpdate);
+  const optionalUpdate = forceUpdate ? false : raw.optionalUpdate !== false;
+  const rawVerName = raw.latestVersionName ?? raw.versionName;
+  const rawApkUrl = raw.apkDriveUrl ?? raw.apkUrl;
+  const rawDesc = raw.updateDescription ?? raw.updateMessage;
 
   return {
     latestVersionName:
-      typeof raw.latestVersionName === 'string' && raw.latestVersionName.trim()
-        ? raw.latestVersionName.trim().slice(0, 40)
+      typeof rawVerName === 'string' && rawVerName.trim()
+        ? rawVerName.trim().slice(0, 40)
         : defaults.latestVersionName,
     latestVersionCode,
-    minSupportedVersionCode,
-    apkDriveUrl: typeof raw.apkDriveUrl === 'string' ? raw.apkDriveUrl.trim().slice(0, 512) : '',
+    minSupportedVersionCode: Math.min(minSupportedVersionCode, latestVersionCode),
+    apkDriveUrl: typeof rawApkUrl === 'string' ? rawApkUrl.trim().slice(0, 512) : '',
     tutorialVideoUrl: typeof raw.tutorialVideoUrl === 'string' ? raw.tutorialVideoUrl.trim().slice(0, 512) : '',
     updateTitle:
       typeof raw.updateTitle === 'string' && raw.updateTitle.trim()
-        ? raw.updateTitle.trim().slice(0, 120)
+        ? raw.updateTitle.trim().slice(0, 160)
         : defaults.updateTitle,
     updateDescription:
-      typeof raw.updateDescription === 'string'
-        ? raw.updateDescription.trim().slice(0, 2000)
+      typeof rawDesc === 'string' && rawDesc.trim()
+        ? rawDesc.trim().slice(0, 2000)
         : defaults.updateDescription,
     forceUpdate,
     optionalUpdate,
@@ -149,9 +152,11 @@ function normalizeStoredDocument(raw: any): StoredAppUpdateDocument {
   const defaults = getDefaultStoredAppUpdateDocument();
   if (!raw || typeof raw !== 'object') return defaults;
 
+  const hasFlat = typeof raw.versionCode === 'number' && typeof raw.versionName === 'string';
   const draft = raw.draft ? sanitizeFields(raw.draft) : sanitizeFields(raw);
-  const published = raw.published ? sanitizeFields(raw.published) : null;
-  const isPublished = Boolean(raw.isPublished && published);
+  const published = raw.published ? sanitizeFields(raw.published) : hasFlat ? sanitizeFields(raw) : null;
+  const isPublished =
+    typeof raw.enabled === 'boolean' ? Boolean(raw.enabled && published) : Boolean(raw.isPublished && published);
   let status: AppUpdateStatus = 'disabled';
   if (isPublished && published) {
     status = published.maintenanceMode ? 'maintenance' : 'active';

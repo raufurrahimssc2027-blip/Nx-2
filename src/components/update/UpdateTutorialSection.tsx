@@ -4,13 +4,10 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
-  HelpCircle,
   Play,
   ShieldAlert,
-  Smartphone,
-  Video,
 } from 'lucide-react';
-import { useTheme } from '../../context/ThemeContext';
+import { openExternalUpdateUrl } from '../../lib/appUpdateService';
 
 interface UpdateTutorialSectionProps {
   tutorialVideoUrl?: string;
@@ -22,19 +19,17 @@ export const UpdateTutorialSection: React.FC<UpdateTutorialSectionProps> = ({
   isDark = false,
 }) => {
   const [isPlayProtectOpen, setIsPlayProtectOpen] = useState(false);
+  const [showPlayProtectSteps, setShowPlayProtectSteps] = useState(false);
 
   const cleanVideoUrl = (tutorialVideoUrl || '').trim();
 
   const handleWatchTutorial = () => {
     if (!cleanVideoUrl) return;
-    window.open(cleanVideoUrl, '_blank', 'noopener,noreferrer');
+    void openExternalUpdateUrl(cleanVideoUrl);
   };
 
   const handleOpenPlayProtectSettings = () => {
-    // Show instruction toast or open help dialog/link
-    alert(
-      'অ্যান্ড্রয়েড ফোনে Play Protect সেটিংস খোলার নিয়ম:\n১. Google Play Store ওপেন করুন।\n২. আপনার Profile Icon-এ ট্যাপ করুন।\n৩. Play Protect সিলেক্ট করুন।\n৪. উপরের কোণায় Settings (গিয়ার আইকন)-এ ট্যাপ করুন এবং Scan apps with Play Protect বন্ধ করতে পারেন।'
-    );
+    setShowPlayProtectSteps((prev) => !prev);
   };
 
   return (
@@ -110,7 +105,7 @@ export const UpdateTutorialSection: React.FC<UpdateTutorialSectionProps> = ({
             <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-800 dark:text-amber-200 text-[11px] font-medium">
               Play Protect warning দেখালে আগে APK-এর নিরাপত্তা যাচাই করুন। শুধুমাত্র অফিসিয়াল Nexora APK ব্যবহার করুন।
             </div>
-            <div className="pt-1">
+            <div className="pt-1 space-y-2">
               <button
                 type="button"
                 onClick={handleOpenPlayProtectSettings}
@@ -119,6 +114,14 @@ export const UpdateTutorialSection: React.FC<UpdateTutorialSectionProps> = ({
                 <span>Play Protect Settings দেখুন</span>
                 <ExternalLink className="w-3 h-3" />
               </button>
+              {showPlayProtectSteps && (
+                <ol className="list-decimal pl-4 space-y-1 text-[11px] text-[var(--text-primary)] bg-amber-500/5 border border-amber-500/20 rounded-xl p-2.5">
+                  <li>Google Play Store ওপেন করুন।</li>
+                  <li>উপরের ডানদিকের Profile Icon-এ ট্যাপ করুন।</li>
+                  <li>Play Protect → Settings (গিয়ার আইকন) খুলুন।</li>
+                  <li>অনুমোদিত অফিসিয়াল Nexora APK ইনস্টল সম্পন্ন করুন।</li>
+                </ol>
+              )}
             </div>
           </div>
         )}

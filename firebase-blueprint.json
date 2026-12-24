@@ -878,9 +878,20 @@
     },
     "AppUpdateSettings": {
       "title": "AppUpdateSettings",
-      "description": "Android APK Update configuration stored at settings/appUpdate with draft and published snapshots",
+      "description": "Android APK Update metadata stored at settings/appUpdate (Drive URL + extracted version metadata only; no APK binaries)",
       "type": "object",
       "properties": {
+        "versionCode": { "type": "integer" },
+        "versionName": { "type": "string" },
+        "packageName": { "type": "string" },
+        "apkUrl": { "type": "string" },
+        "updateTitle": { "type": "string" },
+        "updateMessage": { "type": "string" },
+        "changelog": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "apkFileName": { "type": "string" },
+        "apkFileSizeBytes": { "type": "integer" },
+        "tutorialVideoUrl": { "type": "string" },
         "isPublished": { "type": "boolean" },
         "status": { "type": "string", "enum": ["disabled", "active", "maintenance"] },
         "draft": { "type": "object" },
@@ -890,7 +901,7 @@
         "publishedAt": { "type": "string" },
         "publishedBy": { "type": "string" }
       },
-      "required": ["isPublished", "status", "draft", "updatedAt"]
+      "required": ["versionCode", "versionName", "packageName", "apkUrl", "enabled"]
     },
     "DailyLearningActivity": {
       "title": "DailyLearningActivity",

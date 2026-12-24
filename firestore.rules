@@ -257,8 +257,78 @@ service cloud.firestore {
 
     // --- SETTINGS & SYSTEM ---
     match /settings/{settingId} {
-      allow read: if settingId == 'enrollmentContact' || isAdmin();
-      allow write: if isAdmin();
+      function isValidAppUpdateSnapshot(snap) {
+        return snap == null || (
+          snap is map &&
+          snap.keys().size() <= 16 &&
+          (!('latestVersionCode' in snap) || (snap.latestVersionCode is int && snap.latestVersionCode >= 1 && snap.latestVersionCode <= 10000000)) &&
+          (!('minSupportedVersionCode' in snap) || (snap.minSupportedVersionCode is int && snap.minSupportedVersionCode >= 1 && snap.minSupportedVersionCode <= 10000000)) &&
+          (!('latestVersionName' in snap) || (snap.latestVersionName is string && snap.latestVersionName.size() >= 1 && snap.latestVersionName.size() <= 40)) &&
+          (!('apkDriveUrl' in snap) || (snap.apkDriveUrl is string && snap.apkDriveUrl.size() <= 512)) &&
+          (!('tutorialVideoUrl' in snap) || (snap.tutorialVideoUrl is string && snap.tutorialVideoUrl.size() <= 512)) &&
+          (!('updateTitle' in snap) || (snap.updateTitle is string && snap.updateTitle.size() <= 160)) &&
+          (!('updateDescription' in snap) || (snap.updateDescription is string && snap.updateDescription.size() <= 2000)) &&
+          (!('changelog' in snap) || (snap.changelog is string && snap.changelog.size() <= 4000)) &&
+          (!('forceUpdate' in snap) || snap.forceUpdate is bool) &&
+          (!('optionalUpdate' in snap) || snap.optionalUpdate is bool) &&
+          (!('maintenanceMode' in snap) || snap.maintenanceMode is bool) &&
+          (!('maintenanceMessage' in snap) || (snap.maintenanceMessage is string && snap.maintenanceMessage.size() <= 1000))
+        );
+      }
+
+      function isValidAppUpdateSettings(data) {
+        return data.keys().hasAll([
+            'versionCode', 'versionName', 'packageName', 'apkUrl',
+            'updateTitle', 'updateMessage', 'changelog', 'enabled'
+          ]) &&
+          data.keys().hasOnly([
+            'versionCode', 'versionName', 'packageName', 'apkUrl',
+            'updateTitle', 'updateMessage', 'changelog', 'enabled',
+            'apkFileName', 'apkFileSizeBytes', 'tutorialVideoUrl',
+            'isPublished', 'status', 'draft', 'published',
+            'updatedAt', 'updatedBy', 'publishedAt', 'publishedBy'
+          ]) &&
+          data.versionCode is int &&
+          data.versionCode >= 1 &&
+          data.versionCode <= 10000000 &&
+          data.versionName is string &&
+          data.versionName.size() >= 1 &&
+          data.versionName.size() <= 40 &&
+          data.packageName is string &&
+          data.packageName == 'com.nexora.education' &&
+          data.apkUrl is string &&
+          data.apkUrl.size() <= 512 &&
+          (
+            data.enabled == false ||
+            (data.apkUrl.size() >= 12 && data.apkUrl.matches('^https://.*'))
+          ) &&
+          data.updateTitle is string &&
+          data.updateTitle.size() >= 1 &&
+          data.updateTitle.size() <= 160 &&
+          data.updateMessage is string &&
+          data.updateMessage.size() <= 2000 &&
+          data.changelog is string &&
+          data.changelog.size() <= 4000 &&
+          data.enabled is bool &&
+          (!('apkFileName' in data) || data.apkFileName == null || (data.apkFileName is string && data.apkFileName.size() <= 200)) &&
+          (!('apkFileSizeBytes' in data) || data.apkFileSizeBytes == null || (data.apkFileSizeBytes is int && data.apkFileSizeBytes >= 0 && data.apkFileSizeBytes <= 2147483647)) &&
+          (!('tutorialVideoUrl' in data) || data.tutorialVideoUrl == null || (data.tutorialVideoUrl is string && data.tutorialVideoUrl.size() <= 512)) &&
+          (!('isPublished' in data) || data.isPublished is bool) &&
+          (!('status' in data) || (data.status is string && data.status in ['disabled', 'active', 'maintenance'])) &&
+          (!('draft' in data) || isValidAppUpdateSnapshot(data.draft)) &&
+          (!('published' in data) || isValidAppUpdateSnapshot(data.published)) &&
+          (!('updatedAt' in data) || data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+          (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 160)) &&
+          (!('publishedAt' in data) || data.publishedAt == null || data.publishedAt is timestamp || (data.publishedAt is string && data.publishedAt.size() <= 64)) &&
+          (!('publishedBy' in data) || data.publishedBy == null || (data.publishedBy is string && data.publishedBy.size() <= 160));
+      }
+
+      allow get: if settingId == 'enrollmentContact' || settingId == 'appUpdate' || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && (
+        settingId != 'appUpdate' || isValidAppUpdateSettings(request.resource.data)
+      );
+      allow delete: if isAdmin();
     }
 
     match /ai_config/{docId} {

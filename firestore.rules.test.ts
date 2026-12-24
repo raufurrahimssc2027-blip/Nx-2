@@ -1343,6 +1343,80 @@ describe('Nexora Firestore Security Rules Comprehensive Audit', () => {
         await delegatedDb.collection('libraryImportHistory').doc('imp_1').delete();
       });
     });
+
+    it('secures settings/appUpdate for lightweight student get and strict admin-only validated writes', async () => {
+      const validUpdateDoc = {
+        versionCode: 12,
+        versionName: '1.0.12',
+        packageName: 'com.nexora.education',
+        apkUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing',
+        updateTitle: 'New Update Available',
+        updateMessage: 'Nexora-এর নতুন ভার্সন এসেছে। নতুন ফিচার ও উন্নত অভিজ্ঞতা পেতে এখনই আপডেট করুন।',
+        changelog: 'Performance improvements and bug fixes.',
+        enabled: true,
+        isPublished: true,
+        status: 'active',
+        updatedAt: nowIso,
+        updatedBy: 'raufurrahimssc2027@gmail.com',
+        publishedAt: nowIso,
+        publishedBy: 'raufurrahimssc2027@gmail.com',
+      };
+
+      const adminDb = testEnv
+        .authenticatedContext('super_admin_uid', {
+          email: 'raufurrahimssc2027@gmail.com',
+          email_verified: true,
+        })
+        .firestore();
+      const studentDb = testEnv
+        .authenticatedContext('student_123', {
+          email: 'student@nexora.com',
+          email_verified: true,
+        })
+        .firestore();
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+      // Verified admin can publish valid update metadata
+      await adminDb.collection('settings').doc('appUpdate').set(validUpdateDoc);
+
+      // Single-doc get is allowed for students/app startup check
+      const studentSnap = await studentDb.collection('settings').doc('appUpdate').get();
+      assert.strictEqual(studentSnap.exists, true);
+      assert.strictEqual(studentSnap.data()?.versionCode, 12);
+
+      // Collection list on settings remains forbidden to non-admins
+      await assert.rejects(async () => {
+        await unauthDb.collection('settings').get();
+      });
+      await assert.rejects(async () => {
+        await studentDb.collection('settings').get();
+      });
+
+      // Students cannot write or tamper with appUpdate
+      await assert.rejects(async () => {
+        await studentDb.collection('settings').doc('appUpdate').set(validUpdateDoc);
+      });
+
+      // Admin cannot write mismatched packageName, non-HTTPS URL when enabled, or arbitrary binary payload
+      await assert.rejects(async () => {
+        await adminDb.collection('settings').doc('appUpdate').set({
+          ...validUpdateDoc,
+          packageName: 'com.fake.app',
+        });
+      });
+      await assert.rejects(async () => {
+        await adminDb.collection('settings').doc('appUpdate').set({
+          ...validUpdateDoc,
+          apkUrl: 'http://insecure.example.com/app.apk',
+        });
+      });
+      await assert.rejects(async () => {
+        await adminDb.collection('settings').doc('appUpdate').set({
+          ...validUpdateDoc,
+          apkBinary: 'disallowed',
+        });
+      });
+    });
   });
 });
 

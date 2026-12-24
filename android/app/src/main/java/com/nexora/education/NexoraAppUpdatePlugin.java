@@ -154,6 +154,29 @@ public class NexoraAppUpdatePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        String url = rawUrl != null ? rawUrl.trim() : "";
+        if (url.isEmpty() || (!url.startsWith("https://") && !url.startsWith("http://"))) {
+            call.reject("Valid HTTPS/HTTP URL is required.");
+            return;
+        }
+        try {
+            Context context = getContext();
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+
+            JSObject ret = new JSObject();
+            ret.put("opened", true);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            call.reject("Unable to open external browser link: " + t.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void startApkDownload(PluginCall call) {
         String downloadUrl = call.getString("downloadUrl", "").trim();
         String fallbackProxyUrl = call.getString("fallbackProxyUrl", "").trim();

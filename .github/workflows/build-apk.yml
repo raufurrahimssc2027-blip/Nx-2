@@ -1,37 +1,40 @@
-name: Build Nexora Android APK
+name: Build Nexora Android Release APK
 
 on:
   workflow_dispatch:
     inputs:
-      version_code:
-        description: 'Android versionCode (positive integer, e.g. 1). Leave blank to use repo var NEXORA_VERSION_CODE or 1.'
+      version_prefix:
+        description: 'Version name prefix (e.g. 1.0 -> produces 1.0.<versionCode>).'
+        required: false
+        default: '1.0'
+        type: string
+      min_version_code:
+        description: 'Optional minimum baseline versionCode floor (e.g. 11 if v11 is already installed on student phones).'
         required: false
         type: string
-      version_name:
-        description: 'Android versionName (e.g. 1.0). Leave blank to use repo var NEXORA_VERSION_NAME or 1.0.'
-        required: false
-        type: string
-      build_mode:
-        description: 'APK signing mode: debug (default, no secrets needed) or release (requires 4 release signing secrets).'
-        required: false
-        default: 'debug'
-        type: choice
-        options:
-          - debug
-          - release
   push:
     branches:
       - main
       - master
 
+# Serialize production release builds so concurrent pushes never collide on versionCode
+concurrency:
+  group: nexora-android-release-apk
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
 jobs:
   build-android-apk:
-    name: Build & Verify Nexora APK
+    name: Build & Verify Signed Release APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Java 21 (Temurin)
         uses: actions/setup-java@v4
@@ -47,30 +50,7 @@ jobs:
       - name: Set up Bun (for existing bun.lock)
         uses: oven-sh/setup-bun@v2
 
-      - name: Resolve Build Mode
-        env:
-          INPUT_BUILD_MODE: ${{ github.event.inputs.build_mode }}
-        run: |
-          BUILD_MODE="${INPUT_BUILD_MODE:-debug}"
-          if [ "$BUILD_MODE" != "debug" ] && [ "$BUILD_MODE" != "release" ]; then
-            echo "::error::Invalid build_mode '$BUILD_MODE'. Expected 'debug' or 'release'."
-            exit 1
-          fi
-          echo "NEXORA_BUILD_MODE=$BUILD_MODE" >> "$GITHUB_ENV"
-          echo "Selected build mode: $BUILD_MODE"
-
-      - name: Ensure Android SDK 36 & Build-Tools 36.0.0
-        run: |
-          SDKMANAGER=$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::sdkmanager not found in ANDROID_HOME ($ANDROID_HOME)"
-            exit 1
-          fi
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
-
-      - name: Validate Release Signing Secrets (Opt-in Release Mode Only)
-        if: env.NEXORA_BUILD_MODE == 'release'
+      - name: Validate Production Signing Secrets
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -83,10 +63,148 @@ jobs:
           [ -z "$ANDROID_KEY_ALIAS" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
           [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING="$MISSING ANDROID_KEY_PASSWORD"
           if [ -n "$MISSING" ]; then
-            echo "::error::Release mode selected, but required GitHub Actions secrets are missing:$MISSING"
-            echo "Run with default 'debug' mode for automatic debug signing, or configure all 4 release signing secrets."
+            echo "::error::Production APK build aborted: missing required signing secret(s):$MISSING"
+            echo "Configure all 4 release signing secrets in GitHub Settings -> Secrets and variables -> Actions. Silent fallback to a debug key is disabled."
             exit 1
           fi
+          echo "All 4 production release signing secrets are present."
+
+      - name: Ensure Android SDK 36 & Build-Tools 36.0.0
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found in ANDROID_HOME ($ANDROID_HOME)"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Compute Strictly Increasing Production Version
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_PREFIX: ${{ github.event.inputs.version_prefix }}
+          VAR_PREFIX: ${{ vars.NEXORA_VERSION_PREFIX }}
+          INPUT_MIN_CODE: ${{ github.event.inputs.min_version_code }}
+          VAR_MIN_CODE: ${{ vars.NEXORA_MIN_VERSION_CODE }}
+          VAR_LAST_CODE: ${{ vars.NEXORA_VERSION_CODE }}
+        run: |
+          git fetch --tags --force
+          node << 'EOF'
+          const fs = require('node:fs');
+          const { execSync } = require('node:child_process');
+
+          async function run() {
+            const parsePositiveInt = (val) => {
+              if (val === undefined || val === null) return 0;
+              const s = String(val).trim();
+              if (!/^[0-9]+$/.test(s)) return 0;
+              const n = Number.parseInt(s, 10);
+              return Number.isSafeInteger(n) && n > 0 ? n : 0;
+            };
+
+            let maxTagCode = 0;
+            try {
+              const lsOut = execSync('git ls-remote --tags origin "refs/tags/nexora-apk-code-*"', {
+                encoding: 'utf8',
+              });
+              for (const line of lsOut.split(/\r?\n/)) {
+                const m = line.match(/refs\/tags\/nexora-apk-code-(\d+)$/);
+                if (m) {
+                  const code = parsePositiveInt(m[1]);
+                  if (code > maxTagCode) maxTagCode = code;
+                }
+              }
+            } catch (err) {
+              console.warn('Warning reading remote tags via git ls-remote:', err.message);
+            }
+
+            // Also scan local fetched tags just in case
+            try {
+              const localTags = execSync('git tag -l "nexora-apk-code-*"', { encoding: 'utf8' });
+              for (const tag of localTags.split(/\r?\n/)) {
+                const m = tag.trim().match(/^nexora-apk-code-(\d+)$/);
+                if (m) {
+                  const code = parsePositiveInt(m[1]);
+                  if (code > maxTagCode) maxTagCode = code;
+                }
+              }
+            } catch {}
+
+            // Scan GitHub Releases as an extra persistent floor if any release tags exist
+            let maxReleaseCode = 0;
+            const token = process.env.GITHUB_TOKEN;
+            const repo = process.env.GITHUB_REPOSITORY;
+            if (token && repo) {
+              try {
+                const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    Accept: 'application/vnd.github+json',
+                    'X-GitHub-Api-Version': '2022-11-28',
+                  },
+                });
+                if (res.ok) {
+                  const releases = await res.json();
+                  if (Array.isArray(releases)) {
+                    for (const rel of releases) {
+                      const tag = String(rel?.tag_name || '');
+                      const m =
+                        tag.match(/^nexora-apk-code-(\d+)$/) ||
+                        tag.match(/^v[\d.]+-code(\d+)$/i);
+                      if (m) {
+                        const code = parsePositiveInt(m[1]);
+                        if (code > maxReleaseCode) maxReleaseCode = code;
+                      }
+                    }
+                  }
+                }
+              } catch (err) {
+                console.warn('Notice: GitHub Releases lookup skipped:', err.message);
+              }
+            }
+
+            const varLastCode = parsePositiveInt(process.env.VAR_LAST_CODE);
+            const varMinCode = parsePositiveInt(process.env.VAR_MIN_CODE);
+            const inputMinCode = parsePositiveInt(process.env.INPUT_MIN_CODE);
+
+            const previousHighest = Math.max(
+              0,
+              maxTagCode,
+              maxReleaseCode,
+              varLastCode,
+              varMinCode,
+              inputMinCode
+            );
+            const nextVersionCode = previousHighest + 1;
+
+            const rawPrefix = (process.env.INPUT_PREFIX || process.env.VAR_PREFIX || '1.0').trim();
+            if (!/^\d+(?:\.\d+)*$/.test(rawPrefix)) {
+              console.error(`::error::Invalid version_prefix "${rawPrefix}". Expected numeric dotted prefix such as "1.0".`);
+              process.exit(1);
+            }
+            const nextVersionName = `${rawPrefix}.${nextVersionCode}`;
+
+            if (!Number.isInteger(nextVersionCode) || nextVersionCode <= previousHighest) {
+              console.error(`::error::Monotonic version check failed: next=${nextVersionCode}, prev=${previousHighest}`);
+              process.exit(1);
+            }
+
+            const envFile = process.env.GITHUB_ENV;
+            fs.appendFileSync(envFile, `NEXORA_PREV_VERSION_CODE=${previousHighest}\n`);
+            fs.appendFileSync(envFile, `NEXORA_VERSION_CODE=${nextVersionCode}\n`);
+            fs.appendFileSync(envFile, `NEXORA_VERSION_NAME=${nextVersionName}\n`);
+
+            console.log(`Previous highest versionCode: ${previousHighest} (tags=${maxTagCode}, releases=${maxReleaseCode}, vars=${Math.max(varLastCode, varMinCode)}, input=${inputMinCode})`);
+            console.log(`Assigned monotonic versionCode: ${nextVersionCode}`);
+            console.log(`Assigned versionName: ${nextVersionName}`);
+          }
+
+          run().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
 
       - name: Install Dependencies (Using Existing Lockfile)
         run: |
@@ -133,7 +251,7 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > "$GS_ANDROID"
             HAS_GS="true"
           else
-            echo "::warning::google-services.json was not found at android/app/google-services.json, repository root, or GOOGLE_SERVICES_JSON secret. Continuing build using firebase-applet-config.json (project nexora-2023); native FCM push notifications require adding your real google-services.json to android/app/google-services.json or the GOOGLE_SERVICES_JSON secret."
+            echo "::warning::google-services.json was not found at android/app/google-services.json, repository root, or GOOGLE_SERVICES_JSON secret. Continuing build using firebase-applet-config.json (project nexora-2023)."
           fi
 
           if [ "$HAS_GS" = "true" ]; then
@@ -173,56 +291,25 @@ jobs:
 
           node scripts/patch-plugins.js
 
-          if [ "$HAS_GS" = "true" ]; then
-            if [ ! -s "$GS_ANDROID" ]; then
-              echo "::error::$GS_ANDROID is missing after Capacitor sync!"
-              exit 1
-            fi
-            echo "Verified $GS_ANDROID remains available after Capacitor sync."
+          if [ "$HAS_GS" = "true" ] && [ ! -s "$GS_ANDROID" ]; then
+            echo "::error::$GS_ANDROID is missing after Capacitor sync!"
+            exit 1
           fi
           echo "NEXORA_HAS_GOOGLE_SERVICES=$HAS_GS" >> "$GITHUB_ENV"
 
-      - name: Resolve Version Metadata
-        env:
-          INPUT_VERSION_CODE: ${{ github.event.inputs.version_code }}
-          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
-          VAR_VERSION_CODE: ${{ vars.NEXORA_VERSION_CODE }}
-          VAR_VERSION_NAME: ${{ vars.NEXORA_VERSION_NAME }}
-        run: |
-          VERSION_CODE="${INPUT_VERSION_CODE:-${VAR_VERSION_CODE:-1}}"
-          VERSION_NAME="${INPUT_VERSION_NAME:-${VAR_VERSION_NAME:-1.0}}"
-          if ! echo "$VERSION_CODE" | grep -Eq '^[1-9][0-9]*$'; then
-            echo "::error::versionCode must be a positive integer, got: $VERSION_CODE"
-            exit 1
-          fi
-          echo "NEXORA_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
-          echo "NEXORA_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          echo "Building com.nexora.education (mode=$NEXORA_BUILD_MODE, versionCode=$VERSION_CODE, versionName=$VERSION_NAME)"
-
-      - name: Build Standalone Debug APK (Automatic Debug Signing)
-        if: env.NEXORA_BUILD_MODE == 'debug'
-        run: |
-          chmod +x android/gradlew
-          cd android
-          ./gradlew :app:assembleDebug --no-daemon \
-            -PnexoraVersionCode="$NEXORA_VERSION_CODE" \
-            -PnexoraVersionName="$NEXORA_VERSION_NAME"
-
-      - name: Decode Release Keystore (Opt-in Release Mode Only)
-        if: env.NEXORA_BUILD_MODE == 'release'
+      - name: Decode Production Release Keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/nexora-release.jks"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
           if [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "::error::Decoded keystore file is empty."
+            echo "::error::Decoded release keystore file is empty."
             exit 1
           fi
           echo "NEXORA_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-      - name: Build Signed Universal Release APK (Opt-in Release Mode Only)
-        if: env.NEXORA_BUILD_MODE == 'release'
+      - name: Build Signed Universal Release APK
         env:
           NEXORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           NEXORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -234,18 +321,13 @@ jobs:
             -PnexoraVersionCode="$NEXORA_VERSION_CODE" \
             -PnexoraVersionName="$NEXORA_VERSION_NAME"
 
-      - name: Verify APK Signature, Signing Type & Compatibility Metadata
+      - name: Verify Signed Release APK Metadata & Package Name
         run: |
-          if [ "$NEXORA_BUILD_MODE" = "release" ]; then
-            APK_DIR="android/app/build/outputs/apk/release"
-            APK_PATH="$APK_DIR/app-release.apk"
-          else
-            APK_DIR="android/app/build/outputs/apk/debug"
-            APK_PATH="$APK_DIR/app-debug.apk"
-          fi
+          APK_DIR="android/app/build/outputs/apk/release"
+          APK_PATH="$APK_DIR/app-release.apk"
 
           if [ ! -s "$APK_PATH" ]; then
-            echo "::error::Expected APK not found or empty at $APK_PATH"
+            echo "::error::Expected release APK not found or empty at $APK_PATH"
             ls -la "$APK_DIR" || true
             exit 1
           fi
@@ -257,16 +339,10 @@ jobs:
             exit 1
           fi
 
-          echo "NEXORA_APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
-
           BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/36.0.0"
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
           AAPT2="$BUILD_TOOLS_DIR/aapt2"
 
-          echo "=== APK File Size ==="
-          ls -lh "$APK_PATH"
-
-          echo "=== apksigner verify --verbose --print-certs ==="
           VERIFY_OUTPUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH" 2>&1) || {
             echo "$VERIFY_OUTPUT"
             echo "::error::APK signature verification failed for $APK_PATH"
@@ -275,15 +351,12 @@ jobs:
           echo "$VERIFY_OUTPUT"
 
           SIGNER_DN=$(echo "$VERIFY_OUTPUT" | grep -E "Signer #1 certificate DN:" | head -n 1 || true)
+          SIGNER_SHA256=$(echo "$VERIFY_OUTPUT" | grep -E "Signer #1 certificate SHA-256 digest:" | head -n 1 | awk -F': ' '{print $2}' || true)
           if echo "$SIGNER_DN" | grep -q "CN=Android Debug"; then
-            SIGNING_TYPE="Android standard automatic debug signing (ephemeral runner debug key; uninstall prior app before installing if key differs)"
-          elif [ "$NEXORA_BUILD_MODE" = "release" ]; then
-            SIGNING_TYPE="Custom release keystore signing"
-          else
-            SIGNING_TYPE="Debug build signing ($SIGNER_DN)"
+            echo "::error::APK was signed with an ephemeral debug certificate instead of the production release keystore!"
+            exit 1
           fi
 
-          echo "=== aapt2 dump badging ==="
           BADGING=$("$AAPT2" dump badging "$APK_PATH")
           echo "$BADGING" | grep -iE "^(package:|sdkVersion:|minSdkVersion:|targetSdkVersion:|uses-sdk|application-label:|native-code:|testOnly)" || true
 
@@ -311,43 +384,102 @@ jobs:
             fi
           fi
 
-          NATIVE_ARCHS=$(echo "$BADGING" | sed -n "s/^native-code: //p" | tr '\n' ' ' | xargs)
-          if [ -z "$NATIVE_ARCHS" ]; then
-            NATIVE_ARCHS="architecture-independent / universal (no ABI-specific native .so binaries)"
-          fi
-
-          echo "=== Verified Nexora APK Summary ==="
-          echo "Signing Type: $SIGNING_TYPE"
-          echo "Package Name: $PKG_NAME"
-          echo "Version Code: $VER_CODE"
-          echo "Version Name: $VER_NAME"
-          echo "Minimum SDK: $MIN_SDK (Android 10 is API 29)"
-          echo "Target SDK: $TARGET_SDK"
-          echo "Supported CPU Architectures: $NATIVE_ARCHS"
-          echo "google-services.json Bundled: ${NEXORA_HAS_GOOGLE_SERVICES:-false}"
-
           if [ "$PKG_NAME" != "com.nexora.education" ]; then
-            echo "::error::APK package ID does not match com.nexora.education (got: '$PKG_NAME')"
+            echo "::error::APK package ID mismatch: expected 'com.nexora.education', got '$PKG_NAME'"
             exit 1
           fi
-
+          if [ "$VER_CODE" != "$NEXORA_VERSION_CODE" ]; then
+            echo "::error::APK versionCode mismatch: expected '$NEXORA_VERSION_CODE', got '$VER_CODE'"
+            exit 1
+          fi
+          if [ "$VER_NAME" != "$NEXORA_VERSION_NAME" ]; then
+            echo "::error::APK versionName mismatch: expected '$NEXORA_VERSION_NAME', got '$VER_NAME'"
+            exit 1
+          fi
           if [ -z "$MIN_SDK" ] || [ "$MIN_SDK" -gt 29 ]; then
             echo "::error::minSdkVersion ($MIN_SDK) is incompatible with Android 10 (API 29)!"
             exit 1
           fi
-
           if echo "$BADGING" | grep -qi "testOnly='-1'\|testOnly='true'"; then
             echo "::error::APK has testOnly enabled, which blocks sideloading via Android package installer."
             exit 1
           fi
 
-      - name: Upload Nexora APK Artifact
+          APK_FILENAME="Nexora-v${VER_NAME}-code${VER_CODE}.apk"
+          NAMED_APK_PATH="$APK_DIR/$APK_FILENAME"
+          cp -f "$APK_PATH" "$NAMED_APK_PATH"
+
+          APK_SIZE_BYTES=$(stat -c%s "$NAMED_APK_PATH")
+          APK_SIZE_MB=$(node -e "console.log((Number(process.argv[1]) / (1024 * 1024)).toFixed(2))" "$APK_SIZE_BYTES")
+
+          {
+            echo "NEXORA_APK_FILENAME=$APK_FILENAME"
+            echo "NEXORA_NAMED_APK_PATH=$NAMED_APK_PATH"
+            echo "NEXORA_VERIFIED_PKG=$PKG_NAME"
+            echo "NEXORA_VERIFIED_CODE=$VER_CODE"
+            echo "NEXORA_VERIFIED_NAME=$VER_NAME"
+            echo "NEXORA_MIN_SDK=$MIN_SDK"
+            echo "NEXORA_TARGET_SDK=$TARGET_SDK"
+            echo "NEXORA_SIGNER_SHA256=$SIGNER_SHA256"
+            echo "NEXORA_APK_SIZE_MB=$APK_SIZE_MB"
+          } >> "$GITHUB_ENV"
+
+      - name: Persist Monotonic Version Tag
+        run: |
+          TAG_NAME="nexora-apk-code-${NEXORA_VERIFIED_CODE}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse -q --verify "refs/tags/$TAG_NAME" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG_NAME already exists! Refusing to overwrite a previously released versionCode."
+            exit 1
+          fi
+          git tag -a "$TAG_NAME" -m "Nexora Android Release v${NEXORA_VERIFIED_NAME} (versionCode ${NEXORA_VERIFIED_CODE})"
+          git push origin "refs/tags/$TAG_NAME" || {
+            echo "::error::Failed to push version tag $TAG_NAME. Enable 'Read and write permissions' in GitHub Settings -> Actions -> General -> Workflow permissions so monotonic versionCode tracking persists across runs."
+            exit 1
+          }
+          echo "Persisted monotonic release tag: $TAG_NAME"
+
+      - name: Upload Nexora Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexora-Education-APK
-          path: ${{ env.NEXORA_APK_PATH }}
+          name: Nexora-v${{ env.NEXORA_VERIFIED_NAME }}-code${{ env.NEXORA_VERIFIED_CODE }}
+          path: ${{ env.NEXORA_NAMED_APK_PATH }}
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
+
+      - name: Write Workflow Release Summary
+        run: |
+          {
+            echo "## Nexora Android Production APK Build Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| **Build Status** | Verified & Signed (SUCCESS) |"
+            echo "| **Version Name** | \`${NEXORA_VERIFIED_NAME}\` |"
+            echo "| **Version Code** | \`${NEXORA_VERIFIED_CODE}\` (previous: \`${NEXORA_PREV_VERSION_CODE}\`) |"
+            echo "| **Package Name** | \`${NEXORA_VERIFIED_PKG}\` |"
+            echo "| **APK Filename** | \`${NEXORA_APK_FILENAME}\` (${NEXORA_APK_SIZE_MB} MB) |"
+            echo "| **Signing Verification** | Verified production release keystore (SHA-256: \`${NEXORA_SIGNER_SHA256}\`) |"
+            echo "| **Android SDK** | Min SDK \`${NEXORA_MIN_SDK}\` / Target SDK \`${NEXORA_TARGET_SDK}\` |"
+            echo "| **Commit Identifier** | \`${GITHUB_SHA}\` |"
+            echo ""
+            echo "### Next Steps to Publish Update"
+            echo "1. Download artifact **Nexora-v${NEXORA_VERIFIED_NAME}-code${NEXORA_VERIFIED_CODE}** from this workflow run and extract \`${NEXORA_APK_FILENAME}\`."
+            echo "2. Upload \`${NEXORA_APK_FILENAME}\` to your Google Drive and share it as **Anyone with the link -> Viewer**."
+            echo "3. Open **Nexora Admin Panel -> App Update**, select the same \`${NEXORA_APK_FILENAME}\` file, paste the Google Drive link, enter your update notes, and click **Publish Update**."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write Failure Summary
+        if: failure()
+        run: |
+          {
+            echo "## Nexora Android Production APK Build Summary"
+            echo ""
+            echo "- **Build Status:** FAILED"
+            echo "- **Commit Identifier:** \`${GITHUB_SHA}\`"
+            echo "- **Note:** No version tag was persisted and no student update was published. The previous successful release remains unaffected."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cleanup Temporary Keystore
         if: always()

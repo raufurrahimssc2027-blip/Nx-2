@@ -1,16 +1,16 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   Smartphone,
   Wrench,
   X,
-  ShieldCheck,
   RefreshCw,
   ExternalLink,
-  Info,
+  AlertTriangle,
 } from 'lucide-react';
 import { NexoraLogo } from '../branding/NexoraLogo';
 import { useTheme } from '../../context/ThemeContext';
+import { openExternalUpdateUrl } from '../../lib/appUpdateService';
 import type { PublicAppUpdatePayload } from '../../types/appUpdate';
 import { UpdateTutorialSection } from './UpdateTutorialSection';
 
@@ -37,6 +37,7 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
 }) => {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   // Strict scroll lock
   useEffect(() => {
@@ -64,11 +65,15 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
     };
   }, []);
 
-  const apkUrl = update?.apkUrl || '';
+  const apkUrl = (update?.apkUrl || update?.apkDriveUrl || '').trim();
 
-  const handleDownloadClick = () => {
+  const handleDownloadClick = async () => {
     if (!apkUrl) return;
-    window.open(apkUrl, '_blank', 'noopener,noreferrer');
+    setLinkError(null);
+    const res = await openExternalUpdateUrl(apkUrl);
+    if (!res.opened) {
+      setLinkError(res.error || 'ডাউনলোড লিংক ওপেন করা যায়নি।');
+    }
   };
 
   return (
@@ -176,6 +181,12 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
 
           {/* Download Button / Actions */}
           <div className="space-y-2 pt-1">
+            {linkError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{linkError}</span>
+              </div>
+            )}
             {mode === 'maintenance' ? (
               <button
                 type="button"

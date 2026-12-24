@@ -9,6 +9,10 @@ export interface AppUpdateConfigFields {
   tutorialVideoUrl?: string;
   updateTitle: string;
   updateDescription: string;
+  changelog?: string;
+  packageName?: string;
+  apkFileName?: string;
+  apkFileSizeBytes?: number;
   forceUpdate: boolean;
   optionalUpdate: boolean;
   maintenanceMode: boolean;
@@ -16,6 +20,16 @@ export interface AppUpdateConfigFields {
 }
 
 export interface StoredAppUpdateDocument {
+  versionCode?: number;
+  versionName?: string;
+  packageName?: string;
+  apkUrl?: string;
+  updateTitle?: string;
+  updateMessage?: string;
+  changelog?: string;
+  enabled?: boolean;
+  apkFileName?: string;
+  apkFileSizeBytes?: number;
   draft: AppUpdateConfigFields;
   published: AppUpdateConfigFields | null;
   isPublished: boolean;
@@ -27,6 +41,10 @@ export interface StoredAppUpdateDocument {
 }
 
 export interface PublicAppUpdatePayload {
+  versionCode?: number;
+  versionName?: string;
+  packageName?: string;
+  apkUrl?: string;
   latestVersionName: string;
   latestVersionCode: number;
   minSupportedVersionCode: number;
@@ -37,6 +55,7 @@ export interface PublicAppUpdatePayload {
   proxyDownloadUrl: string | null;
   updateTitle: string;
   updateDescription: string;
+  changelog?: string;
   forceUpdate: boolean;
   optionalUpdate: boolean;
   maintenanceMode: boolean;
