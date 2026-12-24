@@ -285,13 +285,32 @@ jobs:
 
           echo "=== aapt2 dump badging ==="
           BADGING=$("$AAPT2" dump badging "$APK_PATH")
-          echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:|testOnly)" || true
+          echo "$BADGING" | grep -iE "^(package:|sdkVersion:|minSdkVersion:|targetSdkVersion:|uses-sdk|application-label:|native-code:|testOnly)" || true
 
           PKG_NAME=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
           VER_CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)
           VER_NAME=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
-          MIN_SDK=$(echo "$BADGING" | sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p" | head -n 1)
-          TARGET_SDK=$(echo "$BADGING" | sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p" | head -n 1)
+          MIN_SDK=$(echo "$BADGING" | sed -nE "s/^(minSdkVersion|sdkVersion):'([0-9]+)'.*/\2/p" | head -n 1)
+          TARGET_SDK=$(echo "$BADGING" | sed -nE "s/^targetSdkVersion:'([0-9]+)'.*/\1/p" | head -n 1)
+
+          if [ -z "$MIN_SDK" ] || [ -z "$TARGET_SDK" ]; then
+            XML_TREE=$("$AAPT2" dump xmltree "$APK_PATH" --file AndroidManifest.xml 2>/dev/null || true)
+            if [ -z "$MIN_SDK" ]; then
+              MIN_SDK=$(node -e '
+                const xml = process.argv[1] || "";
+                const m = xml.match(/minSdkVersion[^=]*=(?:\(type 0x[0-9a-f]+\))?(0x[0-9a-f]+|\d+)/i);
+                if (m) console.log(m[1].startsWith("0x") ? parseInt(m[1], 16) : parseInt(m[1], 10));
+              ' "$XML_TREE")
+            fi
+            if [ -z "$TARGET_SDK" ]; then
+              TARGET_SDK=$(node -e '
+                const xml = process.argv[1] || "";
+                const m = xml.match(/targetSdkVersion[^=]*=(?:\(type 0x[0-9a-f]+\))?(0x[0-9a-f]+|\d+)/i);
+                if (m) console.log(m[1].startsWith("0x") ? parseInt(m[1], 16) : parseInt(m[1], 10));
+              ' "$XML_TREE")
+            fi
+          fi
+
           NATIVE_ARCHS=$(echo "$BADGING" | sed -n "s/^native-code: //p" | tr '\n' ' ' | xargs)
           if [ -z "$NATIVE_ARCHS" ]; then
             NATIVE_ARCHS="architecture-independent / universal (no ABI-specific native .so binaries)"
