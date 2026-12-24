@@ -79,7 +79,7 @@ export function getConfiguredRemoteBackendUrl(): string {
     if (clean) return clean;
   }
 
-  return 'https://ais-dev-72nuskbx66ezde5puma4md-549050827655.us-west1.run.app';
+  return 'https://ais-pre-d3c7vooggffztpxrtvgsdf-549050827655.us-west1.run.app';
 }
 
 /**

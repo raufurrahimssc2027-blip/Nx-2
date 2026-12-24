@@ -102,6 +102,9 @@ jobs:
           fi
 
       - name: Build Production Web Assets
+        env:
+          VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://ais-pre-d3c7vooggffztpxrtvgsdf-549050827655.us-west1.run.app' }}
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID }}
         run: |
           npm run build
           rm -f dist/server.cjs dist/server.cjs.map
@@ -109,6 +112,8 @@ jobs:
       - name: Verify android/app/google-services.json & Sync Capacitor Android
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://ais-pre-d3c7vooggffztpxrtvgsdf-549050827655.us-west1.run.app' }}
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID }}
         run: |
           GS_ANDROID="android/app/google-services.json"
           GS_ROOT="google-services.json"

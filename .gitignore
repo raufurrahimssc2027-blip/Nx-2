@@ -21,3 +21,15 @@ nexora-admin-web/dist/
 serviceAccountKey.json
 public/assets/aistudio/
 android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/app/src/main/res/xml/config.xml
+android/capacitor-cordova-android-plugins/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+delete_fake_students.js
+*.patch
+nexora-admin-web.zip
+
