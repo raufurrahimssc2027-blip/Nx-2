@@ -491,10 +491,10 @@ export function evaluateAppUpdateDecision(
   if (platform !== 'android') {
     return {
       action: 'none',
-      status: storedDoc.status,
+      status: 'disabled',
       installedVersionCode: safeInstalledCode,
-      isPublished: true,
-      update: publicUpdatePayload,
+      isPublished: false,
+      update: null,
     };
   }
 

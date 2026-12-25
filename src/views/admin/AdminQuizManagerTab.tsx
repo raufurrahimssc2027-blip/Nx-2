@@ -592,21 +592,21 @@ export const AdminQuizManagerTab: React.FC = () => {
           {/* STEP 2: SUBJECT SELECTION */}
           {selectedCourseId && !selectedSubjectId && (
             <div className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <button
                     onClick={() => setSelectedCourseId('')}
-                    className="p-1.5 rounded-xl hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] cursor-pointer"
+                    className="p-1.5 rounded-xl hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] cursor-pointer shrink-0"
                     title="কোর্স নির্বাচনে ফিরে যান"
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
-                  <FolderTree className="w-5 h-5 text-[var(--brand-primary)]" />
-                  <h3 className="nx-h3 text-[var(--text-heading)]">
+                  <FolderTree className="w-5 h-5 text-[var(--brand-primary)] shrink-0" />
+                  <h3 className="nx-h3 text-[var(--text-heading)] break-words">
                     ধাপ ২: বিষয় নির্বাচন করুন (Select Subject)
                   </h3>
                 </div>
-                <span className="text-xs text-[var(--text-secondary)] font-medium">
+                <span className="text-xs text-[var(--text-secondary)] font-medium pl-8 sm:pl-0 break-words">
                   কোর্স: <strong className="text-[var(--text-heading)]">{selectedCourse?.titleBn || selectedCourse?.title}</strong>
                 </span>
               </div>
@@ -651,21 +651,21 @@ export const AdminQuizManagerTab: React.FC = () => {
           {/* STEP 3: CHAPTER SELECTION */}
           {selectedCourseId && selectedSubjectId && !selectedChapterId && (
             <div className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <button
                     onClick={() => setSelectedSubjectId('')}
-                    className="p-1.5 rounded-xl hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] cursor-pointer"
+                    className="p-1.5 rounded-xl hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] cursor-pointer shrink-0"
                     title="বিষয় নির্বাচনে ফিরে যান"
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
-                  <Layers className="w-5 h-5 text-[var(--brand-primary)]" />
-                  <h3 className="nx-h3 text-[var(--text-heading)]">
+                  <Layers className="w-5 h-5 text-[var(--brand-primary)] shrink-0" />
+                  <h3 className="nx-h3 text-[var(--text-heading)] break-words">
                     ধাপ ৩: অধ্যায় নির্বাচন করুন (Select Chapter)
                   </h3>
                 </div>
-                <span className="text-xs text-[var(--text-secondary)] font-medium">
+                <span className="text-xs text-[var(--text-secondary)] font-medium pl-8 sm:pl-0 break-words">
                   বিষয়: <strong className="text-[var(--text-heading)]">{selectedSubject?.titleBn || selectedSubject?.title}</strong>
                 </span>
               </div>
@@ -737,30 +737,30 @@ export const AdminQuizManagerTab: React.FC = () => {
           <AnimatedView staggerIndex={1}>
             <div className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] space-y-5 shadow-sm">
             <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 pb-4 border-b border-[var(--border-color)]">
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h3 className="nx-h3 text-[var(--text-heading)]">
+                  <h3 className="nx-h3 text-[var(--text-heading)] break-words">
                     {selectedChapter.titleBn || selectedChapter.title} — কুইজ ব্যাংক
                   </h3>
                   
                   {/* Availability Badge */}
                   {chapterSettings?.status === 'active' ? (
-                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5" /> কুইজ সক্রিয় (Active)
+                    <span className="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5 whitespace-nowrap">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" /> কুইজ সক্রিয়
                     </span>
                   ) : (
-                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 flex items-center gap-1.5">
-                      <ShieldAlert className="w-3.5 h-3.5" /> কুইজ নিষ্ক্রিয় (Inactive)
+                    <span className="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center gap-1.5 whitespace-nowrap">
+                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" /> কুইজ নিষ্ক্রিয়
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-[var(--text-secondary)] mt-1">
+                <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
                   এই অধ্যায়ের সকল প্রশ্ন সরাসরি স্টুডেন্ট অ্যাপের চ্যাপ্টার কুইজে ব্যবহৃত হবে। এখানে কুইজের প্রাপ্যতা ও সময় নিয়ন্ত্রণ করুন।
                 </p>
               </div>
 
               {/* Chapter Quiz Control Actions */}
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
                 {/* Toggle Availability Switch */}
                 <button
                   onClick={handleToggleChapterAvailability}
@@ -892,16 +892,16 @@ export const AdminQuizManagerTab: React.FC = () => {
               </div>
 
               {/* Filters & Search Toolbar */}
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
                 {/* Search in questions */}
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                <div className="relative flex-1 sm:flex-initial min-w-[160px] sm:w-52">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     placeholder="প্রশ্ন খুঁজুন..."
                     value={questionSearch}
                     onChange={(e) => setQuestionSearch(e.target.value)}
-                    className="pl-8 pr-3 py-1.5 rounded-xl text-xs bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-primary)] w-40 sm:w-52 focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/30"
+                    className="w-full pl-8 pr-3 py-2 rounded-xl text-xs bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/30"
                   />
                 </div>
 
@@ -909,7 +909,7 @@ export const AdminQuizManagerTab: React.FC = () => {
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as any)}
-                  className="px-2.5 py-1.5 rounded-xl text-xs bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-primary)] font-semibold cursor-pointer focus:outline-none"
+                  className="px-3 py-2 rounded-xl text-xs bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-primary)] font-semibold cursor-pointer focus:outline-none"
                 >
                   <option value="all">সব প্রশ্ন ({questions.length})</option>
                   <option value="active">সক্রিয় ({activeCount})</option>
@@ -992,19 +992,19 @@ export const AdminQuizManagerTab: React.FC = () => {
                         className="p-5 rounded-3xl bg-[var(--surface-primary)] border border-[var(--border-color)] space-y-4 shadow-xs hover:border-[var(--brand-primary)]/30 transition-all card-ambient-glow"
                       >
                       {/* Question Top Row */}
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
                           <input
                             type="checkbox"
                             checked={selectedQuestionIds.includes(q.id)}
                             onChange={() => toggleSelectQuestion(q.id)}
                             className="w-4 h-4 mt-1.5 rounded border-[var(--border-color)] text-[var(--brand-primary)] focus:ring-[var(--brand-primary)] cursor-pointer shrink-0"
                           />
-                          <span className="w-7 h-7 rounded-xl bg-[var(--brand-primary)]/10 text-[var(--brand-primary)] font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                          <span className="w-7 h-7 rounded-xl bg-[var(--brand-primary)]/10 text-[var(--brand-primary)] font-bold text-xs flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
                             {index + 1}
                           </span>
-                          <div>
-                            <h5 className="text-sm font-bold text-[var(--text-heading)] leading-snug">
+                          <div className="min-w-0 flex-1">
+                            <h5 className="text-sm font-bold text-[var(--text-heading)] leading-snug break-words">
                               {q.question}
                             </h5>
                             <div className="flex flex-wrap items-center gap-2 mt-1.5">

@@ -22,7 +22,7 @@ export interface StackedFeaturedCourseSliderProps {
   id?: string;
 }
 
-const TRANSITION_MS = 580;
+const TRANSITION_MS = 680;
 const SWIPE_THRESHOLD_PX = 42;
 const MAX_DRAG_PX = 165;
 
@@ -160,6 +160,7 @@ export const StackedFeaturedCourseSlider: React.FC<StackedFeaturedCourseSliderPr
   const [freshLeftMaxV, setFreshLeftMaxV] = useState<number | null>(null);
   const [freshRightMinV, setFreshRightMinV] = useState<number | null>(null);
   const [infoSeq, setInfoSeq] = useState(0);
+  const [isTransitioning, setIsTransitioning] = useState(false);
 
   const [isHovered, setIsHovered] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
@@ -192,6 +193,7 @@ export const StackedFeaturedCourseSlider: React.FC<StackedFeaturedCourseSliderPr
   const prevCourseIdsKeyRef = useRef(courseIdsKey);
   const seqRef = useRef(0);
   const retireTimersRef = useRef<Map<number, number>>(new Map());
+  const transitionTimerRef = useRef<number | null>(null);
   const deckGenerationRef = useRef(0);
 
   const clearRetireTimers = useCallback(() => {
@@ -206,6 +208,9 @@ export const StackedFeaturedCourseSlider: React.FC<StackedFeaturedCourseSliderPr
       if (interactionResumeTimerRef.current !== null) {
         window.clearTimeout(interactionResumeTimerRef.current);
       }
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+      }
     };
   }, [clearRetireTimers]);
 
@@ -219,38 +224,84 @@ export const StackedFeaturedCourseSlider: React.FC<StackedFeaturedCourseSliderPr
     );
   }, [courseIdsKey, featuredCourses]);
 
-  // Respect user's reduced-motion setting
+  // Respect user's reduced-motion setting (with fallback for pre-Chrome 88 Android WebView)
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    let mq: MediaQueryList;
+    try {
+      mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    } catch {
+      return;
+    }
     setPrefersReducedMotion(mq.matches);
     const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    if (typeof mq.addListener === 'function') {
+      mq.addListener(onChange);
+      return () => mq.removeListener(onChange);
+    }
+    return undefined;
   }, []);
 
-  // Pause autoplay when tab/app moves to background
+  // Pause autoplay when tab/app moves to background and resume cleanly on foreground/pageshow
   useEffect(() => {
-    const onVisibility = () => setIsPageHidden(document.visibilityState === 'hidden');
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    const syncVisibility = () => setIsPageHidden(document.visibilityState === 'hidden');
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('pageshow', syncVisibility);
+    window.addEventListener('focus', syncVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('pageshow', syncVisibility);
+      window.removeEventListener('focus', syncVisibility);
+    };
   }, []);
 
-  // Pause autoplay when carousel is scrolled out of view
+  // Pause autoplay when carousel is scrolled out of view and re-sync after display:none -> block tab switch
   useEffect(() => {
     const node = sectionRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry) {
-          setIsInView(entry.isIntersecting);
-        }
-      },
-      { rootMargin: '80px 0px' }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+
+    const syncRect = () => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setIsInView(false);
+        return;
+      }
+      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      setIsInView(rect.bottom >= -80 && rect.top <= vh + 80);
+    };
+
+    syncRect();
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (entry) {
+            setIsInView(entry.isIntersecting);
+          }
+        },
+        { rootMargin: '80px 0px', threshold: 0.01 }
+      );
+      observer.observe(node);
+    } else {
+      setIsInView(true);
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(syncRect);
+      resizeObserver.observe(node);
+    }
+
+    return () => {
+      observer?.disconnect();
+      resizeObserver?.disconnect();
+    };
   }, []);
 
   // Keep active course anchored cleanly if featured courses list updates in Firestore
@@ -352,8 +403,18 @@ export const StackedFeaturedCourseSlider: React.FC<StackedFeaturedCourseSliderPr
 
       setStep(nextStep);
       setInfoSeq((s) => s + 1);
+      if (!prefersReducedMotion) {
+        setIsTransitioning(true);
+        if (transitionTimerRef.current !== null) {
+          window.clearTimeout(transitionTimerRef.current);
+        }
+        transitionTimerRef.current = window.setTimeout(() => {
+          transitionTimerRef.current = null;
+          setIsTransitioning(false);
+        }, TRANSITION_MS + 40);
+      }
     },
-    [total, halfSpan, scheduleRetireCleanup]
+    [total, halfSpan, scheduleRetireCleanup, prefersReducedMotion]
   );
 
   const goNext = useCallback(() => moveBy(1), [moveBy]);
@@ -616,8 +677,11 @@ export const StackedFeaturedCourseSlider: React.FC<StackedFeaturedCourseSliderPr
       >
         {/* Soft external glow aura behind active card */}
         <div
+          key={`halo-${activeCourse.id}-${infoSeq}`}
           aria-hidden="true"
-          className={`featured-stack-halo ${total === 1 ? 'featured-stack-halo--single' : ''}`}
+          className={`featured-stack-halo ${total === 1 ? 'featured-stack-halo--single' : ''} ${
+            !prefersReducedMotion && infoSeq > 0 ? 'featured-stack-halo--bloom' : ''
+          }`}
           style={
             activeThumbRgb
               ? ({
@@ -683,8 +747,10 @@ export const StackedFeaturedCourseSlider: React.FC<StackedFeaturedCourseSliderPr
                 key={`${deckGen}-${vIndex}`}
                 ref={isFront ? frontCardRef : undefined}
                 className={`absolute top-0 left-0 right-0 mx-auto ${cardWidthClass} aspect-[16/10] featured-stack-card ${
-                  isFront && isDragging ? 'featured-stack-card--dragging' : ''
-                } ${isRetiring ? 'pointer-events-none' : 'cursor-pointer'}`}
+                  isTransitioning || isRetiring ? 'featured-stack-card--transitioning' : ''
+                } ${isFront && isDragging ? 'featured-stack-card--dragging' : ''} ${
+                  isRetiring ? 'pointer-events-none' : 'cursor-pointer'
+                }`}
                 style={{
                   transform: geom.transform,
                   opacity: geom.opacity,
@@ -781,7 +847,7 @@ export const StackedFeaturedCourseSlider: React.FC<StackedFeaturedCourseSliderPr
                   {/* Depth veil dimming side cards cleanly behind foreground card */}
                   <div
                     aria-hidden="true"
-                    className="absolute inset-0 bg-[#0B1B33] pointer-events-none transition-opacity duration-500 ease-out"
+                    className="absolute inset-0 bg-[#0B1B33] pointer-events-none transition-opacity duration-[620ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
                     style={{ opacity: geom.veilOpacity }}
                   />
                 </div>

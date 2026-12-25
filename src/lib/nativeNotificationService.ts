@@ -376,6 +376,36 @@ export async function createAndroidNotificationChannels(): Promise<void> {
         lightColor: '#2563EB',
       });
 
+      // Mirror channels on LocalNotifications so foreground/Firestore-triggered device alerts
+      // always display with high importance, vibration, and sound even without FCM registration.
+      const mirroredChannels = [
+        {
+          id: NOTIFICATION_CHANNELS.CLASSES,
+          name: 'New Classes & Lectures',
+          description: 'Instant alerts when new course videos or lectures are published',
+        },
+        {
+          id: NOTIFICATION_CHANNELS.LIVE,
+          name: 'Live Class Reminders',
+          description: 'Alerts when live lectures or interactive sessions are starting',
+        },
+        {
+          id: NOTIFICATION_CHANNELS.GENERAL,
+          name: 'Nexora Announcements & Updates',
+          description: 'General notices, announcements, and app updates',
+        },
+      ];
+      for (const ch of mirroredChannels) {
+        await LocalNotifications.createChannel({
+          ...ch,
+          importance: 5,
+          visibility: 1,
+          vibration: true,
+          lights: true,
+          lightColor: '#2563EB',
+        }).catch(() => {});
+      }
+
       channelsConfigured = true;
       console.log('[NativeNotifications] Android Notification Channels successfully configured.');
     } catch (err) {
@@ -829,6 +859,7 @@ export async function triggerImmediateSystemNotification(params: {
             extra: data,
             smallIcon: 'ic_notification',
             iconColor: '#2563EB',
+            sound: 'default',
             isExactNotification: false,
           } as any,
         ],
@@ -843,6 +874,7 @@ export async function triggerImmediateSystemNotification(params: {
         body,
         icon: '/icon-192.png',
         badge: '/favicon.png',
+        tag: data.notificationId || undefined,
         data,
       });
     } catch (err) {

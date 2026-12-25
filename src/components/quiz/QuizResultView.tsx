@@ -23,12 +23,24 @@ interface QuizResultViewProps {
   attempt: QuizAttempt;
   onClose: () => void;
   onRetake?: () => void;
+  leaderboardResult?: {
+    success: boolean;
+    awardedPoints: number;
+    totalPoints?: number;
+    alreadyAwarded?: boolean;
+    error?: string;
+  } | null;
+  onRetryLeaderboardSync?: () => void;
+  isRetryingLeaderboardSync?: boolean;
 }
 
 export const QuizResultView: React.FC<QuizResultViewProps> = ({
   attempt,
   onClose,
   onRetake,
+  leaderboardResult,
+  onRetryLeaderboardSync,
+  isRetryingLeaderboardSync = false,
 }) => {
   const { language } = useLanguage();
 
@@ -212,6 +224,54 @@ export const QuizResultView: React.FC<QuizResultViewProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Course-wise Leaderboard Points Feedback */}
+        {leaderboardResult && (
+          <div
+            id="quiz-result-leaderboard-status"
+            className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
+              leaderboardResult.success
+                ? 'bg-[var(--brand-soft)]/70 border-[var(--brand-primary)]/25 text-[var(--brand-primary)]'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Award className="w-4 h-4 shrink-0" />
+              <span>
+                {leaderboardResult.success
+                  ? leaderboardResult.awardedPoints > 0
+                    ? language === 'bn'
+                      ? `কোর্স লিডারবোর্ডে +${leaderboardResult.awardedPoints} পয়েন্ট যুক্ত হয়েছে${
+                          typeof leaderboardResult.totalPoints === 'number'
+                            ? ` (মোট: ${leaderboardResult.totalPoints})`
+                            : ''
+                        }`
+                      : `+${leaderboardResult.awardedPoints} pts added to course leaderboard${
+                          typeof leaderboardResult.totalPoints === 'number'
+                            ? ` (Total: ${leaderboardResult.totalPoints} pts)`
+                            : ''
+                        }`
+                    : language === 'bn'
+                    ? 'এই প্রশ্নগুলোর পয়েন্ট আগেই যুক্ত হয়েছে (ডুপ্লিকেট পয়েন্ট দেওয়া হয়নি)।'
+                    : 'No duplicate points added — previously credited questions are counted once.'
+                  : language === 'bn'
+                  ? 'লিডারবোর্ড পয়েন্ট সিঙ্ক হয়নি। আপনার ফলাফল সংরক্ষিত আছে।'
+                  : 'Leaderboard sync pending. Your quiz result is saved.'}
+              </span>
+            </div>
+            {!leaderboardResult.success && onRetryLeaderboardSync && (
+              <button
+                type="button"
+                disabled={isRetryingLeaderboardSync}
+                onClick={onRetryLeaderboardSync}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+              >
+                <RotateCcw className={`w-3 h-3 ${isRetryingLeaderboardSync ? 'animate-spin' : ''}`} />
+                <span>{language === 'bn' ? 'আবার চেষ্টা' : 'Retry'}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
       </AnimatedView>
 

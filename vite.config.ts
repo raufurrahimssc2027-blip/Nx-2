@@ -14,7 +14,7 @@ export default defineConfig(({mode}) => {
           v !== 'MY_APP_URL' &&
           /^https?:\/\//i.test(v) &&
           !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(v)
-      ) || 'https://ais-dev-72nuskbx66ezde5puma4md-549050827655.us-west1.run.app';
+      ) || 'https://ais-pre-d3c7vooggffztpxrtvgsdf-549050827655.us-west1.run.app';
 
   return {
     plugins: [react(), tailwindcss()],
@@ -54,6 +54,7 @@ export default defineConfig(({mode}) => {
     },
     build: {
       chunkSizeWarningLimit: 1200,
+      reportCompressedSize: false,
       rollupOptions: {
         output: {
           manualChunks(id) {

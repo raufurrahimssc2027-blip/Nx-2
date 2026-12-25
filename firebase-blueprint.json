@@ -878,7 +878,7 @@
     },
     "AppUpdateSettings": {
       "title": "AppUpdateSettings",
-      "description": "Android APK Update metadata stored at settings/appUpdate (Drive URL + extracted version metadata only; no APK binaries)",
+      "description": "Android APK Update metadata stored at settings/appUpdate (Drive URL, Force Update toggle, optional YouTube tutorial URL, and extracted version metadata only; no APK or video binaries)",
       "type": "object",
       "properties": {
         "versionCode": { "type": "integer" },
@@ -891,7 +891,7 @@
         "enabled": { "type": "boolean" },
         "apkFileName": { "type": "string" },
         "apkFileSizeBytes": { "type": "integer" },
-        "tutorialVideoUrl": { "type": "string" },
+        "tutorialVideoUrl": { "type": "string", "description": "Optional YouTube tutorial URL (watch, youtu.be, or shorts)" },
         "isPublished": { "type": "boolean" },
         "status": { "type": "string", "enum": ["disabled", "active", "maintenance"] },
         "draft": { "type": "object" },
@@ -1615,6 +1615,109 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CourseLeaderboardEntry": {
+      "title": "CourseLeaderboardEntry",
+      "description": "Public-safe per-course leaderboard summary entry for a student (zero PII, zero per-quiz arrays)",
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Course Library ID scoping this independent leaderboard"
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Student Firebase Auth UID"
+        },
+        "studentName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Student display name"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Student avatar URL"
+        },
+        "accountNumber": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Nexora student account ID"
+        },
+        "totalPoints": {
+          "type": "integer",
+          "description": "Total accumulated leaderboard points (1 per unique correct answer in this course)"
+        },
+        "completedQuizCount": {
+          "type": "integer",
+          "description": "Number of finalized quiz attempts recorded for this student in this course"
+        },
+        "lastAwardedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "ISO timestamp when points were last awarded (tie-breaker)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "ISO timestamp of last summary update"
+        }
+      },
+      "required": [
+        "courseId",
+        "studentId",
+        "studentName",
+        "avatarUrl",
+        "accountNumber",
+        "totalPoints",
+        "completedQuizCount",
+        "lastAwardedAt",
+        "updatedAt"
+      ]
+    },
+    "CourseLeaderboardAward": {
+      "title": "CourseLeaderboardAward",
+      "description": "Private owner/admin-only deduplication record tracking credited question IDs and processed attempt IDs per student per course",
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Course Library ID"
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Student Firebase Auth UID"
+        },
+        "totalPoints": {
+          "type": "integer",
+          "description": "Authoritative total points synced atomically with the public leaderboard summary"
+        },
+        "awardedQuestionIds": {
+          "type": "array",
+          "description": "Bounded list of unique question IDs already credited in this course"
+        },
+        "processedAttemptIds": {
+          "type": "array",
+          "description": "Bounded list of processed attempt IDs preventing duplicate submissions"
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "ISO timestamp of last update"
+        }
+      },
+      "required": [
+        "courseId",
+        "studentId",
+        "totalPoints",
+        "awardedQuestionIds",
+        "processedAttemptIds",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1886,6 +1989,18 @@
         "$ref": "EbookReadingSession"
       },
       "description": "Per-student E-Book reading sessions for analytics"
+    },
+    "/courseLeaderboards/{courseId}/entries/{studentId}": {
+      "schema": {
+        "$ref": "CourseLeaderboardEntry"
+      },
+      "description": "Independent course-wise leaderboard summary documents ordered by totalPoints descending"
+    },
+    "/courseLeaderboardAwards/{courseId}/students/{studentId}": {
+      "schema": {
+        "$ref": "CourseLeaderboardAward"
+      },
+      "description": "Owner/admin-only deduplication records preventing duplicate leaderboard points per question and attempt"
     }
   }
 }

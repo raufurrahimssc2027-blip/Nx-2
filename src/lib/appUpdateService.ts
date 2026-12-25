@@ -19,6 +19,7 @@ import {
   EXPECTED_NEXORA_PACKAGE,
   shouldShowUpdatePopup,
 } from './apkManifestParser';
+import { extractYouTubeVideoId, normalizeYouTubeUrls } from './youtubeLiveUtils';
 import type {
   ApkDownloadProgress,
   AppUpdateCheckResponse,
@@ -55,11 +56,35 @@ interface NexoraAppUpdatePluginInterface {
 const NexoraAppUpdate = registerPlugin<NexoraAppUpdatePluginInterface>('NexoraAppUpdate');
 
 const SESSION_DISMISS_PREFIX = 'nexora_optional_update_dismissed_v_';
+const APP_UPDATE_CACHE_KEY = 'nexora_app_update_cache_v1';
+const APP_UPDATE_QUOTA_BACKOFF_KEY = 'nexora_app_update_quota_backoff_until';
 const APP_UPDATE_COLLECTION = 'settings';
 const APP_UPDATE_DOC_ID = 'appUpdate';
-const DEFAULT_UPDATE_TITLE = 'New Update Available';
-const DEFAULT_UPDATE_MESSAGE =
-  'Nexora-এর নতুন ভার্সন এসেছে। নতুন ফিচার ও উন্নত অভিজ্ঞতা পেতে এখনই আপডেট করুন।';
+
+/**
+ * Configurable cache TTL (ms) for online Android cold launches.
+ * - Default 0: 1 server read per cold Android launch (so 1,000 launches ≈ 1,000 reads),
+ *   ensuring newly published Force Updates take effect on the very next app launch.
+ * - Trade-off: Increasing this value (e.g. 6 * 60 * 60 * 1000) reduces Spark Free reads
+ *   further, but delays newly published updates until the TTL expires.
+ */
+export const APP_UPDATE_CACHE_TTL_MS = 0;
+
+/**
+ * Offline Policy:
+ * If the server is unreachable or quota-exhausted, a previously verified Force Update
+ * stored locally stays enforced only for up to 7 days from its last verified server fetch.
+ * Older caches or non-forced updates always allow normal app usage so a failed request
+ * can never cause an indefinite accidental lockout.
+ */
+export const APP_UPDATE_OFFLINE_FORCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Backoff window after Firestore 429 / resource-exhausted to prevent retry loops. */
+export const APP_UPDATE_QUOTA_BACKOFF_MS = 30 * 60 * 1000;
+
+export const DEFAULT_UPDATE_TITLE = 'নতুন আপডেট এসেছে!';
+export const DEFAULT_UPDATE_MESSAGE =
+  'Nexora-এর নতুন ভার্সন প্রকাশিত হয়েছে। সর্বশেষ ফিচার ও উন্নত অভিজ্ঞতা পেতে অ্যাপটি আপডেট করুন।';
 
 enum OperationType {
   CREATE = 'create',
@@ -202,6 +227,88 @@ export function validateGoogleDriveUrlClient(rawUrl: string): {
   }
 }
 
+const ALLOWED_YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'youtu.be',
+  'www.youtu.be',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+]);
+
+export function validateYouTubeTutorialUrl(rawUrl?: string | null): {
+  valid: boolean;
+  isEmpty: boolean;
+  videoId: string | null;
+  watchUrl: string;
+  embedUrl: string;
+  error?: string;
+} {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    return { valid: true, isEmpty: true, videoId: null, watchUrl: '', embedUrl: '' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      valid: false,
+      isEmpty: false,
+      videoId: null,
+      watchUrl: '',
+      embedUrl: '',
+      error: 'সঠিক YouTube URL দিন (যেমন: https://youtu.be/... বা youtube.com/watch?v=... বা /shorts/...)।',
+    };
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      valid: false,
+      isEmpty: false,
+      videoId: null,
+      watchUrl: '',
+      embedUrl: '',
+      error: 'নিরাপদ HTTPS YouTube লিংক ব্যবহার করুন।',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_YOUTUBE_HOSTS.has(host)) {
+    return {
+      valid: false,
+      isEmpty: false,
+      videoId: null,
+      watchUrl: '',
+      embedUrl: '',
+      error: 'শুধুমাত্র অফিশিয়াল YouTube (youtube.com, youtu.be, shorts) লিংক অনুমোদিত।',
+    };
+  }
+
+  const videoId = extractYouTubeVideoId(trimmed);
+  if (!videoId) {
+    return {
+      valid: false,
+      isEmpty: false,
+      videoId: null,
+      watchUrl: '',
+      embedUrl: '',
+      error: 'YouTube লিংক থেকে Video ID শনাক্ত করা যায়নি।',
+    };
+  }
+
+  const normalized = normalizeYouTubeUrls(videoId);
+  return {
+    valid: true,
+    isEmpty: false,
+    videoId,
+    watchUrl: normalized.watchUrl,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0&playsinline=1&modestbranding=1`,
+  };
+}
+
 export function formatApkSize(bytes?: number | null): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return 'Unknown';
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
@@ -209,13 +316,20 @@ export function formatApkSize(bytes?: number | null): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-export async function getInstalledAndroidVersion(): Promise<InstalledAndroidVersion> {
-  if (cachedInstalledVersion) return cachedInstalledVersion;
+/**
+ * Authoritative runtime platform guard for the Nexora Android APK Update System.
+ * Strictly requires native Capacitor Android (no user-agent, viewport, touch, or URL heuristics).
+ */
+export function isNativeAndroidApk(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
 
-  const isNativeAndroid =
-    Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+export async function getInstalledAndroidVersion(options?: {
+  forceRefresh?: boolean;
+}): Promise<InstalledAndroidVersion> {
+  if (cachedInstalledVersion && !options?.forceRefresh) return cachedInstalledVersion;
 
-  if (!isNativeAndroid) {
+  if (!isNativeAndroidApk()) {
     cachedInstalledVersion = {
       isNativeAndroid: false,
       packageName: EXPECTED_NEXORA_PACKAGE,
@@ -317,6 +431,7 @@ function sanitizeFields(raw: any): AppUpdateConfigFields {
   const versionNameRaw = raw.latestVersionName ?? raw.versionName;
   const apkUrlRaw = raw.apkDriveUrl ?? raw.apkUrl;
   const msgRaw = raw.updateDescription ?? raw.updateMessage;
+  const tutorialRaw = raw.tutorialVideoUrl ?? raw.tutorialYoutubeUrl;
 
   return {
     latestVersionName:
@@ -326,7 +441,7 @@ function sanitizeFields(raw: any): AppUpdateConfigFields {
     latestVersionCode,
     minSupportedVersionCode: Math.min(minSupportedVersionCode, latestVersionCode),
     apkDriveUrl: typeof apkUrlRaw === 'string' ? apkUrlRaw.trim().slice(0, 512) : '',
-    tutorialVideoUrl: typeof raw.tutorialVideoUrl === 'string' ? raw.tutorialVideoUrl.trim().slice(0, 512) : '',
+    tutorialVideoUrl: typeof tutorialRaw === 'string' ? tutorialRaw.trim().slice(0, 512) : '',
     updateTitle:
       typeof raw.updateTitle === 'string' && raw.updateTitle.trim()
         ? raw.updateTitle.trim().slice(0, 160)
@@ -362,12 +477,16 @@ export function normalizeAppUpdateDocument(raw: any): StoredAppUpdateDocument {
     return {
       versionCode: empty.latestVersionCode,
       versionName: empty.latestVersionName,
+      latestVersionCode: empty.latestVersionCode,
+      latestVersionName: empty.latestVersionName,
       packageName: EXPECTED_NEXORA_PACKAGE,
       apkUrl: '',
       updateTitle: empty.updateTitle,
       updateMessage: empty.updateDescription,
       changelog: '',
       enabled: false,
+      forceUpdate: false,
+      tutorialYoutubeUrl: '',
       draft: empty,
       published: null,
       isPublished: false,
@@ -380,9 +499,42 @@ export function normalizeAppUpdateDocument(raw: any): StoredAppUpdateDocument {
   }
 
   const hasFlatMeta =
-    typeof raw.versionCode === 'number' && typeof raw.versionName === 'string';
-  const publishedSource = raw.published || (hasFlatMeta ? raw : null);
-  const draftSource = raw.draft || (hasFlatMeta ? raw : publishedSource);
+    (typeof raw.versionCode === 'number' || typeof raw.latestVersionCode === 'number') &&
+    (typeof raw.versionName === 'string' || typeof raw.latestVersionName === 'string');
+  const publishedSourceRaw = raw.published || (hasFlatMeta ? raw : null);
+  const draftSourceRaw = raw.draft || (hasFlatMeta ? raw : publishedSourceRaw);
+
+  // Merge top-level aliases so newer or legacy documents are read seamlessly
+  const publishedSource = publishedSourceRaw
+    ? {
+        ...publishedSourceRaw,
+        tutorialVideoUrl:
+          publishedSourceRaw.tutorialVideoUrl ??
+          publishedSourceRaw.tutorialYoutubeUrl ??
+          raw.tutorialVideoUrl ??
+          raw.tutorialYoutubeUrl ??
+          '',
+        forceUpdate:
+          typeof publishedSourceRaw.forceUpdate === 'boolean'
+            ? publishedSourceRaw.forceUpdate
+            : Boolean(raw.forceUpdate),
+      }
+    : null;
+  const draftSource = draftSourceRaw
+    ? {
+        ...draftSourceRaw,
+        tutorialVideoUrl:
+          draftSourceRaw.tutorialVideoUrl ??
+          draftSourceRaw.tutorialYoutubeUrl ??
+          raw.tutorialVideoUrl ??
+          raw.tutorialYoutubeUrl ??
+          '',
+        forceUpdate:
+          typeof draftSourceRaw.forceUpdate === 'boolean'
+            ? draftSourceRaw.forceUpdate
+            : Boolean(raw.forceUpdate),
+      }
+    : null;
 
   const draft = sanitizeFields(draftSource);
   const published = publishedSource ? sanitizeFields(publishedSource) : null;
@@ -399,16 +551,24 @@ export function normalizeAppUpdateDocument(raw: any): StoredAppUpdateDocument {
 
   const updatedAt = timestampToIso(raw.updatedAt) || nowZero;
   const publishedAt = timestampToIso(raw.publishedAt);
+  const resolvedCode = published?.latestVersionCode ?? draft.latestVersionCode;
+  const resolvedName = published?.latestVersionName ?? draft.latestVersionName;
+  const resolvedForce = Boolean(published?.forceUpdate ?? draft.forceUpdate);
+  const resolvedTutorial = published?.tutorialVideoUrl ?? draft.tutorialVideoUrl ?? '';
 
   return {
-    versionCode: published?.latestVersionCode ?? draft.latestVersionCode,
-    versionName: published?.latestVersionName ?? draft.latestVersionName,
+    versionCode: resolvedCode,
+    versionName: resolvedName,
+    latestVersionCode: resolvedCode,
+    latestVersionName: resolvedName,
     packageName: published?.packageName ?? EXPECTED_NEXORA_PACKAGE,
     apkUrl: published?.apkDriveUrl ?? draft.apkDriveUrl,
     updateTitle: published?.updateTitle ?? draft.updateTitle,
     updateMessage: published?.updateDescription ?? draft.updateDescription,
     changelog: published?.changelog ?? draft.changelog ?? '',
     enabled,
+    forceUpdate: resolvedForce,
+    tutorialYoutubeUrl: resolvedTutorial,
     apkFileName:
       typeof raw.apkFileName === 'string' ? raw.apkFileName : published?.apkFileName,
     apkFileSizeBytes:
@@ -434,6 +594,9 @@ function buildPublicPayload(stored: StoredAppUpdateDocument): PublicAppUpdatePay
   const directDownloadUrl = driveFileId
     ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveFileId)}&export=download&confirm=t`
     : null;
+  const rawTutorial = (pub.tutorialVideoUrl || stored.tutorialYoutubeUrl || '').trim();
+  const validTutorial = validateYouTubeTutorialUrl(rawTutorial);
+  const safeTutorialUrl = !validTutorial.isEmpty && validTutorial.valid ? validTutorial.watchUrl : '';
 
   return {
     versionCode: pub.latestVersionCode,
@@ -444,33 +607,286 @@ function buildPublicPayload(stored: StoredAppUpdateDocument): PublicAppUpdatePay
     latestVersionCode: pub.latestVersionCode,
     minSupportedVersionCode: pub.minSupportedVersionCode,
     apkDriveUrl: pub.apkDriveUrl,
-    tutorialVideoUrl: pub.tutorialVideoUrl || '',
+    tutorialVideoUrl: safeTutorialUrl,
+    tutorialYoutubeUrl: safeTutorialUrl,
     driveFileId,
     directDownloadUrl,
     proxyDownloadUrl: null,
     updateTitle: pub.updateTitle || DEFAULT_UPDATE_TITLE,
     updateDescription: pub.updateDescription || DEFAULT_UPDATE_MESSAGE,
     changelog: pub.changelog || '',
-    forceUpdate: pub.forceUpdate,
-    optionalUpdate: pub.optionalUpdate,
+    forceUpdate: Boolean(pub.forceUpdate),
+    optionalUpdate: !pub.forceUpdate,
     maintenanceMode: pub.maintenanceMode,
     maintenanceMessage: pub.maintenanceMessage,
     publishedAt: stored.publishedAt,
   };
 }
 
+interface CachedAppUpdateRecord {
+  fetchedAt: number;
+  verified: boolean;
+  doc: StoredAppUpdateDocument;
+}
+
+function readLocalUpdateCache(): CachedAppUpdateRecord | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(APP_UPDATE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedAppUpdateRecord;
+    if (
+      !parsed ||
+      typeof parsed.fetchedAt !== 'number' ||
+      parsed.verified !== true ||
+      !parsed.doc
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalUpdateCache(docValue: StoredAppUpdateDocument): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const record: CachedAppUpdateRecord = {
+      fetchedAt: Date.now(),
+      verified: true,
+      doc: docValue,
+    };
+    localStorage.setItem(APP_UPDATE_CACHE_KEY, JSON.stringify(record));
+  } catch {
+    // ignore storage limits
+  }
+}
+
+function readQuotaBackoffUntil(): number {
+  try {
+    if (typeof localStorage === 'undefined') return 0;
+    const val = Number(localStorage.getItem(APP_UPDATE_QUOTA_BACKOFF_KEY));
+    return Number.isFinite(val) ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeQuotaBackoffUntil(timestampMs: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(APP_UPDATE_QUOTA_BACKOFF_KEY, String(timestampMs));
+  } catch {
+    // ignore storage limits
+  }
+}
+
+function evaluateNormalizedUpdate(
+  normalized: StoredAppUpdateDocument,
+  installed: InstalledAndroidVersion,
+  options?: { fromCache?: boolean; forceOnly?: boolean }
+): AppUpdateCheckResponse {
+  const publicPayload = buildPublicPayload(normalized);
+
+  if (!normalized.isPublished || !publicPayload) {
+    return {
+      ok: true,
+      fromCache: options?.fromCache,
+      checkedAt: new Date().toISOString(),
+      platform: 'android',
+      installedVersionCode: installed.versionCode,
+      installedVersionName: installed.versionName,
+      action: 'none',
+      status: 'disabled',
+      isPublished: false,
+      update: null,
+    };
+  }
+
+  if (!options?.forceOnly && normalized.status === 'maintenance' && publicPayload.maintenanceMode) {
+    return {
+      ok: true,
+      fromCache: options?.fromCache,
+      checkedAt: new Date().toISOString(),
+      platform: 'android',
+      installedVersionCode: installed.versionCode,
+      installedVersionName: installed.versionName,
+      action: 'maintenance',
+      status: 'maintenance',
+      isPublished: true,
+      update: publicPayload,
+    };
+  }
+
+  const needsUpdate = shouldShowUpdatePopup({
+    enabled: Boolean(normalized.enabled),
+    publishedVersionCode: publicPayload.latestVersionCode,
+    installedVersionCode: installed.versionCode,
+    packageName: publicPayload.packageName || EXPECTED_NEXORA_PACKAGE,
+    apkUrl: publicPayload.apkUrl || publicPayload.apkDriveUrl,
+  });
+
+  if (!needsUpdate) {
+    return {
+      ok: true,
+      fromCache: options?.fromCache,
+      checkedAt: new Date().toISOString(),
+      platform: 'android',
+      installedVersionCode: installed.versionCode,
+      installedVersionName: installed.versionName,
+      action: 'none',
+      status: normalized.status,
+      isPublished: true,
+      update: publicPayload,
+    };
+  }
+
+  if (options?.forceOnly && !publicPayload.forceUpdate) {
+    return {
+      ok: true,
+      fromCache: true,
+      checkedAt: new Date().toISOString(),
+      platform: 'android',
+      installedVersionCode: installed.versionCode,
+      installedVersionName: installed.versionName,
+      action: 'none',
+      status: normalized.status,
+      isPublished: true,
+      update: publicPayload,
+    };
+  }
+
+  const action: AppUpdateDecisionAction = publicPayload.forceUpdate ? 'mandatory' : 'optional';
+  return {
+    ok: true,
+    fromCache: options?.fromCache,
+    checkedAt: new Date().toISOString(),
+    platform: 'android',
+    installedVersionCode: installed.versionCode,
+    installedVersionName: installed.versionName,
+    action,
+    status: normalized.status,
+    isPublished: true,
+    update: publicPayload,
+  };
+}
+
+function buildOfflineFallbackResponse(
+  installed: InstalledAndroidVersion,
+  errorMsg: string,
+  quotaExceeded = false
+): AppUpdateCheckResponse {
+  const cached = readLocalUpdateCache();
+  if (cached && Date.now() - cached.fetchedAt <= APP_UPDATE_OFFLINE_FORCE_MAX_AGE_MS) {
+    const evalResult = evaluateNormalizedUpdate(cached.doc, installed, {
+      fromCache: true,
+      forceOnly: true,
+    });
+    if (evalResult.action === 'mandatory') {
+      return {
+        ...evalResult,
+        networkError: !quotaExceeded,
+        quotaExceeded,
+        error: errorMsg,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    networkError: !quotaExceeded,
+    quotaExceeded,
+    fromCache: Boolean(cached),
+    platform: 'android',
+    installedVersionCode: installed.versionCode,
+    installedVersionName: installed.versionName,
+    action: 'none',
+    status: 'disabled',
+    isPublished: false,
+    update: null,
+    error: errorMsg,
+  };
+}
+
+/**
+ * Zero-Firestore-read resume check: re-reads only the native Android versionCode
+ * and re-evaluates against the already-fetched in-memory/cached update document.
+ * Calling this on app resume ensures returning after installing a newer APK dismisses
+ * the popup immediately, while returning from the browser without installing keeps it active.
+ */
+export async function recheckInstalledVersionAgainstUpdate(): Promise<AppUpdateCheckResponse | null> {
+  if (!isNativeAndroidApk()) return null;
+
+  const installed = await getInstalledAndroidVersion({ forceRefresh: true });
+  if (!installed.isNativeAndroid) return null;
+
+  const sourceDoc = readLocalUpdateCache()?.doc;
+  const baseUpdate = sessionUpdateCheckResult?.update;
+
+  if (sourceDoc) {
+    const updated = evaluateNormalizedUpdate(sourceDoc, installed, {
+      fromCache: Boolean(sessionUpdateCheckResult?.fromCache),
+    });
+    sessionUpdateCheckResult = updated;
+    return updated;
+  }
+
+  if (baseUpdate && sessionUpdateCheckResult) {
+    const needsUpdate = shouldShowUpdatePopup({
+      enabled: sessionUpdateCheckResult.isPublished,
+      publishedVersionCode: baseUpdate.latestVersionCode,
+      installedVersionCode: installed.versionCode,
+      packageName: baseUpdate.packageName || EXPECTED_NEXORA_PACKAGE,
+      apkUrl: baseUpdate.apkUrl || baseUpdate.apkDriveUrl,
+    });
+    const nextAction: AppUpdateDecisionAction =
+      sessionUpdateCheckResult.action === 'maintenance'
+        ? 'maintenance'
+        : needsUpdate
+        ? baseUpdate.forceUpdate
+          ? 'mandatory'
+          : 'optional'
+        : 'none';
+    const nextRes: AppUpdateCheckResponse = {
+      ...sessionUpdateCheckResult,
+      installedVersionCode: installed.versionCode,
+      installedVersionName: installed.versionName,
+      action: nextAction,
+    };
+    sessionUpdateCheckResult = nextRes;
+    return nextRes;
+  }
+
+  return sessionUpdateCheckResult;
+}
+
 /**
  * Lightweight single-launch Firestore update check for native Android only.
- * Cached in module memory for the session (no onSnapshot, no repeated retry loops,
- * safe offline or on missing document).
+ * - Guaranteed at most 1 server read per launch session (deduplicated promise + in-memory cache).
+ * - Never attaches onSnapshot, never polls, never writes to Firestore.
+ * - Stores last verified response in localStorage; obeys documented 7-day offline Force Update policy.
+ * - Backs off for 30 minutes after HTTP 429 / resource-exhausted to prevent retry loops.
  */
 export async function checkForAppUpdate(options?: {
-  forceEvenOnWeb?: boolean;
   bypassSessionCache?: boolean;
 }): Promise<AppUpdateCheckResponse> {
+  if (!isNativeAndroidApk()) {
+    return {
+      ok: true,
+      platform: 'web',
+      installedVersionCode: 1,
+      installedVersionName: '1.0',
+      action: 'none',
+      status: 'disabled',
+      isPublished: false,
+      update: null,
+    };
+  }
+
   const installed = await getInstalledAndroidVersion();
 
-  if (!installed.isNativeAndroid && !options?.forceEvenOnWeb) {
+  if (!installed.isNativeAndroid) {
     return {
       ok: true,
       platform: 'web',
@@ -492,20 +908,29 @@ export async function checkForAppUpdate(options?: {
     }
   }
 
+  // Optional TTL short-circuit (0 by default so each cold launch reads once)
+  if (!options?.bypassSessionCache && APP_UPDATE_CACHE_TTL_MS > 0) {
+    const cached = readLocalUpdateCache();
+    if (cached && Date.now() - cached.fetchedAt < APP_UPDATE_CACHE_TTL_MS) {
+      const ttlResult = evaluateNormalizedUpdate(cached.doc, installed, { fromCache: true });
+      sessionUpdateCheckResult = ttlResult;
+      return ttlResult;
+    }
+  }
+
   const runSingleCheck = async (): Promise<AppUpdateCheckResponse> => {
+    // Respect quota backoff window — zero retry loops on Spark 429 exhaustion
+    const backoffUntil = readQuotaBackoffUntil();
+    if (backoffUntil > Date.now()) {
+      return buildOfflineFallbackResponse(
+        installed,
+        'Firestore quota cooldown active.',
+        true
+      );
+    }
+
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return {
-        ok: false,
-        networkError: true,
-        platform: 'android',
-        installedVersionCode: installed.versionCode,
-        installedVersionName: installed.versionName,
-        action: 'none',
-        status: 'disabled',
-        isPublished: false,
-        update: null,
-        error: 'Offline',
-      };
+      return buildOfflineFallbackResponse(installed, 'Offline');
     }
 
     try {
@@ -514,96 +939,34 @@ export async function checkForAppUpdate(options?: {
         setTimeout(() => reject(new Error('Update check timed out')), 6000);
       });
 
-      const snap = await Promise.race([getDoc(ref), timeoutPromise]);
+      const snap = await Promise.race([getDocFromServer(ref), timeoutPromise]);
       if (!snap.exists()) {
-        return {
-          ok: true,
-          checkedAt: new Date().toISOString(),
-          platform: 'android',
-          installedVersionCode: installed.versionCode,
-          installedVersionName: installed.versionName,
-          action: 'none',
-          status: 'disabled',
-          isPublished: false,
-          update: null,
-        };
+        const emptyNormalized = normalizeAppUpdateDocument(null);
+        writeLocalUpdateCache(emptyNormalized);
+        return evaluateNormalizedUpdate(emptyNormalized, installed);
       }
 
       const normalized = normalizeAppUpdateDocument(snap.data());
-      const publicPayload = buildPublicPayload(normalized);
-
-      if (!normalized.isPublished || !publicPayload) {
-        return {
-          ok: true,
-          checkedAt: new Date().toISOString(),
-          platform: 'android',
-          installedVersionCode: installed.versionCode,
-          installedVersionName: installed.versionName,
-          action: 'none',
-          status: 'disabled',
-          isPublished: false,
-          update: null,
-        };
-      }
-
-      if (normalized.status === 'maintenance' && publicPayload.maintenanceMode) {
-        return {
-          ok: true,
-          checkedAt: new Date().toISOString(),
-          platform: 'android',
-          installedVersionCode: installed.versionCode,
-          installedVersionName: installed.versionName,
-          action: 'maintenance',
-          status: 'maintenance',
-          isPublished: true,
-          update: publicPayload,
-        };
-      }
-
-      const needsUpdate = shouldShowUpdatePopup({
-        enabled: Boolean(normalized.enabled),
-        publishedVersionCode: publicPayload.latestVersionCode,
-        installedVersionCode: installed.versionCode,
-        packageName: publicPayload.packageName || EXPECTED_NEXORA_PACKAGE,
-        apkUrl: publicPayload.apkUrl || publicPayload.apkDriveUrl,
-      });
-
-      let action: AppUpdateDecisionAction = 'none';
-      if (needsUpdate) {
-        action = publicPayload.forceUpdate && !publicPayload.optionalUpdate ? 'mandatory' : 'optional';
-      }
-
-      return {
-        ok: true,
-        checkedAt: new Date().toISOString(),
-        platform: 'android',
-        installedVersionCode: installed.versionCode,
-        installedVersionName: installed.versionName,
-        action,
-        status: normalized.status,
-        isPublished: true,
-        update: publicPayload,
-      };
+      writeLocalUpdateCache(normalized);
+      writeQuotaBackoffUntil(0);
+      return evaluateNormalizedUpdate(normalized, installed);
     } catch (err: any) {
-      // Never block or crash app startup on transient Firestore / network issues
-      console.warn('[AppUpdate] Skipping update popup due to check issue:', err?.message || err);
-      return {
-        ok: false,
-        networkError: true,
-        platform: 'android',
-        installedVersionCode: installed.versionCode,
-        installedVersionName: installed.versionName,
-        action: 'none',
-        status: 'disabled',
-        isPublished: false,
-        update: null,
-        error: err?.message || 'Unable to verify updates right now.',
-      };
+      const isQuota = isQuotaExceededError(err);
+      if (isQuota) {
+        writeQuotaBackoffUntil(Date.now() + APP_UPDATE_QUOTA_BACKOFF_MS);
+      }
+      console.warn('[AppUpdate] Skipping update fetch:', err?.message || err);
+      return buildOfflineFallbackResponse(
+        installed,
+        err?.message || 'Unable to verify updates right now.',
+        isQuota
+      );
     }
   };
 
   const promise = runSingleCheck().then((res) => {
-    if (res.ok && !options?.bypassSessionCache) {
+    if (!options?.bypassSessionCache) {
+      // Cache BOTH ok and failed responses for this launch session so we never loop/retry
       sessionUpdateCheckResult = res;
     }
     sessionUpdateCheckPromise = null;
@@ -677,6 +1040,38 @@ export async function openExternalUpdateUrl(
 
 // --- DIRECT FIRESTORE ADMIN OPERATIONS ---
 
+async function assertVerifiedAdminSession() {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।');
+  }
+
+  let isVerified = Boolean(user.emailVerified);
+  try {
+    const tokenResult = await user.getIdTokenResult(false);
+    const claims = tokenResult?.claims as Record<string, any> | undefined;
+    isVerified =
+      claims?.email_verified === true ||
+      String(claims?.firebase?.sign_in_provider || '') === 'google.com';
+  } catch {
+    // Fall back to user.emailVerified if token refresh fails transiently
+  }
+
+  if (!isVerified) {
+    throw new Error(
+      `অ্যাডমিন হিসেবে আপডেট Publish করতে ইমেইল ভেরিফাইড হওয়া আবশ্যক (${user.email || user.uid})। ইমেইল ভেরিফাই করুন অথবা Google Sign-In দিয়ে লগইন করুন (permission-denied)।`
+    );
+  }
+
+  return user;
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  const code = typeof (err as any)?.code === 'string' ? (err as any).code.toLowerCase() : '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  return code === 'resource-exhausted' || msg.includes('quota exceeded');
+}
+
 export async function getDirectAdminAppUpdateConfig(): Promise<StoredAppUpdateDocument> {
   const path = `${APP_UPDATE_COLLECTION}/${APP_UPDATE_DOC_ID}`;
   try {
@@ -684,7 +1079,10 @@ export async function getDirectAdminAppUpdateConfig(): Promise<StoredAppUpdateDo
     let snap;
     try {
       snap = await getDocFromServer(ref);
-    } catch {
+    } catch (serverErr) {
+      if (isQuotaExceededError(serverErr)) {
+        throw serverErr;
+      }
       snap = await getDoc(ref);
     }
     return normalizeAppUpdateDocument(snap.exists() ? snap.data() : null);
@@ -707,6 +1105,7 @@ export interface PublishDirectAppUpdateInput {
   updateMessage: string;
   changelog: string;
   enabled: boolean;
+  forceUpdate?: boolean;
   apkFileName?: string;
   apkFileSizeBytes?: number;
   tutorialVideoUrl?: string;
@@ -715,10 +1114,7 @@ export interface PublishDirectAppUpdateInput {
 export async function publishDirectAppUpdate(
   input: PublishDirectAppUpdateInput
 ): Promise<StoredAppUpdateDocument> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।');
-  }
+  const user = await assertVerifiedAdminSession();
 
   if (input.packageName !== EXPECTED_NEXORA_PACKAGE) {
     throw new Error(`শুধুমাত্র ${EXPECTED_NEXORA_PACKAGE} প্যাকেজ অনুমোদিত।`);
@@ -731,8 +1127,13 @@ export async function publishDirectAppUpdate(
   }
 
   const driveCheck = validateGoogleDriveUrlClient(input.apkUrl);
-  if (input.enabled && !driveCheck.valid) {
+  if (!driveCheck.valid) {
     throw new Error(driveCheck.error || 'সঠিক Google Drive APK শেয়ার লিংক দিন।');
+  }
+
+  const tutorialCheck = validateYouTubeTutorialUrl(input.tutorialVideoUrl);
+  if (!tutorialCheck.valid) {
+    throw new Error(tutorialCheck.error || 'সঠিক YouTube টিউটোরিয়াল লিংক দিন।');
   }
 
   const adminIdentity = user.email || user.uid;
@@ -741,7 +1142,8 @@ export async function publishDirectAppUpdate(
   const cleanTitle = (input.updateTitle || DEFAULT_UPDATE_TITLE).trim().slice(0, 160);
   const cleanMessage = (input.updateMessage || DEFAULT_UPDATE_MESSAGE).trim().slice(0, 2000);
   const cleanChangelog = (input.changelog || '').trim().slice(0, 4000);
-  const cleanTutorialUrl = (input.tutorialVideoUrl || '').trim().slice(0, 512);
+  const cleanTutorialUrl = tutorialCheck.isEmpty ? '' : tutorialCheck.watchUrl.slice(0, 512);
+  const isForceUpdate = Boolean(input.forceUpdate);
 
   const snapshotFields: AppUpdateConfigFields = {
     latestVersionName: input.versionName.trim(),
@@ -753,13 +1155,14 @@ export async function publishDirectAppUpdate(
     updateDescription: cleanMessage,
     changelog: cleanChangelog,
     packageName: EXPECTED_NEXORA_PACKAGE,
-    forceUpdate: false,
-    optionalUpdate: true,
+    forceUpdate: isForceUpdate,
+    optionalUpdate: !isForceUpdate,
     maintenanceMode: false,
     maintenanceMessage:
       'সার্ভার ও অ্যাপ উন্নয়নের কাজ চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
   };
 
+  // Strictly matches deployed firestore.rules hasOnly allowlist on settings/appUpdate
   const payload = {
     versionCode: input.versionCode,
     versionName: input.versionName.trim(),
@@ -790,14 +1193,18 @@ export async function publishDirectAppUpdate(
 
   try {
     await setDoc(ref, payload, { merge: false });
-    await confirmFirestoreWrite({ verifyDocRef: ref, requireServerSnapExists: true });
-    const verifiedSnap = await getDocFromServer(ref);
-    sessionUpdateCheckResult = null;
-    return normalizeAppUpdateDocument(
-      verifiedSnap.exists()
+    const verifiedSnap = await confirmFirestoreWrite({
+      verifyDocRef: ref,
+      requireServerSnapExists: true,
+    });
+    const normalizedResult = normalizeAppUpdateDocument(
+      verifiedSnap?.exists()
         ? verifiedSnap.data()
         : { ...payload, updatedAt: nowIso, publishedAt: nowIso }
     );
+    sessionUpdateCheckResult = null;
+    writeLocalUpdateCache(normalizedResult);
+    return normalizedResult;
   } catch (err) {
     logAndThrowFirestoreError(
       err,
@@ -809,10 +1216,7 @@ export async function publishDirectAppUpdate(
 }
 
 export async function disableDirectAppUpdate(): Promise<StoredAppUpdateDocument> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।');
-  }
+  const user = await assertVerifiedAdminSession();
 
   const current = await getDirectAdminAppUpdateConfig();
   const adminIdentity = user.email || user.uid;
@@ -820,18 +1224,28 @@ export async function disableDirectAppUpdate(): Promise<StoredAppUpdateDocument>
   const path = `${APP_UPDATE_COLLECTION}/${APP_UPDATE_DOC_ID}`;
   const ref = doc(db, APP_UPDATE_COLLECTION, APP_UPDATE_DOC_ID);
 
+  const safeVersionCode =
+    Number.isInteger(current.versionCode) && current.versionCode >= 1
+      ? current.versionCode
+      : Math.max(1, Math.floor(pub.latestVersionCode || 1));
+  const safeVersionName = (current.versionName || pub.latestVersionName || '1.0.0').trim().slice(0, 40);
+  const safeUpdateTitle = (current.updateTitle || pub.updateTitle || DEFAULT_UPDATE_TITLE).trim().slice(0, 160);
+
   const payload = {
-    versionCode: current.versionCode ?? pub.latestVersionCode ?? 1,
-    versionName: current.versionName ?? pub.latestVersionName ?? '1.0.0',
+    versionCode: safeVersionCode,
+    versionName: safeVersionName || '1.0.0',
     packageName: EXPECTED_NEXORA_PACKAGE,
-    apkUrl: current.apkUrl ?? pub.apkDriveUrl ?? '',
-    updateTitle: current.updateTitle ?? pub.updateTitle ?? DEFAULT_UPDATE_TITLE,
-    updateMessage: current.updateMessage ?? pub.updateDescription ?? DEFAULT_UPDATE_MESSAGE,
-    changelog: current.changelog ?? pub.changelog ?? '',
+    apkUrl: (current.apkUrl ?? pub.apkDriveUrl ?? '').slice(0, 512),
+    updateTitle: safeUpdateTitle || DEFAULT_UPDATE_TITLE,
+    updateMessage: (current.updateMessage ?? pub.updateDescription ?? DEFAULT_UPDATE_MESSAGE).slice(0, 2000),
+    changelog: (current.changelog ?? pub.changelog ?? '').slice(0, 4000),
     enabled: false,
-    apkFileName: current.apkFileName ?? null,
-    apkFileSizeBytes: current.apkFileSizeBytes ?? null,
-    tutorialVideoUrl: pub.tutorialVideoUrl || null,
+    apkFileName: current.apkFileName ? current.apkFileName.slice(0, 200) : null,
+    apkFileSizeBytes:
+      typeof current.apkFileSizeBytes === 'number' && current.apkFileSizeBytes >= 0
+        ? Math.floor(current.apkFileSizeBytes)
+        : null,
+    tutorialVideoUrl: pub.tutorialVideoUrl ? pub.tutorialVideoUrl.slice(0, 512) : null,
     isPublished: false,
     status: 'disabled' as const,
     draft: current.draft,
@@ -844,10 +1258,12 @@ export async function disableDirectAppUpdate(): Promise<StoredAppUpdateDocument>
 
   try {
     await setDoc(ref, payload, { merge: false });
-    await confirmFirestoreWrite({ verifyDocRef: ref, requireServerSnapExists: true });
-    const verifiedSnap = await getDocFromServer(ref);
+    const verifiedSnap = await confirmFirestoreWrite({
+      verifyDocRef: ref,
+      requireServerSnapExists: true,
+    });
     sessionUpdateCheckResult = null;
-    return normalizeAppUpdateDocument(verifiedSnap.exists() ? verifiedSnap.data() : payload);
+    return normalizeAppUpdateDocument(verifiedSnap?.exists() ? verifiedSnap.data() : payload);
   } catch (err) {
     logAndThrowFirestoreError(
       err,

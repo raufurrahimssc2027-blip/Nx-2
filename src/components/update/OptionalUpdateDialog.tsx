@@ -1,16 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ChevronRight,
   Download,
-  ExternalLink,
+  Play,
   RefreshCw,
-  Sparkles,
   X,
 } from 'lucide-react';
-import { NexoraLogo } from '../branding/NexoraLogo';
 import { useTheme } from '../../context/ThemeContext';
-import { openExternalUpdateUrl } from '../../lib/appUpdateService';
+import {
+  DEFAULT_UPDATE_MESSAGE,
+  DEFAULT_UPDATE_TITLE,
+  isNativeAndroidApk,
+  openExternalUpdateUrl,
+  validateYouTubeTutorialUrl,
+} from '../../lib/appUpdateService';
 import type { PublicAppUpdatePayload } from '../../types/appUpdate';
+import { YouTubeTutorialModal } from './YouTubeTutorialModal';
 
 interface OptionalUpdateDialogProps {
   installedVersionName: string;
@@ -19,10 +26,6 @@ interface OptionalUpdateDialogProps {
   onDismissLater: () => void;
   isPreview?: boolean;
 }
-
-const DEFAULT_HEADING = 'New Update Available';
-const DEFAULT_MESSAGE =
-  'Nexora-এর নতুন ভার্সন এসেছে। নতুন ফিচার ও উন্নত অভিজ্ঞতা পেতে এখনই আপডেট করুন।';
 
 export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
   installedVersionName,
@@ -36,38 +39,60 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
 
   const [isOpeningLink, setIsOpeningLink] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [entered, setEntered] = useState(false);
+
+  const tutorialCheck = useMemo(
+    () => validateYouTubeTutorialUrl(update?.tutorialVideoUrl || update?.tutorialYoutubeUrl || ''),
+    [update?.tutorialVideoUrl, update?.tutorialYoutubeUrl]
+  );
+  const hasValidTutorial = !tutorialCheck.isEmpty && tutorialCheck.valid && Boolean(tutorialCheck.videoId);
 
   useEffect(() => {
-    const originalOverflow = document.body.style.overflow;
-    const originalPosition = document.body.style.position;
-    const originalWidth = document.body.style.width;
+    if (!isPreview && !isNativeAndroidApk()) return;
+    const raf = window.requestAnimationFrame(() => setEntered(true));
+    const html = document.documentElement;
+    const body = document.body;
+    const originalBodyOverflow = body.style.overflow;
+    const originalHtmlOverflow = html.style.overflow;
 
-    document.body.style.overflow = 'hidden';
-    document.body.style.position = 'fixed';
-    document.body.style.width = '100%';
+    html.classList.add('nexora-modal-open');
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
 
     const preventBackgroundTouch = (e: TouchEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && target.closest('[data-update-modal-scroll="true"]')) {
         return;
       }
-      e.preventDefault();
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !tutorialOpen) {
+        onDismissLater();
+      }
     };
 
     window.addEventListener('touchmove', preventBackgroundTouch, { passive: false });
+    window.addEventListener('keydown', handleKeyDown);
 
     return () => {
-      document.body.style.overflow = originalOverflow;
-      document.body.style.position = originalPosition;
-      document.body.style.width = originalWidth;
+      window.cancelAnimationFrame(raf);
+      html.style.overflow = originalHtmlOverflow;
+      body.style.overflow = originalBodyOverflow;
+      html.classList.remove('nexora-modal-open');
       window.removeEventListener('touchmove', preventBackgroundTouch);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [onDismissLater, tutorialOpen]);
 
   const apkUrl = (update?.apkUrl || update?.apkDriveUrl || '').trim();
   const latestVersionName = update?.latestVersionName || update?.versionName || '1.0.0';
-  const heading = (update?.updateTitle || '').trim() || DEFAULT_HEADING;
-  const message = (update?.updateDescription || '').trim() || DEFAULT_MESSAGE;
+  const heading = (update?.updateTitle || '').trim() || DEFAULT_UPDATE_TITLE;
+  const message = (update?.updateDescription || '').trim() || DEFAULT_UPDATE_MESSAGE;
   const changelog = (update?.changelog || '').trim();
 
   const handleDownloadClick = async () => {
@@ -91,179 +116,259 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
     }
   };
 
-  return (
-    <div
-      id="nexora-manual-optional-dialog"
-      className="fixed inset-0 z-[9900] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-hidden overscroll-none"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="optional-update-title"
-    >
+  const modalNode = (
+    <>
       <div
-        data-glow="blue"
-        data-glow-2="violet"
-        data-glow-level={2}
-        className={`relative w-full max-w-md max-h-[90dvh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden animate-fade-in glow-modal ${
-          isDark
-            ? 'bg-[#060A12]/95 border-[#243247] text-[#F8FAFC] shadow-black/60'
-            : 'bg-white/95 border-[#E4E8EF] text-[#172033] shadow-slate-900/15'
-        }`}
+        id="nexora-manual-optional-dialog"
+        data-no-scroll-motion="true"
+        className="fixed inset-0 z-[9900] flex items-center justify-center p-4 overflow-hidden overscroll-none"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="optional-update-title"
       >
-        {/* Subtle Blue & Violet Ambient Glow Layer */}
+        {/* Separate sibling scrim so Android WebView Skia renders the card reliably */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background: isDark
-              ? 'radial-gradient(circle at 20% 0%, rgba(59, 130, 246, 0.22) 0%, rgba(124, 58, 237, 0.14) 38%, rgba(6, 10, 18, 0) 72%)'
-              : 'radial-gradient(circle at 20% 0%, rgba(37, 99, 235, 0.12) 0%, rgba(124, 58, 237, 0.08) 38%, rgba(255, 255, 255, 0) 72%)',
-          }}
+          onClick={onDismissLater}
+          className={`fixed inset-0 bg-slate-950/60 backdrop-blur-[5px] transition-opacity duration-200 motion-reduce:transition-none ${
+            entered ? 'opacity-100' : 'opacity-0'
+          }`}
         />
 
-        {/* Liquid-Glass Inner Container */}
+        {/* Minimal, subtle glass-style update popup card */}
         <div
-          data-update-modal-scroll="true"
-          className="relative z-10 overflow-y-auto p-5 sm:p-6 space-y-4"
+          className={`relative z-10 w-full max-w-[400px] max-h-[88dvh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden transition-all duration-200 ease-out motion-reduce:transition-none motion-reduce:transform-none ${
+            entered ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2.5 scale-[0.98]'
+          } ${
+            isDark
+              ? 'bg-[#0C1424]/96 border-[#2A3B59] text-[#F8FAFC] shadow-black/60'
+              : 'bg-white/96 border-[#D8E1F0] text-[#172033] shadow-slate-900/18'
+          }`}
         >
-          {/* Top Brand Bar + Close */}
-          <div className="flex items-center justify-between gap-3">
-            <NexoraLogo variant="horizontal" size="xs" lightMode={!isDark} showSubtitle={false} />
-            <div className="flex items-center gap-2">
-              {isPreview && (
-                <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25">
-                  Preview
-                </span>
-              )}
+          {/* Delicate blue/lavender ambient top wash (restrained, no heavy gradients) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-28"
+            style={{
+              background: isDark
+                ? 'radial-gradient(ellipse at 50% 0%, rgba(99, 102, 241, 0.16) 0%, rgba(59, 130, 246, 0.08) 45%, rgba(12, 20, 36, 0) 80%)'
+                : 'radial-gradient(ellipse at 50% 0%, rgba(99, 102, 241, 0.10) 0%, rgba(59, 130, 246, 0.06) 45%, rgba(255, 255, 255, 0) 80%)',
+            }}
+          />
+
+          <div
+            data-update-modal-scroll="true"
+            className="relative z-10 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5"
+          >
+            {/* Top row: subtle label + close button */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-600/12 via-indigo-500/12 to-violet-600/15 border border-indigo-500/20 text-blue-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                <Download className="w-5 h-5" />
+              </div>
+
               <button
                 type="button"
                 onClick={onDismissLater}
-                className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                className={`w-9 h-9 -mr-1 -mt-1 rounded-xl flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                   isDark
-                    ? 'hover:bg-[#141E2D] text-[#94A3B8]'
-                    : 'hover:bg-[#F1F5F9] text-[#64748B]'
+                    ? 'hover:bg-[#17233A] text-[#94A3B8] hover:text-[#E2E8F0]'
+                    : 'hover:bg-[#F1F5F9] text-[#64748B] hover:text-[#1E293B]'
                 }`}
                 aria-label="Close update dialog"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-          </div>
 
-          {/* Heading & Message */}
-          <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-600/20 to-violet-600/20 border border-blue-500/30 text-blue-600 dark:text-blue-400 flex items-center justify-center flex-shrink-0 shadow-xs">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div className="min-w-0 flex-1 space-y-1">
-              <h2 id="optional-update-title" className="nx-h2 text-[var(--text-heading)]">
-                {heading}
-              </h2>
+            {/* Heading, message & quiet version metadata */}
+            <div className="space-y-2">
+              <div className="space-y-1.5">
+                <h2
+                  id="optional-update-title"
+                  className="text-xl font-semibold leading-snug tracking-tight text-[var(--text-heading)]"
+                  style={{ textWrap: 'balance' }}
+                >
+                  {heading}
+                </h2>
+                <div
+                  className={`flex flex-wrap items-center gap-2 text-xs tabular-nums ${
+                    isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                  }`}
+                >
+                  <span className="font-mono font-medium text-blue-600 dark:text-indigo-300">
+                    v{latestVersionName}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">
+                    বর্তমান v{installedVersionName}
+                  </span>
+                  {isPreview && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>Preview</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
               <p
-                className={`text-xs sm:text-sm leading-relaxed ${
+                className={`text-sm leading-relaxed ${
                   isDark ? 'text-[#CBD5E1]' : 'text-[#334155]'
                 }`}
               >
                 {message}
               </p>
             </div>
-          </div>
 
-          {/* Current vs Latest Version Box */}
-          <div
-            className={`grid grid-cols-2 gap-3 p-3.5 rounded-2xl border backdrop-blur-md ${
-              isDark
-                ? 'bg-[#0F1726]/85 border-[#243247]'
-                : 'bg-[#F6F8FC]/90 border-[#E4E8EF]'
-            }`}
-          >
-            <div className="min-w-0">
-              <span className="text-[11px] font-medium text-[#667085] dark:text-[#94A3B8] block">
-                Current Version
-              </span>
-              <span className="text-sm font-mono font-bold text-[var(--text-primary)] truncate block">
-                v{installedVersionName}
-              </span>
-              <span className="text-[10px] font-mono text-[#667085] dark:text-[#94A3B8]">
-                Build #{installedVersionCode}
-              </span>
-            </div>
+            {/* Optional changelog (clean hairline separator, no nested heavy card) */}
+            {changelog && (
+              <div
+                className={`pt-3.5 border-t space-y-1.5 ${
+                  isDark ? 'border-[#202E47]' : 'border-[#E6ECF5]'
+                }`}
+              >
+                <p
+                  className={`text-xs font-medium ${
+                    isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                  }`}
+                >
+                  নতুন কী থাকছে
+                </p>
+                <p
+                  className={`text-xs leading-relaxed whitespace-pre-line ${
+                    isDark ? 'text-[#CBD5E1]' : 'text-[#334155]'
+                  }`}
+                >
+                  {changelog}
+                </p>
+              </div>
+            )}
 
-            <div className="min-w-0 text-right border-l border-[var(--border-color)] pl-3">
-              <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400 block">
-                Latest Version
-              </span>
-              <span className="text-sm font-mono font-bold text-blue-600 dark:text-blue-400 truncate block">
-                v{latestVersionName}
-              </span>
-              {update.latestVersionCode ? (
-                <span className="text-[10px] font-mono text-blue-600/80 dark:text-blue-400/80">
-                  Build #{update.latestVersionCode}
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          {/* What's New Section */}
-          {changelog && (
-            <div
-              className={`p-3.5 rounded-2xl border space-y-1.5 ${
-                isDark
-                  ? 'bg-[#0F1726]/75 border-[#243247] text-[#CBD5E1]'
-                  : 'bg-[#F8FAFC] border-[#E4E8EF] text-[#334155]'
-              }`}
-            >
-              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
-                What&apos;s New
-              </p>
-              <p className="text-xs leading-relaxed whitespace-pre-line">{changelog}</p>
-            </div>
-          )}
-
-          {/* Friendly External Link Error */}
-          {linkError && (
-            <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-              <span className="leading-relaxed">{linkError}</span>
-            </div>
-          )}
-
-          {/* Action Buttons */}
-          <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={onDismissLater}
-              className={`sm:flex-1 min-h-[46px] px-4 py-2.5 rounded-2xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
-                isDark
-                  ? 'border-[#243247] bg-[#0F1726]/70 text-[#CBD5E1] hover:bg-[#141E2D]'
-                  : 'border-[#E4E8EF] bg-white text-[#475569] hover:bg-[#F6F8FC]'
-              }`}
-            >
-              পরে করব
-            </button>
-
-            {apkUrl ? (
+            {/* Clickable YouTube Tutorial Card (hidden when no valid YouTube URL is set) */}
+            {hasValidTutorial && (
               <button
                 type="button"
-                onClick={handleDownloadClick}
-                disabled={isOpeningLink}
-                className="sm:flex-[1.5] min-h-[46px] px-4 py-2.5 rounded-2xl btn-nexora-primary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all disabled:opacity-70"
+                onClick={() => setTutorialOpen(true)}
+                className={`group w-full min-h-[58px] px-3.5 py-3 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  isDark
+                    ? 'bg-[#121C30] border-[#26354F] hover:bg-[#17243D] hover:border-indigo-400/45'
+                    : 'bg-[#F5F7FC] border-[#DCE4F2] hover:bg-[#EDF1FA] hover:border-indigo-400/45'
+                }`}
               >
-                {isOpeningLink ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                <span>{linkError ? 'আবার চেষ্টা করুন' : 'এখনই ডাউনলোড করুন'}</span>
-                <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 motion-reduce:transform-none ${
+                      isDark
+                        ? 'bg-indigo-500/20 text-indigo-300'
+                        : 'bg-indigo-600/10 text-indigo-600'
+                    }`}
+                  >
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold leading-tight text-[var(--text-heading)] truncate">
+                      কীভাবে আপডেট করবেন?
+                    </p>
+                    <p
+                      className={`text-xs mt-0.5 leading-tight truncate ${
+                        isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                      }`}
+                    >
+                      ভিডিও টিউটোরিয়াল দেখুন
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight
+                  className={`w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transform-none ${
+                    isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                  }`}
+                />
               </button>
-            ) : (
-              <div className="sm:flex-[1.5] p-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-center text-xs font-semibold text-amber-600 dark:text-amber-300">
-                ডাউনলোড লিংক এখনো সেট করা হয়নি
+            )}
+
+            {/* External Link Error */}
+            {linkError && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                  isDark
+                    ? 'bg-rose-500/10 border-rose-500/25 text-rose-300'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="leading-relaxed">{linkError}</span>
               </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="space-y-2.5 pt-1">
+              {apkUrl ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadClick()}
+                  disabled={isOpeningLink}
+                  className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0C1424]"
+                >
+                  {isOpeningLink ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>{linkError ? 'আবার চেষ্টা করুন' : 'আপডেট ডাউনলোড করুন'}</span>
+                </button>
+              ) : (
+                <div
+                  className={`p-3 rounded-xl border text-center text-xs font-medium ${
+                    isDark
+                      ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  ডাউনলোড লিংক এখনো যুক্ত করা হয়নি।
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={onDismissLater}
+                className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  isDark
+                    ? 'text-[#CBD5E1] hover:bg-[#17233A]'
+                    : 'text-[#475569] hover:bg-[#F1F5F9]'
+                }`}
+              >
+                পরে করব
+              </button>
+            </div>
+
+            {isPreview && (
+              <p className="text-center text-[11px] font-mono text-[#64748B] dark:text-[#94A3B8]">
+                Build #{installedVersionCode} → #{update.latestVersionCode}
+              </p>
             )}
           </div>
         </div>
       </div>
-    </div>
+
+      {/* Inline YouTube tutorial player (never loads until clicked) */}
+      {tutorialOpen && hasValidTutorial && tutorialCheck.videoId && (
+        <YouTubeTutorialModal
+          videoId={tutorialCheck.videoId}
+          watchUrl={tutorialCheck.watchUrl}
+          embedUrl={tutorialCheck.embedUrl}
+          title="কীভাবে আপডেট করবেন?"
+          onClose={() => setTutorialOpen(false)}
+        />
+      )}
+    </>
   );
+
+  if (!isPreview && !isNativeAndroidApk()) {
+    return null;
+  }
+
+  if (typeof document === 'undefined') {
+    return modalNode;
+  }
+  return createPortal(modalNode, document.body);
 };

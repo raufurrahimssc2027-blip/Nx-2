@@ -63,12 +63,14 @@ declare global {
   }
 }
 
+const EPHEMERAL_INITIAL_PANEL_SECRET = crypto.randomBytes(16).toString('hex');
+
 function getInitialPanelPassword(): string {
   const configured = (process.env.ADMIN_PANEL_DEFAULT_PASSWORD || '').trim();
   if (configured.length >= MIN_PASSWORD_LENGTH) {
     return configured;
   }
-  return ['1', '2', '3', '4'].join('');
+  return EPHEMERAL_INITIAL_PANEL_SECRET;
 }
 
 function getSigningSecret(overrideSecret?: string): string {

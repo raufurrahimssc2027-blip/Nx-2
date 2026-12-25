@@ -12,6 +12,7 @@ import {
   isVidinfraUrl,
   isHostedPlayerUrl,
 } from '../../lib/mediaUtils';
+import { openSafeExternalUrl } from '../../lib/urlSafety';
 import {
   Play,
   Pause,
@@ -1987,7 +1988,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 id="btn-player-test-source"
                 onClick={(e) => {
                   e.stopPropagation();
-                  window.open(videoUrl, '_blank', 'noopener,noreferrer');
+                  openSafeExternalUrl(videoUrl);
                 }}
                 title={language === 'bn' ? 'ব্রাউজারে খুলুন' : 'Open in new tab'}
                 className="p-1.5 rounded-lg bg-black/40 hover:bg-white/10 text-white/70 hover:text-white transition-colors cursor-pointer text-xs flex items-center gap-1"

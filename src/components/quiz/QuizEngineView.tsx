@@ -1,8 +1,18 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useApp } from '../../context/AppContext';
 import { QuizStartConfig, QuizQuestion, QuizAttempt } from '../../types';
 import { saveQuizAttempt } from '../../lib/quizService';
+import {
+  buildActiveQuizPersistenceKey,
+  buildStableQuestionId,
+  isQuestionLocked,
+  tryLockQuizAnswer,
+} from '../../lib/courseLeaderboardLogic';
+import {
+  awardCourseLeaderboardPointsForAttempt,
+  type AwardLeaderboardResult,
+} from '../../lib/courseLeaderboardService';
 import { AnimatedView } from '../common/AnimatedView';
 import {
   Clock,
@@ -13,19 +23,26 @@ import {
   HelpCircle,
   Send,
   RotateCcw,
-  Sparkles,
   Info,
   X,
-  FileText,
   Check,
   Loader2,
+  Lock,
 } from 'lucide-react';
+
+type AnswerSaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 interface QuizEngineViewProps {
   config: QuizStartConfig;
   allLectureQuestions: QuizQuestion[];
-  onComplete: (attempt: QuizAttempt) => void;
+  onComplete: (attempt: QuizAttempt, leaderboardResult?: AwardLeaderboardResult) => void;
   onCancel: () => void;
+}
+
+function generateStableAttemptId(userId: string): string {
+  const safeUid = (userId || 'student').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'student';
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `attempt_${safeUid}_${Date.now()}_${rand}`;
 }
 
 export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
@@ -38,16 +55,24 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
   const { currentUser, showToast } = useApp();
 
   const isPracticeMode = config.mode === 'practice';
+  const activeUserId = currentUser?.uid || currentUser?.id || 'guest';
 
-  // Storage key for tab-refresh persistence
-  const persistenceKey = config.lectureId
-    ? `nexora_active_quiz_${config.mode || 'exam'}_lec_${config.lectureId}`
-    : `nexora_active_quiz_${config.mode || 'exam'}_chap_${config.chapterId || config.courseId}`;
+  // User-scoped storage key for refresh, Android app close/reopen, and resume persistence
+  const persistenceKey = buildActiveQuizPersistenceKey({
+    userId: activeUserId,
+    mode: config.mode || 'exam',
+    courseId: config.courseId,
+    chapterId: config.chapterId,
+    lectureId: config.lectureId,
+  });
 
-  // 1. Strict Lecture Questions Guard & Random Selection
+  // 1. Strict Question Session State
   const [selectedQuestions, setSelectedQuestions] = useState<QuizQuestion[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number | null>>({});
+  const [lockedQuestionIds, setLockedQuestionIds] = useState<string[]>([]);
+  const [answerSaveStates, setAnswerSaveStates] = useState<Record<string, AnswerSaveState>>({});
+  const [attemptId, setAttemptId] = useState<string>('');
 
   // Timer States
   const totalDurationSeconds = Math.max(60, (config.selectedTimeMinutes || 30) * 60);
@@ -62,21 +87,79 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
   const [completedAttempt, setCompletedAttempt] = useState<QuizAttempt | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
+  // Synchronous guards to block rapid double-taps, duplicate saves, and double-submissions
   const hasAutoSubmitted = useRef<boolean>(false);
+  const hasSubmittedRef = useRef<boolean>(false);
+  const selectedAnswersRef = useRef<Record<string, number | null>>({});
+  const lockedQuestionIdsRef = useRef<string[]>([]);
+  const inFlightSaveQuestionIdsRef = useRef<Set<string>>(new Set());
+  const attemptIdRef = useRef<string>('');
+  const selectedQuestionsRef = useRef<QuizQuestion[]>([]);
+  const startTimeMsRef = useRef<number>(startTimeMs);
+  const endTimeMsRef = useRef<number>(endTimeMs);
 
-  // Initialize Quiz Session (with local storage restoration for refresh protection)
+  selectedAnswersRef.current = selectedAnswers;
+  lockedQuestionIdsRef.current = lockedQuestionIds;
+  attemptIdRef.current = attemptId;
+  selectedQuestionsRef.current = selectedQuestions;
+  startTimeMsRef.current = startTimeMs;
+  endTimeMsRef.current = endTimeMs;
+
+  // Verify persistence write synchronously + readback so failed saves are accurately surfaced
+  const writeSessionSnapshot = useCallback(
+    (payload: {
+      attemptId: string;
+      questions: QuizQuestion[];
+      answers: Record<string, number | null>;
+      lockedIds: string[];
+      index: number;
+      startMs: number;
+      endMs: number;
+    }): boolean => {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) {
+          return false;
+        }
+        const serialized = JSON.stringify({
+          version: 2,
+          userId: activeUserId,
+          attemptId: payload.attemptId,
+          courseId: config.courseId,
+          subjectId: config.subjectId,
+          chapterId: config.chapterId,
+          lectureId: config.lectureId,
+          questions: payload.questions,
+          selectedAnswers: payload.answers,
+          lockedQuestionIds: payload.lockedIds,
+          currentIndex: payload.index,
+          startTimeMs: payload.startMs,
+          endTimeMs: payload.endMs,
+        });
+        window.localStorage.setItem(persistenceKey, serialized);
+        // Lightweight readback verification for critical locked answers
+        const readBack = window.localStorage.getItem(persistenceKey);
+        return typeof readBack === 'string' && readBack.length > 0;
+      } catch (e) {
+        console.warn('[QuizEngine] Error writing active session:', e);
+        return false;
+      }
+    },
+    [activeUserId, config.courseId, config.subjectId, config.chapterId, config.lectureId, persistenceKey]
+  );
+
+  // Initialize Quiz Session (with user-scoped localStorage restoration for refresh / app reopen / resume)
   useEffect(() => {
+    hasAutoSubmitted.current = false;
+    hasSubmittedRef.current = false;
+    inFlightSaveQuestionIdsRef.current.clear();
+
     // Filter questions strictly matching selected chapterId/lectureId & hierarchy
     const strictMatching = allLectureQuestions.filter((q) => {
-      // Must match course if specified
       if (config.courseId && q.courseId && q.courseId.trim() !== config.courseId.trim()) return false;
-      // Must match subject if specified
       if (config.subjectId && q.subjectId && q.subjectId.trim() !== config.subjectId.trim()) return false;
-      // If quiz is lecture-specific, match lectureId
       if (config.lectureId) {
         return q.lectureId?.trim() === config.lectureId.trim();
       }
-      // If quiz is chapter-specific, match chapterId
       if (config.chapterId && q.chapterId) {
         return q.chapterId.trim() === config.chapterId.trim();
       }
@@ -94,28 +177,67 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
       return;
     }
 
-    // Check for persisted active attempt
+    // Check for persisted active attempt belonging to THIS user and scope
     let restored = false;
     try {
-      const saved = localStorage.getItem(persistenceKey);
+      const saved = window.localStorage.getItem(persistenceKey);
       if (saved) {
         const parsed = JSON.parse(saved);
+        const matchUser = !parsed.userId || parsed.userId === activeUserId;
+        const matchCourse = !parsed.courseId || parsed.courseId === config.courseId;
         const matchScope = config.lectureId
           ? parsed.lectureId === config.lectureId
           : parsed.chapterId === config.chapterId;
+
         if (
+          matchUser &&
+          matchCourse &&
           matchScope &&
           Array.isArray(parsed.questions) &&
           parsed.questions.length === config.selectedQuestionCount
         ) {
           const now = Date.now();
-          const end = parsed.endTimeMs || (parsed.startTimeMs + totalDurationSeconds * 1000);
+          const end = parsed.endTimeMs || parsed.startTimeMs + totalDurationSeconds * 1000;
           const remaining = Math.max(0, Math.ceil((end - now) / 1000));
 
           if (remaining > 0) {
+            const restoredAnswers: Record<string, number | null> = parsed.selectedAnswers || {};
+            const restoredLockedSet = new Set<string>(
+              Array.isArray(parsed.lockedQuestionIds) ? parsed.lockedQuestionIds : []
+            );
+            // Guarantee every already-answered question stays locked read-only upon resume
+            Object.entries(restoredAnswers).forEach(([qKey, ans]) => {
+              if (ans !== undefined && ans !== null) {
+                restoredLockedSet.add(qKey);
+              }
+            });
+            const restoredLockedIds = Array.from(restoredLockedSet);
+            const restoredSaveStates: Record<string, AnswerSaveState> = {};
+            restoredLockedIds.forEach((qKey) => {
+              restoredSaveStates[qKey] = 'saved';
+            });
+            const stableAttemptId =
+              typeof parsed.attemptId === 'string' && parsed.attemptId.trim()
+                ? parsed.attemptId.trim()
+                : generateStableAttemptId(activeUserId);
+            const safeIndex = Math.min(
+              Math.max(0, Number.isInteger(parsed.currentIndex) ? parsed.currentIndex : 0),
+              parsed.questions.length - 1
+            );
+
+            selectedQuestionsRef.current = parsed.questions;
+            selectedAnswersRef.current = restoredAnswers;
+            lockedQuestionIdsRef.current = restoredLockedIds;
+            attemptIdRef.current = stableAttemptId;
+            startTimeMsRef.current = parsed.startTimeMs;
+            endTimeMsRef.current = end;
+
             setSelectedQuestions(parsed.questions);
-            setSelectedAnswers(parsed.selectedAnswers || {});
-            setCurrentIndex(parsed.currentIndex || 0);
+            setSelectedAnswers(restoredAnswers);
+            setLockedQuestionIds(restoredLockedIds);
+            setAnswerSaveStates(restoredSaveStates);
+            setAttemptId(stableAttemptId);
+            setCurrentIndex(safeIndex);
             setStartTimeMs(parsed.startTimeMs);
             setEndTimeMs(end);
             setTimeLeftSeconds(remaining);
@@ -138,31 +260,131 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
 
       const now = Date.now();
       const end = now + totalDurationSeconds * 1000;
+      const newAttemptId = generateStableAttemptId(activeUserId);
+
+      selectedQuestionsRef.current = sampled;
+      selectedAnswersRef.current = {};
+      lockedQuestionIdsRef.current = [];
+      attemptIdRef.current = newAttemptId;
+      startTimeMsRef.current = now;
+      endTimeMsRef.current = end;
 
       setSelectedQuestions(sampled);
       setSelectedAnswers({});
+      setLockedQuestionIds([]);
+      setAnswerSaveStates({});
+      setAttemptId(newAttemptId);
       setCurrentIndex(0);
       setStartTimeMs(now);
       setEndTimeMs(end);
       setTimeLeftSeconds(totalDurationSeconds);
 
-      // Persist initial state
-      localStorage.setItem(
-        persistenceKey,
-        JSON.stringify({
-          courseId: config.courseId,
-          subjectId: config.subjectId,
-          chapterId: config.chapterId,
-          lectureId: config.lectureId,
-          questions: sampled,
-          selectedAnswers: {},
-          currentIndex: 0,
-          startTimeMs: now,
-          endTimeMs: end,
-        })
-      );
+      writeSessionSnapshot({
+        attemptId: newAttemptId,
+        questions: sampled,
+        answers: {},
+        lockedIds: [],
+        index: 0,
+        startMs: now,
+        endMs: end,
+      });
     }
-  }, [config.chapterId, config.lectureId, config.selectedQuestionCount]);
+  }, [config.courseId, config.chapterId, config.lectureId, config.selectedQuestionCount, activeUserId, persistenceKey]);
+
+  // Persist current question index quietly on navigation
+  const persistNavigationIndex = (nextIdx: number) => {
+    writeSessionSnapshot({
+      attemptId: attemptIdRef.current,
+      questions: selectedQuestionsRef.current,
+      answers: selectedAnswersRef.current,
+      lockedIds: lockedQuestionIdsRef.current,
+      index: nextIdx,
+      startMs: startTimeMsRef.current,
+      endMs: endTimeMsRef.current,
+    });
+  };
+
+  // Persist a locked answer and update per-question save status (never unlocks on error)
+  const commitLockedAnswerSave = useCallback(
+    (questionKey: string, indexAtSave: number) => {
+      if (inFlightSaveQuestionIdsRef.current.has(questionKey)) return;
+      inFlightSaveQuestionIdsRef.current.add(questionKey);
+
+      setAnswerSaveStates((prev) => ({
+        ...prev,
+        [questionKey]: 'saving',
+      }));
+
+      // Use microtask/frame deferral so the locked highlight & disabled options paint immediately
+      Promise.resolve().then(() => {
+        const ok = writeSessionSnapshot({
+          attemptId: attemptIdRef.current,
+          questions: selectedQuestionsRef.current,
+          answers: selectedAnswersRef.current,
+          lockedIds: lockedQuestionIdsRef.current,
+          index: indexAtSave,
+          startMs: startTimeMsRef.current,
+          endMs: endTimeMsRef.current,
+        });
+
+        inFlightSaveQuestionIdsRef.current.delete(questionKey);
+        setAnswerSaveStates((prev) => ({
+          ...prev,
+          [questionKey]: ok ? 'saved' : 'error',
+        }));
+
+        if (!ok) {
+          showToast(
+            language === 'bn'
+              ? 'উত্তরটি সংরক্ষণ করা যায়নি। আপনার নির্বাচিত উত্তর লক করা আছে — অনুগ্রহ করে "আবার চেষ্টা করুন" চাপুন।'
+              : 'Could not save your answer. Your selection remains locked — please tap Retry.',
+            'error'
+          );
+        }
+      });
+    },
+    [language, showToast, writeSessionSnapshot]
+  );
+
+  // Instant Answer Locking Handler — applies to ALL quiz modes (Practice, Exam, Chapter, Lecture, Course)
+  const handleSelectOption = (optionIndex: number) => {
+    if (completedAttempt || isSubmitting || hasSubmittedRef.current) return;
+    const currentQuestion = selectedQuestions[currentIndex];
+    if (!currentQuestion) return;
+
+    const questionKey = currentQuestion.id;
+    const lockResult = tryLockQuizAnswer({
+      currentAnswers: selectedAnswersRef.current,
+      lockedQuestionIds: lockedQuestionIdsRef.current,
+      questionId: questionKey,
+      optionIndex,
+    });
+
+    // Reject immediately if already locked (protects against rapid multi-taps even before save completes)
+    if (!lockResult.accepted) return;
+
+    // Update synchronous refs first so back-to-back taps in the same tick are blocked immediately
+    selectedAnswersRef.current = lockResult.nextAnswers;
+    lockedQuestionIdsRef.current = lockResult.nextLockedQuestionIds;
+
+    // Update UI immediately: highlight selected option + disable all options for this question
+    setSelectedAnswers(lockResult.nextAnswers);
+    setLockedQuestionIds(lockResult.nextLockedQuestionIds);
+
+    // Save immediately; Next remains disabled until save succeeds
+    commitLockedAnswerSave(questionKey, currentIndex);
+  };
+
+  // Retry saving the ORIGINAL locked selection (never unlocks or replaces the answer)
+  const handleRetrySaveCurrentAnswer = () => {
+    const currentQuestion = selectedQuestions[currentIndex];
+    if (!currentQuestion) return;
+    const questionKey = currentQuestion.id;
+    if (!isQuestionLocked(questionKey, selectedAnswersRef.current, lockedQuestionIdsRef.current)) {
+      return;
+    }
+    commitLockedAnswerSave(questionKey, currentIndex);
+  };
 
   // Timer Interval Effect (Calculates from absolute endTimeMs)
   useEffect(() => {
@@ -176,103 +398,66 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
       if (remaining <= 0 && !hasAutoSubmitted.current) {
         hasAutoSubmitted.current = true;
         clearInterval(timerInterval);
-        handleFinalSubmission(true);
+        void handleFinalSubmission(true);
       }
     }, 1000);
 
     return () => clearInterval(timerInterval);
   }, [endTimeMs, completedAttempt, isSubmitting]);
 
-  // Persist State to LocalStorage on Answer / Navigation
-  const persistSession = (
-    answers: Record<string, number | null>,
-    index: number
-  ) => {
-    try {
-      localStorage.setItem(
-        persistenceKey,
-        JSON.stringify({
-          courseId: config.courseId,
-          subjectId: config.subjectId,
-          chapterId: config.chapterId,
-          lectureId: config.lectureId,
-          questions: selectedQuestions,
-          selectedAnswers: answers,
-          currentIndex: index,
-          startTimeMs,
-          endTimeMs,
-        })
-      );
-    } catch (e) {
-      console.warn('[QuizEngine] Error writing active session:', e);
-    }
-  };
-
-  // Option Select Handler (Practice Mode locks question once answered for instant feedback)
-  const handleSelectOption = (optionIndex: number) => {
-    if (completedAttempt) return;
-    const currentQuestion = selectedQuestions[currentIndex];
-    if (!currentQuestion) return;
-
-    if (
-      isPracticeMode &&
-      selectedAnswers[currentQuestion.id] !== undefined &&
-      selectedAnswers[currentQuestion.id] !== null
-    ) {
-      return;
-    }
-
-    const newAnswers = {
-      ...selectedAnswers,
-      [currentQuestion.id]: optionIndex,
-    };
-    setSelectedAnswers(newAnswers);
-    persistSession(newAnswers, currentIndex);
-  };
-
-  // Skip Handler
+  // Skip Handler (preserves ability to explicitly skip unanswered questions without unlocking locked ones)
   const handleSkipQuestion = () => {
     if (currentIndex < selectedQuestions.length - 1) {
       const nextIdx = currentIndex + 1;
       setCurrentIndex(nextIdx);
-      persistSession(selectedAnswers, nextIdx);
+      persistNavigationIndex(nextIdx);
     } else {
       setIsSubmitModalOpen(true);
     }
   };
 
-  // Next Handler
+  // Next Handler (navigation ONLY; enabled strictly once current question answer is selected & saved)
   const handleNextQuestion = () => {
+    const currentQuestion = selectedQuestions[currentIndex];
+    if (!currentQuestion) return;
+    const qKey = currentQuestion.id;
+    const locked = isQuestionLocked(qKey, selectedAnswersRef.current, lockedQuestionIdsRef.current);
+    const saved = answerSaveStates[qKey] === 'saved';
+    if (!locked || !saved) return;
+
     if (currentIndex < selectedQuestions.length - 1) {
       const nextIdx = currentIndex + 1;
       setCurrentIndex(nextIdx);
-      persistSession(selectedAnswers, nextIdx);
+      persistNavigationIndex(nextIdx);
     } else {
       setIsSubmitModalOpen(true);
     }
   };
 
-  // Previous Handler
+  // Previous Handler (read-only display of previously locked answers)
   const handlePrevQuestion = () => {
     if (currentIndex > 0) {
       const prevIdx = currentIndex - 1;
       setCurrentIndex(prevIdx);
-      persistSession(selectedAnswers, prevIdx);
+      persistNavigationIndex(prevIdx);
     }
   };
 
-  // Final Submission Execution
+  // Final Submission Execution (idempotent using stable attemptId)
   const handleFinalSubmission = async (isAutoSubmit = false) => {
-    if (isSubmitting) return;
+    if (isSubmitting || hasSubmittedRef.current) return;
+    hasSubmittedRef.current = true;
     setIsSubmitting(true);
     setIsSubmitModalOpen(false);
 
-    // Count Answered and Skipped
+    const finalAnswers = { ...selectedAnswersRef.current };
+    const finalQuestions = selectedQuestionsRef.current;
+
     let answeredCount = 0;
     let skippedCount = 0;
 
-    selectedQuestions.forEach((q) => {
-      const ans = selectedAnswers[q.id];
+    finalQuestions.forEach((q) => {
+      const ans = finalAnswers[q.id];
       if (ans !== undefined && ans !== null) {
         answeredCount++;
       } else {
@@ -283,13 +468,15 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
     const now = Date.now();
     const timeTakenSeconds = Math.min(
       totalDurationSeconds,
-      Math.max(1, Math.floor((now - startTimeMs) / 1000))
+      Math.max(1, Math.floor((now - startTimeMsRef.current) / 1000))
     );
 
+    const stableAttemptId = attemptIdRef.current || generateStableAttemptId(activeUserId);
+
     const attempt: QuizAttempt = {
-      id: `attempt_${now}_${Math.random().toString(36).substr(2, 6)}`,
-      attemptId: `attempt_${now}`,
-      studentId: currentUser?.id || 'anonymous_student',
+      id: stableAttemptId,
+      attemptId: stableAttemptId,
+      studentId: currentUser?.uid || currentUser?.id || 'anonymous_student',
       studentName: currentUser?.name || 'Student',
       studentEmail: currentUser?.email || '',
       courseId: config.courseId,
@@ -300,25 +487,33 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
       subjectTitle: config.subjectTitle,
       chapterTitle: config.chapterTitle || null,
       lectureTitle: config.lectureTitle,
-      questionIds: selectedQuestions.map((q) => q.id),
-      selectedAnswers,
-      questions: selectedQuestions,
+      questionIds: finalQuestions.map((q) => buildStableQuestionId(q) || q.id),
+      selectedAnswers: finalAnswers,
+      questions: finalQuestions,
       answeredCount,
       skippedCount,
-      startedAt: new Date(startTimeMs).toISOString(),
+      startedAt: new Date(startTimeMsRef.current).toISOString(),
       submittedAt: new Date(now).toISOString(),
       timeLimitSeconds: totalDurationSeconds,
       timeTakenSeconds,
       status: isAutoSubmit ? 'auto_submitted' : 'completed',
     };
 
-    // Save Attempt via quizService (Firestore + fallback)
+    // Save Attempt via quizService (preserves existing quizAttempts collection untouched)
     await saveQuizAttempt(attempt);
 
-    // Clear active session persistence
+    // Update Course-wise Leaderboard atomically & idempotently (non-blocking for result screen)
+    const leaderboardResult = await awardCourseLeaderboardPointsForAttempt({
+      attempt,
+      user: currentUser,
+    });
+
+    // Clear active session persistence ONLY after attempt submission completes
     try {
-      localStorage.removeItem(persistenceKey);
-    } catch (e) {}
+      window.localStorage.removeItem(persistenceKey);
+    } catch {
+      // Ignore cleanup errors
+    }
 
     setIsSubmitting(false);
 
@@ -327,6 +522,13 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
         language === 'bn' ? 'সময় শেষ! কুইজ অটোমেটিক সাবমিট হয়েছে।' : 'Time up! Quiz auto-submitted.',
         'info'
       );
+    } else if (leaderboardResult.success && leaderboardResult.awardedPoints > 0) {
+      showToast(
+        language === 'bn'
+          ? `কুইজ সাবমিট হয়েছে! +${leaderboardResult.awardedPoints} লিডারবোর্ড পয়েন্ট যুক্ত হয়েছে।`
+          : `Quiz submitted! +${leaderboardResult.awardedPoints} leaderboard pts awarded.`,
+        'success'
+      );
     } else {
       showToast(
         language === 'bn' ? 'কুইজ সফলভাবে সাবমিট হয়েছে!' : 'Quiz submitted successfully!',
@@ -334,8 +536,7 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
       );
     }
 
-    // Immediately trigger onComplete to navigate to QuizResultView
-    onComplete(attempt);
+    onComplete(attempt, leaderboardResult);
   };
 
   // Format Time Helper MM:SS
@@ -354,7 +555,15 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
   }
 
   const currentQuestion = selectedQuestions[currentIndex];
-  const currentAnswer = selectedAnswers[currentQuestion.id] ?? null;
+  const currentQuestionKey = currentQuestion.id;
+  const currentAnswer = selectedAnswers[currentQuestionKey] ?? null;
+  const isCurrentLocked = isQuestionLocked(currentQuestionKey, selectedAnswers, lockedQuestionIds);
+  const currentSaveState: AnswerSaveState =
+    answerSaveStates[currentQuestionKey] || (isCurrentLocked ? 'saved' : 'idle');
+  const isCurrentAnswerSaved = isCurrentLocked && currentSaveState === 'saved';
+  const isCurrentSaving = isCurrentLocked && currentSaveState === 'saving';
+  const isCurrentSaveError = isCurrentLocked && currentSaveState === 'error';
+
   const answeredTotalCount = Object.values(selectedAnswers).filter(
     (a) => a !== null && a !== undefined
   ).length;
@@ -367,7 +576,6 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
       {/* HEADER BAR: TITLE, TIMER & CANCEL */}
       <AnimatedView>
       <div className="p-3.5 sm:p-4 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] shadow-sm space-y-3 relative overflow-hidden card-ambient-glow">
-        {/* Accent Top Bar */}
         <div
           className={`absolute top-0 left-0 right-0 h-1.5 transition-colors ${
             isLowTime ? 'bg-yellow-500 animate-pulse' : 'bg-[var(--brand-primary)]'
@@ -375,7 +583,6 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
         />
 
         <div className="flex items-center justify-between gap-2">
-          {/* Lecture Name & Subject */}
           <div className="min-w-0 flex-1">
             <span className="text-[10px] uppercase font-bold text-[var(--brand-primary)] tracking-wider truncate block">
               {config.subjectTitle} {config.chapterTitle ? `› ${config.chapterTitle}` : ''}
@@ -385,7 +592,6 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
             </h3>
           </div>
 
-          {/* TIMER BADGE */}
           <div
             id="quiz-timer-badge"
             className={`px-2.5 sm:px-3 py-1.5 rounded-xl border flex items-center gap-1.5 transition-all flex-shrink-0 font-mono text-xs sm:text-sm font-extrabold ${
@@ -398,7 +604,6 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
             <span>{formatTime(timeLeftSeconds)}</span>
           </div>
 
-          {/* EXIT BUTTON */}
           <button
             id="quiz-exit-btn"
             onClick={() => setIsCancelModalOpen(true)}
@@ -409,7 +614,6 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
           </button>
         </div>
 
-        {/* PROGRESS BAR & QUESTION PALETTE INDICATOR */}
         <div className="space-y-1.5 pt-1">
           <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-primary)]">
             <span>
@@ -425,7 +629,6 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
             </span>
           </div>
 
-          {/* Progress Track */}
           <div className="w-full h-2 rounded-full bg-[var(--surface-secondary)] overflow-visible">
             <div
               data-glow="brand"
@@ -446,7 +649,6 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
         id={`quiz-question-card-${currentIndex}`}
         className="p-5 sm:p-6 rounded-2xl glass-panel border border-[var(--border-color)] shadow-sm space-y-5 card-ambient-glow"
       >
-        {/* Question Number Badge & Question Text */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)] text-xs font-bold border border-[var(--brand-primary)]/20">
@@ -457,11 +659,22 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
               </span>
             </div>
 
-            {(currentQuestion.board || currentQuestion.year) && (
-              <span className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] text-[var(--text-secondary)] text-[11px] font-semibold border border-[var(--border-color)]">
-                {[currentQuestion.board, currentQuestion.year].filter(Boolean).join(' • ')}
-              </span>
-            )}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {isCurrentLocked && (
+                <span
+                  id="quiz-answer-locked-indicator"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)] text-[11px] font-bold border border-[var(--brand-primary)]/25"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>{language === 'bn' ? 'উত্তর লকড' : 'Locked'}</span>
+                </span>
+              )}
+              {(currentQuestion.board || currentQuestion.year) && (
+                <span className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] text-[var(--text-secondary)] text-[11px] font-semibold border border-[var(--border-color)]">
+                  {[currentQuestion.board, currentQuestion.year].filter(Boolean).join(' • ')}
+                </span>
+              )}
+            </div>
           </div>
 
           <h3 className="nx-h3 leading-relaxed">
@@ -469,11 +682,11 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
           </h3>
         </div>
 
-        {/* OPTIONS LIST (A, B, C, D) */}
+        {/* OPTIONS LIST — Locked immediately on first tap in ALL modes */}
         <div className="space-y-2.5">
           {currentQuestion.options.map((optionText, optIdx) => {
             const isSelected = currentAnswer === optIdx;
-            const hasAnsweredPractice = isPracticeMode && currentAnswer !== null;
+            const hasAnsweredPractice = isPracticeMode && isCurrentLocked && currentAnswer !== null;
             const isCorrectOption = optIdx === currentQuestion.correctAnswer;
             const isWrongSelected = hasAnsweredPractice && isSelected && !isCorrectOption;
             const optionLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -504,27 +717,35 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
                   'bg-[var(--surface-primary)] border-[var(--border-color)] text-[var(--text-secondary)] opacity-75';
               }
             } else if (isSelected) {
+              // Exam / non-practice mode: clean Nexora highlight with NO premature correctness reveal
               cardTone =
-                'bg-[var(--brand-soft)] border-[var(--brand-primary)]/75 text-[var(--brand-primary)] adaptive-glow-edge';
+                'bg-[var(--brand-soft)] border-[var(--brand-primary)]/80 text-[var(--brand-primary)] adaptive-glow-edge';
               badgeTone = 'bg-[var(--brand-primary)] text-white shadow-xs';
               radioTone = 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white';
               optionGlow = 'brand';
+            } else if (isCurrentLocked) {
+              // Unselected locked options remain readable and clearly non-interactive
+              cardTone =
+                'bg-[var(--surface-primary)] border-[var(--border-color)] text-[var(--text-secondary)] opacity-70';
             }
 
             return (
               <button
                 key={optIdx}
+                type="button"
                 id={`quiz-option-${currentIndex}-${optIdx}`}
                 onClick={() => handleSelectOption(optIdx)}
-                disabled={hasAnsweredPractice}
+                disabled={isCurrentLocked}
+                aria-pressed={isSelected}
+                aria-disabled={isCurrentLocked}
                 data-glow={optionGlow}
                 data-glow-level={optionGlow ? 2 : undefined}
                 data-glow-selected={optionGlow ? 'true' : undefined}
-                className={`w-full min-h-[48px] p-3.5 sm:p-4 rounded-xl text-left transition-all cursor-pointer border flex items-center justify-between gap-3 disabled:cursor-default ${cardTone}`}
+                className={`w-full min-h-[48px] p-3.5 sm:p-4 rounded-xl text-left transition-all duration-150 cursor-pointer border flex items-center justify-between gap-3 disabled:cursor-not-allowed ${cardTone}`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div
-                    className={`w-8 h-8 rounded-lg text-xs font-bold flex items-center justify-center flex-shrink-0 transition-all ${badgeTone}`}
+                    className={`w-8 h-8 rounded-lg text-xs font-bold flex items-center justify-center flex-shrink-0 transition-all duration-150 ${badgeTone}`}
                   >
                     {letter}
                   </div>
@@ -534,19 +755,57 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
                 </div>
 
                 <div
-                  className={`w-5 h-5 rounded-full border flex items-center justify-center flex-shrink-0 transition-all ${radioTone}`}
+                  className={`w-5 h-5 rounded-full border flex items-center justify-center flex-shrink-0 transition-all duration-150 ${radioTone}`}
                 >
-                  {(isSelected || (hasAnsweredPractice && isCorrectOption)) && (
-                    isWrongSelected ? <X className="w-3.5 h-3.5 stroke-[3]" /> : <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  )}
+                  {(isSelected || (hasAnsweredPractice && isCorrectOption)) &&
+                    (isWrongSelected ? (
+                      <X className="w-3.5 h-3.5 stroke-[3]" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    ))}
                 </div>
               </button>
             );
           })}
         </div>
 
+        {/* INLINE SAVE STATUS / RETRY BANNER (Never unlocks the question on error) */}
+        {isCurrentSaving && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-[var(--brand-soft)]/60 border border-[var(--brand-primary)]/20 text-[var(--brand-primary)] text-xs font-semibold flex items-center gap-2">
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span>
+              {language === 'bn' ? 'আপনার উত্তর সংরক্ষণ করা হচ্ছে...' : 'Saving your locked answer...'}
+            </span>
+          </div>
+        )}
+
+        {isCurrentSaveError && (
+          <div
+            id="quiz-answer-save-retry-banner"
+            className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>
+                {language === 'bn'
+                  ? 'উত্তর সংরক্ষণ ব্যর্থ হয়েছে। নির্বাচিত উত্তর লক করা আছে।'
+                  : 'Answer save failed. Your original selection remains locked.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              id="quiz-answer-retry-btn"
+              onClick={handleRetrySaveCurrentAnswer}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer active:scale-95 transition-all shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{language === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry'}</span>
+            </button>
+          </div>
+        )}
+
         {/* PRACTICE MODE INSTANT ANSWER & EXPLANATION REVEAL */}
-        {isPracticeMode && currentAnswer !== null && (
+        {isPracticeMode && isCurrentLocked && currentAnswer !== null && (
           <div
             className={`p-4 rounded-xl border space-y-1.5 ${
               currentAnswer === currentQuestion.correctAnswer
@@ -584,52 +843,73 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
 
       {/* FOOTER NAVIGATION CONTROLS */}
       <AnimatedView>
-      <div className="p-4 rounded-2xl glass-panel border border-[var(--border-color)] shadow-sm flex items-center justify-between gap-2 card-ambient-glow">
-        {/* Previous Button */}
-        <button
-          id="quiz-prev-btn"
-          disabled={currentIndex === 0}
-          onClick={handlePrevQuestion}
-          className={`py-2.5 px-3.5 sm:px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border ${
-            currentIndex === 0
-              ? 'opacity-40 cursor-not-allowed bg-[var(--surface-secondary)] text-[var(--text-primary)] border-[var(--border-color)]'
-              : 'bg-[var(--surface-primary)] hover:bg-[var(--surface-secondary)] text-[var(--text-primary)] border-[var(--border-color)] active:scale-95'
-          }`}
-        >
-          <ChevronLeft className="w-4 h-4" />
-          <span>{language === 'bn' ? 'আগেরটি' : 'Previous'}</span>
-        </button>
-
-        {/* Skip Button */}
-        <button
-          id="quiz-skip-btn"
-          onClick={handleSkipQuestion}
-          className="py-2.5 px-3.5 sm:px-4 rounded-xl text-xs font-bold text-yellow-600 hover:bg-yellow-500/10 border border-yellow-500/20 transition-all active:scale-95 cursor-pointer flex items-center gap-1"
-        >
-          <span>{language === 'bn' ? 'স্কিপ করুন' : 'Skip'}</span>
-        </button>
-
-        {/* Next or Submit Button */}
-        {currentIndex < selectedQuestions.length - 1 ? (
+      <div className="p-4 rounded-2xl glass-panel border border-[var(--border-color)] shadow-sm space-y-2.5 card-ambient-glow">
+        <div className="flex items-center justify-between gap-2">
+          {/* Previous Button */}
           <button
-            id="quiz-next-btn"
-            onClick={handleNextQuestion}
-            className="py-2.5 px-4 sm:px-5 rounded-xl text-xs font-bold btn-nexora-primary active:scale-95 cursor-pointer flex items-center gap-1.5"
+            type="button"
+            id="quiz-prev-btn"
+            disabled={currentIndex === 0}
+            onClick={handlePrevQuestion}
+            className={`py-2.5 px-3.5 sm:px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border ${
+              currentIndex === 0
+                ? 'opacity-40 cursor-not-allowed bg-[var(--surface-secondary)] text-[var(--text-primary)] border-[var(--border-color)]'
+                : 'bg-[var(--surface-primary)] hover:bg-[var(--surface-secondary)] text-[var(--text-primary)] border-[var(--border-color)] active:scale-95'
+            }`}
           >
-            <span>{language === 'bn' ? 'পরবর্তী' : 'Next'}</span>
-            <ChevronRight className="w-4 h-4" />
+            <ChevronLeft className="w-4 h-4" />
+            <span>{language === 'bn' ? 'আগেরটি' : 'Previous'}</span>
           </button>
-        ) : (
+
+          {/* Skip Button */}
           <button
-            id="quiz-submit-trigger-btn"
-            onClick={() => setIsSubmitModalOpen(true)}
-            data-glow="green"
-            data-glow-level={3}
-            className="py-2.5 px-4 sm:px-5 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-700 text-white transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 glow-control"
+            type="button"
+            id="quiz-skip-btn"
+            disabled={isCurrentSaving}
+            onClick={handleSkipQuestion}
+            className="py-2.5 px-3.5 sm:px-4 rounded-xl text-xs font-bold text-yellow-600 hover:bg-yellow-500/10 border border-yellow-500/20 transition-all active:scale-95 cursor-pointer flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <Send className="w-3.5 h-3.5" />
-            <span>{language === 'bn' ? 'সাবমিট করুন' : 'Submit'}</span>
+            <span>{language === 'bn' ? 'স্কিপ করুন' : 'Skip'}</span>
           </button>
+
+          {/* Next (disabled until answer selected & saved) or Submit Button */}
+          {currentIndex < selectedQuestions.length - 1 ? (
+            <button
+              type="button"
+              id="quiz-next-btn"
+              disabled={!isCurrentAnswerSaved}
+              onClick={handleNextQuestion}
+              className={`py-2.5 px-4 sm:px-5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
+                isCurrentAnswerSaved
+                  ? 'btn-nexora-primary active:scale-95 cursor-pointer'
+                  : 'bg-[var(--surface-secondary)] text-[var(--text-muted)] border border-[var(--border-color)] opacity-55 cursor-not-allowed'
+              }`}
+            >
+              <span>{language === 'bn' ? 'পরবর্তী' : 'Next'}</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              id="quiz-submit-trigger-btn"
+              disabled={isCurrentSaving || isSubmitting}
+              onClick={() => setIsSubmitModalOpen(true)}
+              data-glow="green"
+              data-glow-level={3}
+              className="py-2.5 px-4 sm:px-5 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-700 text-white transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 glow-control disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{language === 'bn' ? 'সাবমিট করুন' : 'Submit'}</span>
+            </button>
+          )}
+        </div>
+
+        {currentIndex < selectedQuestions.length - 1 && !isCurrentLocked && (
+          <p className="text-[11px] text-center text-[var(--text-muted)]">
+            {language === 'bn'
+              ? 'পরবর্তী প্রশ্নে যেতে একটি অপশন নির্বাচন করুন (প্রথম ট্যাপেই উত্তর লক হবে)।'
+              : 'Select an option to unlock Next (your first tap locks the answer).'}
+          </p>
         )}
       </div>
       </AnimatedView>
@@ -672,6 +952,7 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
 
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
+                type="button"
                 onClick={() => setIsSubmitModalOpen(false)}
                 className="py-2.5 rounded-xl border border-[var(--border-color)] text-[var(--text-primary)] font-bold text-xs hover:bg-[var(--surface-secondary)] cursor-pointer"
               >
@@ -679,8 +960,9 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
               </button>
 
               <button
+                type="button"
                 disabled={isSubmitting}
-                onClick={() => handleFinalSubmission(false)}
+                onClick={() => void handleFinalSubmission(false)}
                 className="py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white font-bold text-xs shadow-sm cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-1.5"
               >
                 {isSubmitting ? (
@@ -708,13 +990,14 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
               </h3>
               <p className="text-xs text-[var(--text-primary)] leading-relaxed">
                 {language === 'bn'
-                  ? 'এখনই বের হয়ে গেলে আপনার বর্তমান প্রগ্রেস হারিয়ে যাবে।'
-                  : 'Exiting now will discard your current progress.'}
+                  ? 'আপনার বর্তমান লক করা উত্তরগুলো সংরক্ষিত থাকবে এবং পরে পুনরায় শুরু করলে ফিরে পাবেন।'
+                  : 'Your locked answers are saved so you can resume this attempt later.'}
               </p>
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
+                type="button"
                 onClick={() => setIsCancelModalOpen(false)}
                 className="py-2.5 rounded-xl border border-[var(--border-color)] text-[var(--text-primary)] font-bold text-xs hover:bg-[var(--surface-secondary)] cursor-pointer"
               >
@@ -722,10 +1005,8 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
               </button>
 
               <button
+                type="button"
                 onClick={() => {
-                  try {
-                    localStorage.removeItem(persistenceKey);
-                  } catch (e) {}
                   setIsCancelModalOpen(false);
                   onCancel();
                 }}
@@ -738,73 +1019,28 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
         </div>
       )}
 
-      {/* COMPLETED ATTEMPT MODAL (STEP 6 FINISHED, PREPARED FOR STEP 7) */}
+      {/* COMPLETED ATTEMPT MODAL (legacy fallback kept inert) */}
       {isCompletedModalOpen && completedAttempt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-hidden overscroll-none">
           <div data-glow="green" data-glow-level={2} className="w-full max-w-sm rounded-2xl glass-modal p-6 text-center space-y-4 max-h-[90dvh] overflow-y-auto overscroll-contain glow-modal">
             <div className="w-16 h-16 rounded-full bg-green-500/10 text-green-500 mx-auto flex items-center justify-center shadow-inner">
               <CheckCircle2 className="w-9 h-9" />
             </div>
-
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-[var(--text-heading)]">
                 {language === 'bn' ? 'কুইজ সফলভাবে সাবমিট হয়েছে!' : 'Quiz Submitted Successfully!'}
               </h3>
-              <p className="text-xs text-[var(--text-primary)] leading-relaxed">
-                {completedAttempt.status === 'auto_submitted'
-                  ? language === 'bn'
-                    ? 'সময় শেষ হওয়ায় আপনার উত্তরসমূহ স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়েছে।'
-                    : 'Time expired and your responses were auto-saved.'
-                  : language === 'bn'
-                  ? 'আপনার দেওয়া উত্তরসমূহ নিরাপদে সংরক্ষণ করা হয়েছে।'
-                  : 'Your responses have been recorded safely.'}
-              </p>
             </div>
-
-            {/* Attempt Summary Table */}
-            <div className="p-3.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border-color)] space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-[var(--text-primary)]">{language === 'bn' ? 'লেকচার:' : 'Lecture:'}</span>
-                <span className="font-bold text-[var(--text-primary)] truncate max-w-[160px]">
-                  {completedAttempt.lectureTitle}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--text-primary)]">{language === 'bn' ? 'মোট প্রশ্ন:' : 'Total Questions:'}</span>
-                <span className="font-bold text-[var(--text-primary)] font-mono">
-                  {completedAttempt.questionIds.length}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--text-primary)]">{language === 'bn' ? 'উত্তর দেয়া হয়েছে:' : 'Answered:'}</span>
-                <span className="font-bold text-green-600 font-mono">
-                  {completedAttempt.answeredCount}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--text-primary)]">{language === 'bn' ? 'স্কিপ করা হয়েছে:' : 'Skipped:'}</span>
-                <span className="font-bold text-yellow-600 font-mono">
-                  {completedAttempt.skippedCount}
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-[var(--border-color)] pt-1.5">
-                <span className="text-[var(--text-primary)]">{language === 'bn' ? 'সময় লেগেছে:' : 'Time Taken:'}</span>
-                <span className="font-bold text-[var(--brand-primary)] font-mono">
-                  {formatTime(completedAttempt.timeTakenSeconds)}
-                </span>
-              </div>
-            </div>
-
             <div className="p-3 rounded-xl bg-[var(--brand-soft)] border border-[var(--brand-primary)]/20 text-[11px] text-[var(--brand-primary)] font-semibold flex items-center gap-2">
               <Info className="w-4 h-4 flex-shrink-0" />
               <span>
                 {language === 'bn'
-                  ? 'বিস্তারিত রেজাল্ট এবং সঠিক উত্তরসমূহ পরবর্তী STEP 7-এ যুক্ত হবে।'
-                  : 'Detailed results & score review will be available in STEP 7.'}
+                  ? 'আপনার উত্তরসমূহ সংরক্ষণ করা হয়েছে।'
+                  : 'Your responses have been recorded safely.'}
               </span>
             </div>
-
             <button
+              type="button"
               onClick={() => {
                 setIsCompletedModalOpen(false);
                 onComplete(completedAttempt);

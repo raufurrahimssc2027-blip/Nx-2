@@ -223,6 +223,7 @@ interface AdminCourseManagerTabProps {
   onUpdateCourse: (courseId: string, course: Partial<Course>) => Promise<boolean>;
   onDeleteCourse: (courseId: string) => Promise<boolean>;
   onOpenCategoryManagement?: () => void;
+  isSuperAdmin?: boolean;
 }
 
 export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
@@ -231,6 +232,7 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
   onUpdateCourse,
   onDeleteCourse,
   onOpenCategoryManagement,
+  isSuperAdmin = false,
 }) => {
   const { language, t } = useLanguage();
   const { resolvedTheme } = useTheme();
@@ -1025,7 +1027,7 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
         subjectsCount: mergedSubjects.length,
         classesCount: 0,
         slidesCount: 0,
-        enrolledCount: Math.max(0, Number(createCourseForm.enrolledCount) || 0),
+        enrolledCount: isSuperAdmin ? Math.max(0, Number(createCourseForm.enrolledCount) || 0) : 0,
         telegramGroupLink: (createCourseForm.telegramGroupLink || '').trim(),
         telegramChannelLink: (createCourseForm.telegramChannelLink || '').trim(),
         resourceGroupName: createCourseForm.resourceGroupName?.trim() || '',
@@ -1330,7 +1332,9 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
         descriptionBn: editCourseForm.descriptionBn || '',
         shortDescription: editCourseForm.shortDescription || '',
         shortDescriptionBn: editCourseForm.shortDescriptionBn || '',
-        enrolledCount: Math.max(0, Number(editCourseForm.enrolledCount) || 0),
+        enrolledCount: isSuperAdmin
+          ? Math.max(0, Number(editCourseForm.enrolledCount) || 0)
+          : Math.max(0, Number(targetCourse.enrolledCount) || 0),
         telegramGroupLink: (editCourseForm.telegramGroupLink || '').trim(),
         telegramChannelLink: (editCourseForm.telegramChannelLink || '').trim(),
         resourceGroupName: editCourseForm.resourceGroupName?.trim() || '',
@@ -3203,7 +3207,7 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                 (sum, s) => sum + (s.classesCount || s.classes?.length || 0),
                 0
               );
-              const realEnrollment = getCourseRealEnrollmentCount(course.id, course);
+              const realEnrollment = isSuperAdmin ? getCourseRealEnrollmentCount(course.id, course) : 0;
 
               return (
                 <AnimatedView
@@ -3499,43 +3503,39 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                 </div>
               </div>
 
-              {/* Real Enrollment Status Card (Admin Real vs Student 5x) */}
-              <div
-                className="p-4 rounded-2xl border dark:bg-emerald-950/25 dark:border-emerald-800/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs"
-                style={isDark ? undefined : { backgroundColor: '#DCFCE7', borderColor: '#BBF7D0' }}
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className="p-2.5 rounded-xl dark:bg-emerald-900/30 dark:text-emerald-300 shrink-0 flex items-center justify-center"
-                    style={isDark ? undefined : { backgroundColor: '#BBF7D0', color: '#15803D' }}
-                  >
-                    <Users className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className="text-xs sm:text-sm font-bold dark:text-emerald-200 font-mixed"
-                        style={isDark ? undefined : { color: '#15803D' }}
-                      >
-                        প্রকৃত ভর্তি (Real Enrolled):{' '}
-                        <strong
-                          className="font-inter text-base dark:text-emerald-300 font-extrabold"
+              {/* Real Enrollment Status Card (Super Admin Only) */}
+              {isSuperAdmin && (
+                <div
+                  className="p-4 rounded-2xl border dark:bg-emerald-950/25 dark:border-emerald-800/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs"
+                  style={isDark ? undefined : { backgroundColor: '#DCFCE7', borderColor: '#BBF7D0' }}
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="p-2.5 rounded-xl dark:bg-emerald-900/30 dark:text-emerald-300 shrink-0 flex items-center justify-center"
+                      style={isDark ? undefined : { backgroundColor: '#BBF7D0', color: '#15803D' }}
+                    >
+                      <Users className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className="text-xs sm:text-sm font-bold dark:text-emerald-200 font-mixed"
                           style={isDark ? undefined : { color: '#15803D' }}
                         >
-                          {getCourseRealEnrollmentCount(selectedCourse.id, selectedCourse)}
-                        </strong>{' '}
-                        জন শিক্ষার্থী
-                      </span>
-                      <span
-                        className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border dark:bg-emerald-900/40 dark:text-emerald-300 dark:border-emerald-800/50"
-                        style={isDark ? undefined : { backgroundColor: '#BBF7D0', color: '#15803D', borderColor: '#BBF7D0' }}
-                      >
-                        Admin Only View
-                      </span>
+                          প্রকৃত ভর্তি (Real Enrolled):{' '}
+                          <strong
+                            className="font-inter tabular-nums text-base dark:text-emerald-300 font-extrabold"
+                            style={isDark ? undefined : { color: '#15803D' }}
+                          >
+                            {getCourseRealEnrollmentCount(selectedCourse.id, selectedCourse)}
+                          </strong>{' '}
+                          জন শিক্ষার্থী
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Hierarchy: Subjects -> Chapters -> Lectures */}
               <div className="space-y-4">
@@ -3998,44 +3998,46 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                 />
               </div>
 
-              {/* Real Enrolled Count Field with 5x Preview Note */}
-              <div
-                className="p-3 rounded-2xl border dark:bg-emerald-950/20 dark:border-emerald-800/30 space-y-1.5"
-                style={isDark ? undefined : { backgroundColor: '#DCFCE7', borderColor: '#BBF7D0' }}
-              >
-                <div className="flex items-center justify-between">
-                  <label
-                    className="block text-xs font-semibold dark:text-emerald-200 flex items-center gap-1.5 font-mixed"
-                    style={isDark ? undefined : { color: '#15803D' }}
-                  >
-                    <Users
-                      className="w-3.5 h-3.5 dark:text-emerald-400"
-                      style={isDark ? undefined : { color: '#15803D' }}
-                    />
-                    <span>{language === 'bn' ? 'প্রকৃত শিক্ষার্থী ভর্তি সংখ্যা (আসল)' : 'Base Enrolled Count (Real)'}</span>
-                  </label>
-                  <span
-                    className="text-[11px] font-semibold dark:text-emerald-300 font-inter"
-                    style={isDark ? undefined : { color: '#15803D' }}
-                  >
-                    (র‍্যান্ডম ২-৬ গুণ)
-                  </span>
-                </div>
-                <input
-                  id="input-course-enrolled-count"
-                  type="number"
-                  min="0"
-                  value={createCourseForm.enrolledCount}
-                  onChange={(e) => setCreateCourseForm({ ...createCourseForm, enrolledCount: Math.max(0, Number(e.target.value) || 0) })}
-                  className="w-full px-3 py-2 text-xs bg-[var(--surface-input)] text-[var(--text-primary)] border border-[#BBF7D0] dark:border-[var(--border-color)] rounded-xl focus:border-[#15803D] dark:focus:border-emerald-400 focus:outline-hidden font-inter transition-colors"
-                />
-                <p
-                  className="text-[11px] dark:text-emerald-300/70 leading-relaxed font-mixed"
-                  style={isDark ? undefined : { color: '#15803D' }}
+              {/* Real Enrolled Count Field (Super Admin Only) */}
+              {isSuperAdmin && (
+                <div
+                  className="p-3 rounded-2xl border dark:bg-emerald-950/20 dark:border-emerald-800/30 space-y-1.5"
+                  style={isDark ? undefined : { backgroundColor: '#DCFCE7', borderColor: '#BBF7D0' }}
                 >
-                  * শিক্ষার্থী ও কোর্স কার্ডে প্রতিটি ভর্তির জন্য ২, ৩, ৪, ৫ বা ৬ এর মধ্য থেকে আলাদা আলাদা সংখ্যা র‍্যান্ডমভাবে যোগ হয়ে দৃশ্যমান হবে। অ্যাডমিন প্যানেলে আসল সংখ্যা সংরক্ষিত থাকবে।
-                </p>
-              </div>
+                  <div className="flex items-center justify-between">
+                    <label
+                      className="block text-xs font-semibold dark:text-emerald-200 flex items-center gap-1.5 font-mixed"
+                      style={isDark ? undefined : { color: '#15803D' }}
+                    >
+                      <Users
+                        className="w-3.5 h-3.5 dark:text-emerald-400"
+                        style={isDark ? undefined : { color: '#15803D' }}
+                      />
+                      <span>{language === 'bn' ? 'প্রকৃত শিক্ষার্থী ভর্তি সংখ্যা (আসল)' : 'Base Enrolled Count (Real)'}</span>
+                    </label>
+                    <span
+                      className="text-[11px] font-semibold dark:text-emerald-300 font-inter"
+                      style={isDark ? undefined : { color: '#15803D' }}
+                    >
+                      (র‍্যান্ডম ২-৬ গুণ)
+                    </span>
+                  </div>
+                  <input
+                    id="input-course-enrolled-count"
+                    type="number"
+                    min="0"
+                    value={createCourseForm.enrolledCount}
+                    onChange={(e) => setCreateCourseForm({ ...createCourseForm, enrolledCount: Math.max(0, Number(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 text-xs bg-[var(--surface-input)] text-[var(--text-primary)] border border-[#BBF7D0] dark:border-[var(--border-color)] rounded-xl focus:border-[#15803D] dark:focus:border-emerald-400 focus:outline-hidden font-inter transition-colors"
+                  />
+                  <p
+                    className="text-[11px] dark:text-emerald-300/70 leading-relaxed font-mixed"
+                    style={isDark ? undefined : { color: '#15803D' }}
+                  >
+                    * শিক্ষার্থী ও কোর্স কার্ডে প্রতিটি ভর্তির জন্য ২, ৩, ৪, ৫ বা ৬ এর মধ্য থেকে আলাদা আলাদা সংখ্যা র‍্যান্ডমভাবে যোগ হয়ে দৃশ্যমান হবে। অ্যাডমিন প্যানেলে আসল সংখ্যা সংরক্ষিত থাকবে।
+                  </p>
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -4611,44 +4613,46 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                 />
               </div>
 
-              {/* Real Enrolled Count Field with 5x Preview Note */}
-              <div
-                className="p-3 rounded-2xl border dark:bg-emerald-950/20 dark:border-emerald-800/30 space-y-1.5"
-                style={isDark ? undefined : { backgroundColor: '#DCFCE7', borderColor: '#BBF7D0' }}
-              >
-                <div className="flex items-center justify-between">
-                  <label
-                    className="block text-xs font-semibold dark:text-emerald-200 flex items-center gap-1.5 font-mixed"
-                    style={isDark ? undefined : { color: '#15803D' }}
-                  >
-                    <Users
-                      className="w-3.5 h-3.5 dark:text-emerald-400"
-                      style={isDark ? undefined : { color: '#15803D' }}
-                    />
-                    <span>{language === 'bn' ? 'প্রকৃত শিক্ষার্থী ভর্তি সংখ্যা (আসল)' : 'Base Enrolled Count (Real)'}</span>
-                  </label>
-                  <span
-                    className="text-[11px] font-semibold dark:text-emerald-300 font-inter"
-                    style={isDark ? undefined : { color: '#15803D' }}
-                  >
-                    (র‍্যান্ডম ২-৬ গুণ)
-                  </span>
-                </div>
-                <input
-                  id="input-edit-course-enrolled-count"
-                  type="number"
-                  min="0"
-                  value={editCourseForm.enrolledCount}
-                  onChange={(e) => setEditCourseForm({ ...editCourseForm, enrolledCount: Math.max(0, Number(e.target.value) || 0) })}
-                  className="w-full px-3 py-2 text-xs bg-[var(--surface-input)] text-[var(--text-primary)] border border-[#BBF7D0] dark:border-[var(--border-color)] rounded-xl focus:border-[#15803D] dark:focus:border-emerald-400 focus:outline-hidden font-inter transition-colors"
-                />
-                <p
-                  className="text-[11px] dark:text-emerald-300/70 leading-relaxed font-mixed"
-                  style={isDark ? undefined : { color: '#15803D' }}
+              {/* Real Enrolled Count Field (Super Admin Only) */}
+              {isSuperAdmin && (
+                <div
+                  className="p-3 rounded-2xl border dark:bg-emerald-950/20 dark:border-emerald-800/30 space-y-1.5"
+                  style={isDark ? undefined : { backgroundColor: '#DCFCE7', borderColor: '#BBF7D0' }}
                 >
-                  * শিক্ষার্থী ও কোর্স কার্ডে প্রতিটি ভর্তির জন্য ২, ৩, ৪, ৫ বা ৬ এর মধ্য থেকে আলাদা আলাদা সংখ্যা র‍্যান্ডমভাবে যোগ হয়ে দৃশ্যমান হবে। অ্যাডমিন প্যানেলে আসল সংখ্যা সংরক্ষিত থাকবে।
-                </p>
-              </div>
+                  <div className="flex items-center justify-between">
+                    <label
+                      className="block text-xs font-semibold dark:text-emerald-200 flex items-center gap-1.5 font-mixed"
+                      style={isDark ? undefined : { color: '#15803D' }}
+                    >
+                      <Users
+                        className="w-3.5 h-3.5 dark:text-emerald-400"
+                        style={isDark ? undefined : { color: '#15803D' }}
+                      />
+                      <span>{language === 'bn' ? 'প্রকৃত শিক্ষার্থী ভর্তি সংখ্যা (আসল)' : 'Base Enrolled Count (Real)'}</span>
+                    </label>
+                    <span
+                      className="text-[11px] font-semibold dark:text-emerald-300 font-inter"
+                      style={isDark ? undefined : { color: '#15803D' }}
+                    >
+                      (র‍্যান্ডম ২-৬ গুণ)
+                    </span>
+                  </div>
+                  <input
+                    id="input-edit-course-enrolled-count"
+                    type="number"
+                    min="0"
+                    value={editCourseForm.enrolledCount}
+                    onChange={(e) => setEditCourseForm({ ...editCourseForm, enrolledCount: Math.max(0, Number(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 text-xs bg-[var(--surface-input)] text-[var(--text-primary)] border border-[#BBF7D0] dark:border-[var(--border-color)] rounded-xl focus:border-[#15803D] dark:focus:border-emerald-400 focus:outline-hidden font-inter transition-colors"
+                  />
+                  <p
+                    className="text-[11px] dark:text-emerald-300/70 leading-relaxed font-mixed"
+                    style={isDark ? undefined : { color: '#15803D' }}
+                  >
+                    * শিক্ষার্থী ও কোর্স কার্ডে প্রতিটি ভর্তির জন্য ২, ৩, ৪, ৫ বা ৬ এর মধ্য থেকে আলাদা আলাদা সংখ্যা র‍্যান্ডমভাবে যোগ হয়ে দৃশ্যমান হবে। অ্যাডমিন প্যানেলে আসল সংখ্যা সংরক্ষিত থাকবে।
+                  </p>
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">

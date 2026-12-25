@@ -397,6 +397,12 @@ describe('Combo Routes Authorization, Enrollment & Course Preservation', () => {
     // Newly granted courses exist & user enrolledCourseIds has all 3
     assert.equal(store.courseAccess.get('access_student_1_course_chem')?.status, 'active');
     assert.equal(store.courseAccess.get('access_student_1_course_math')?.status, 'active');
+    assert.equal(store.courseAccess.get('access_student_1_course_chem')?.grantedByUid, 'admin_1');
+    assert.equal(store.courseAccess.get('access_student_1_course_chem')?.grantedByEmail, 'admin@nexora.edu');
+    const comboSale = store.sales.get(`sale_combo_req_${enrollRes.json.requestId}`);
+    assert.equal(comboSale?.amountPaid, 1999);
+    assert.equal(comboSale?.grantedByUid, 'admin_1');
+    assert.equal(comboSale?.grantedByEmail, 'admin@nexora.edu');
     assert.deepEqual(store.users.get('student_1')?.enrolledCourseIds, [
       'course_phy',
       'course_chem',

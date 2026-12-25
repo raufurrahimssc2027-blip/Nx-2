@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useApp } from '../../context/AppContext';
 import { Star, Quote } from 'lucide-react';
@@ -70,37 +70,6 @@ export const TestimonialsSection: React.FC = React.memo(() => {
   const [actualStudentCount, setActualStudentCount] = useState<number | null>(null);
   const [reviewsList, setReviewsList] = useState<TestimonialItem[]>(INITIAL_REVIEWS);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [isMarqueePaused, setIsMarqueePaused] = useState<boolean>(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // Pause continuous marquee animation when scrolled offscreen or document is hidden
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    let isInView = true;
-    const sync = () => {
-      setIsMarqueePaused(!isInView || document.hidden);
-    };
-    const observer =
-      typeof IntersectionObserver !== 'undefined'
-        ? new IntersectionObserver(
-            (entries) => {
-              const entry = entries[0];
-              if (entry) {
-                isInView = entry.isIntersecting;
-                sync();
-              }
-            },
-            { rootMargin: '120px 0px' }
-          )
-        : null;
-    observer?.observe(el);
-    document.addEventListener('visibilitychange', sync);
-    return () => {
-      observer?.disconnect();
-      document.removeEventListener('visibilitychange', sync);
-    };
-  }, []);
 
   // 1. Fetch REAL user count (server cached endpoint first -> role-safe getCountFromServer fallback)
   // Always display exactly 2x the real user count.
@@ -255,15 +224,79 @@ export const TestimonialsSection: React.FC = React.memo(() => {
   const formattedStudentCount =
     displayedStudentCount !== null ? displayedStudentCount.toLocaleString('en-US') : null;
 
-  // Duplicate reviews array to create seamless infinite track loop
-  const duplicatedReviews = useMemo(() => [...reviewsList, ...reviewsList], [reviewsList]);
+  // Repeat reviews inside each half so even wide desktop screens stay completely filled with zero blank gaps
+  const halfTrackItems = useMemo(() => {
+    if (reviewsList.length === 0) return [];
+    const repeatsPerHalf = Math.max(2, Math.ceil(10 / reviewsList.length));
+    const expanded: Array<{ item: TestimonialItem; copyIndex: number; itemIndex: number }> = [];
+    for (let copyIndex = 0; copyIndex < repeatsPerHalf; copyIndex += 1) {
+      reviewsList.forEach((item, itemIndex) => {
+        expanded.push({ item, copyIndex, itemIndex });
+      });
+    }
+    return expanded;
+  }, [reviewsList]);
+
+  const marqueeDurationSec = Math.max(42, Math.round(halfTrackItems.length * 7));
+
+  const renderReviewCard = (
+    entry: { item: TestimonialItem; copyIndex: number; itemIndex: number },
+    isPrimaryHalf: boolean
+  ) => {
+    const rev = entry.item;
+    const isClone = !isPrimaryHalf || entry.copyIndex > 0;
+    const isExpanded = expandedId === rev.id;
+    const cardKey = `${isPrimaryHalf ? 'a' : 'b'}_${entry.copyIndex}_${rev.id}_${entry.itemIndex}`;
+
+    return (
+      <div
+        key={cardKey}
+        aria-hidden={isClone || undefined}
+        className="w-[280px] sm:w-[320px] shrink-0 p-5 rounded-3xl glass-panel border border-[var(--border-color)] flex flex-col justify-between space-y-3 shadow-sm transition-colors hover:border-[var(--brand-primary)]/40"
+      >
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-amber-400">
+            <div className="flex items-center gap-0.5">
+              {[...Array(rev.rating)].map((_, i) => (
+                <Star key={i} className="w-3.5 h-3.5 fill-current text-amber-400 dark:text-amber-300" />
+              ))}
+            </div>
+            <Quote className="w-4 h-4 text-[var(--text-muted)] opacity-40" />
+          </div>
+
+          <p className={`nx-body text-[var(--text-secondary)] ${isExpanded ? '' : 'line-clamp-4'}`}>
+            "{rev.content}"
+          </p>
+
+          <button
+            type="button"
+            tabIndex={isClone ? -1 : undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpandedId((prev) => (prev === rev.id ? null : rev.id));
+            }}
+            className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline cursor-pointer"
+          >
+            {isExpanded ? (language === 'bn' ? 'সংক্ষেপ করুন' : 'Show less') : (language === 'bn' ? 'আরও পড়ুন' : 'Read more')}
+          </button>
+        </div>
+
+        <div className="pt-2 border-t border-[var(--border-color)] flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-2xl bg-[var(--brand-soft)] text-[var(--brand-primary)] font-bold text-xs flex items-center justify-center shrink-0 border border-[var(--brand-primary)]/20 font-inter">
+            {rev.name ? rev.name[0] : 'S'}
+          </div>
+          <div className="min-w-0">
+            <h5 className="text-xs font-bold text-[var(--text-heading)] truncate">{rev.name}</h5>
+            <span className="text-[10px] text-[var(--text-muted)] truncate block">{rev.batch}</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   return (
-    <div
-      ref={containerRef}
-      className={`space-y-4 pt-2 overflow-hidden nexora-marquee-container${isMarqueePaused ? ' nexora-marquee-paused' : ''}`}
-    >
-      {/* Heading matching reference video */}
+    <div className="space-y-4 pt-2 nexora-marquee-container">
+      {/* Heading aligned with homepage content column */}
       <div className="px-1 space-y-0.5">
         <h2 className="nx-h2 font-inter">
           {formattedStudentCount ? `${formattedStudentCount} students.` : (language === 'bn' ? 'শিক্ষার্থীদের রিভিউ' : 'Student Reviews.')}
@@ -273,57 +306,18 @@ export const TestimonialsSection: React.FC = React.memo(() => {
         </p>
       </div>
 
-      {/* Continuous Left-to-Right Auto Slider Track */}
-      <div className="w-full overflow-hidden py-2 relative">
-        {/* Soft edge fade masks */}
-        <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[var(--surface-main)] to-transparent z-10 pointer-events-none" />
-        <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[var(--surface-main)] to-transparent z-10 pointer-events-none" />
-
-        <div className="nexora-marquee-track flex gap-4">
-          {duplicatedReviews.map((rev, idx) => {
-            const uniqueKey = `${rev.id}_${idx}`;
-            const isExpanded = expandedId === uniqueKey;
-
-            return (
-              <div
-                key={uniqueKey}
-                className="w-[280px] sm:w-[320px] shrink-0 p-5 rounded-3xl glass-panel border border-[var(--border-color)] flex flex-col justify-between space-y-3 shadow-sm transition-colors hover:border-[var(--brand-primary)]/40"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-amber-400">
-                    <div className="flex items-center gap-0.5">
-                      {[...Array(rev.rating)].map((_, i) => (
-                        <Star key={i} className="w-3.5 h-3.5 fill-current text-amber-400 dark:text-amber-300" />
-                      ))}
-                    </div>
-                    <Quote className="w-4 h-4 text-[var(--text-muted)] opacity-40" />
-                  </div>
-
-                  <p className={`nx-body text-[var(--text-secondary)] ${isExpanded ? '' : 'line-clamp-4'}`}>
-                    "{rev.content}"
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(isExpanded ? null : uniqueKey)}
-                    className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline cursor-pointer"
-                  >
-                    {isExpanded ? (language === 'bn' ? 'সংক্ষেপ করুন' : 'Show less') : (language === 'bn' ? 'আরও পড়ুন' : 'Read more')}
-                  </button>
-                </div>
-
-                <div className="pt-2 border-t border-[var(--border-color)] flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-2xl bg-[var(--brand-soft)] text-[var(--brand-primary)] font-bold text-xs flex items-center justify-center shrink-0 border border-[var(--brand-primary)]/20 font-inter">
-                    {rev.name ? rev.name[0] : 'S'}
-                  </div>
-                  <div className="min-w-0">
-                    <h5 className="text-xs font-bold text-[var(--text-heading)] truncate">{rev.name}</h5>
-                    <span className="text-[10px] text-[var(--text-muted)] truncate block">{rev.batch}</span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+      {/* Full-bleed Seamless Continuous Marquee Track (never pauses on hover, tap, focus, or touch) */}
+      <div className="nexora-marquee-viewport">
+        <div
+          className="nexora-marquee-track"
+          style={{ ['--nexora-marquee-duration' as string]: `${marqueeDurationSec}s` }}
+        >
+          <div className="nexora-marquee-group">
+            {halfTrackItems.map((entry) => renderReviewCard(entry, true))}
+          </div>
+          <div className="nexora-marquee-group" aria-hidden="true">
+            {halfTrackItems.map((entry) => renderReviewCard(entry, false))}
+          </div>
         </div>
       </div>
     </div>

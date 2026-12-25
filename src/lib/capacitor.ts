@@ -51,13 +51,19 @@ let googleAuthInitialized = false;
 export function syncNativeStatusBar(isDark: boolean) {
   if (!Capacitor.isNativePlatform()) return;
   try {
+    StatusBar.setOverlaysWebView({
+      overlay: true,
+    }).catch(() => {});
+
+    StatusBar.setBackgroundColor({
+      color: '#00000000',
+    }).catch(() => {});
+
     StatusBar.setStyle({
       style: isDark ? Style.Dark : Style.Light,
     }).catch(() => {});
 
-    StatusBar.setBackgroundColor({
-      color: isDark ? '#060A12' : '#FFFFFF',
-    }).catch(() => {});
+    (window as any)?.NexoraDeviceInfo?.setSystemBarAppearance?.(Boolean(isDark));
   } catch (e) {
     console.warn('[Capacitor] StatusBar notice:', e);
   }

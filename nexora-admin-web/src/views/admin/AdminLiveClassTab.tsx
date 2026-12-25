@@ -6,6 +6,7 @@ import { doc, deleteDoc } from 'firebase/firestore';
 import { getDirectImageUrl, formatGoogleDriveImageUrl, DEFAULT_COURSE_THUMBNAIL } from '../../lib/mediaUtils';
 import { extractYouTubeVideoId } from '../../lib/youtubeLiveUtils';
 import { buildSafeCourse, buildSafeClassItem } from '../../lib/firestoreUtils';
+import { sendLiveClassNotification } from '../../lib/notificationService';
 import {
   Radio,
   Plus,
@@ -212,6 +213,19 @@ export const AdminLiveClassTab: React.FC<AdminLiveClassTabProps> = ({
         }
 
         setIsModalOpen(false);
+
+        const targetCourse = courses.find((c) => c.id === formState.courseId);
+        void sendLiveClassNotification({
+          courseId: formState.courseId || undefined,
+          courseTitle: targetCourse?.title,
+          courseTitleBn: targetCourse?.titleBn,
+          liveClassId: newLive.id || `live_${Date.now()}`,
+          liveClassTitle: formState.title,
+          liveClassTitleBn: formState.titleBn || formState.title,
+          isNowLive: formState.status === 'live',
+        }).catch((err) => {
+          console.warn('[AdminLiveClassTab] Live class notification notice:', err);
+        });
       }
     } finally {
       setIsSubmitting(false);

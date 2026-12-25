@@ -21,6 +21,10 @@ import {
 import { Chapter, QuizQuestion, QuizStartConfig, QuizAttempt } from '../types';
 import { QuizEngineView } from '../components/quiz/QuizEngineView';
 import { QuizResultView } from '../components/quiz/QuizResultView';
+import {
+  awardCourseLeaderboardPointsForAttempt,
+  type AwardLeaderboardResult,
+} from '../lib/courseLeaderboardService';
 import { pushBackHandler } from '../lib/backHandler';
 import {
   getCachedViewDataSync,
@@ -101,6 +105,9 @@ export const QuizCourseView: React.FC = () => {
   const [preparedQuizConfig, setPreparedQuizConfig] = useState<QuizStartConfig | null>(null);
   const [activeQuizConfig, setActiveQuizConfig] = useState<QuizStartConfig | null>(null);
   const [completedAttempt, setCompletedAttempt] = useState<QuizAttempt | null>(null);
+  const [completedLeaderboardResult, setCompletedLeaderboardResult] =
+    useState<AwardLeaderboardResult | null>(null);
+  const [isRetryingLeaderboardSync, setIsRetryingLeaderboardSync] = useState<boolean>(false);
 
   useEffect(() => {
     const isQuizActiveOrDone = activeQuizConfig !== null || completedAttempt !== null;
@@ -523,9 +530,28 @@ export const QuizCourseView: React.FC = () => {
     return (
       <QuizResultView
         attempt={completedAttempt}
-        onClose={() => setCompletedAttempt(null)}
+        leaderboardResult={completedLeaderboardResult}
+        isRetryingLeaderboardSync={isRetryingLeaderboardSync}
+        onRetryLeaderboardSync={async () => {
+          if (isRetryingLeaderboardSync) return;
+          setIsRetryingLeaderboardSync(true);
+          try {
+            const res = await awardCourseLeaderboardPointsForAttempt({
+              attempt: completedAttempt,
+              user: currentUser,
+            });
+            setCompletedLeaderboardResult(res);
+          } finally {
+            setIsRetryingLeaderboardSync(false);
+          }
+        }}
+        onClose={() => {
+          setCompletedAttempt(null);
+          setCompletedLeaderboardResult(null);
+        }}
         onRetake={() => {
           setCompletedAttempt(null);
+          setCompletedLeaderboardResult(null);
           if (preparedQuizConfig) {
             setActiveQuizConfig(preparedQuizConfig);
           }
@@ -539,8 +565,9 @@ export const QuizCourseView: React.FC = () => {
       <QuizEngineView
         config={activeQuizConfig}
         allLectureQuestions={questions}
-        onComplete={(attempt) => {
+        onComplete={(attempt, leaderboardResult) => {
           setActiveQuizConfig(null);
+          setCompletedLeaderboardResult(leaderboardResult || null);
           setCompletedAttempt(attempt);
         }}
         onCancel={() => {

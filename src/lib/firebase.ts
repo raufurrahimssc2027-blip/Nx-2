@@ -24,6 +24,7 @@ import {
   persistentSingleTabManager,
   type Firestore,
   type DocumentReference,
+  type DocumentSnapshot,
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import {
@@ -140,9 +141,9 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Firestore Database:
-// Force XHR long-polling on browser/WebView runtimes so WebChannel chunked streams
-// never fail with `[code=unavailable]: The operation could not be completed` behind
-// preview proxies, mobile networks, or WebViews.
+// Use experimentalAutoDetectLongPolling so healthy WebChannel streams connect immediately
+// and restrictive proxies/mobile WebViews automatically fall back to long-polling without
+// stalling handshakes for 10+ seconds or desyncing PersistentWriteStream responses.
 const databaseId =
   firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId.trim().length > 0
     ? firebaseConfig.firestoreDatabaseId
@@ -158,7 +159,7 @@ try {
       firestoreDb = initializeFirestore(
         app,
         {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           localCache: persistentLocalCache({ tabManager: persistentSingleTabManager({}) }),
           ignoreUndefinedProperties: true,
         },
@@ -168,7 +169,7 @@ try {
       firestoreDb = initializeFirestore(
         app,
         {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           localCache: memoryLocalCache(),
           ignoreUndefinedProperties: true,
         },
@@ -176,15 +177,39 @@ try {
       );
     }
   } else if (isBrowserRuntime) {
-    firestoreDb = initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
-        ignoreUndefinedProperties: true,
-      },
-      databaseId
-    );
+    try {
+      firestoreDb = initializeFirestore(
+        app,
+        {
+          experimentalAutoDetectLongPolling: true,
+          localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+          ignoreUndefinedProperties: true,
+        },
+        databaseId
+      );
+    } catch {
+      try {
+        firestoreDb = initializeFirestore(
+          app,
+          {
+            experimentalAutoDetectLongPolling: true,
+            localCache: persistentLocalCache({ tabManager: persistentSingleTabManager({}) }),
+            ignoreUndefinedProperties: true,
+          },
+          databaseId
+        );
+      } catch {
+        firestoreDb = initializeFirestore(
+          app,
+          {
+            experimentalAutoDetectLongPolling: true,
+            localCache: memoryLocalCache(),
+            ignoreUndefinedProperties: true,
+          },
+          databaseId
+        );
+      }
+    }
   } else {
     firestoreDb = initializeFirestore(
       app,
@@ -199,6 +224,42 @@ try {
 }
 export const db = firestoreDb;
 
+// Track Firestore network state and serialize transitions so redundant enableNetwork()
+// calls never tear down/restart an already-active PersistentWriteStream (which triggers
+// Firestore SDK internal assertion da08 when pending/cached writes are in flight).
+let isFirestoreNetworkDisabled = false;
+let networkTransitionChain: Promise<void> = Promise.resolve();
+
+function safeDisableFirestoreNetwork(): Promise<void> {
+  networkTransitionChain = networkTransitionChain
+    .then(async () => {
+      if (isFirestoreNetworkDisabled) return;
+      isFirestoreNetworkDisabled = true;
+      try {
+        await disableNetwork(db);
+      } catch {
+        isFirestoreNetworkDisabled = false;
+      }
+    })
+    .catch(() => {});
+  return networkTransitionChain;
+}
+
+function safeEnableFirestoreNetwork(): Promise<void> {
+  networkTransitionChain = networkTransitionChain
+    .then(async () => {
+      if (!isFirestoreNetworkDisabled) return;
+      isFirestoreNetworkDisabled = false;
+      try {
+        await enableNetwork(db);
+      } catch {
+        isFirestoreNetworkDisabled = true;
+      }
+    })
+    .catch(() => {});
+  return networkTransitionChain;
+}
+
 if (isBrowserRuntime) {
   registerFirebaseIsolationDriver({
     pause: async () => {
@@ -212,10 +273,10 @@ if (isBrowserRuntime) {
           setTokenAutoRefreshEnabled(_appCheck, false);
         } catch {}
       }
-      await disableNetwork(db).catch(() => {});
+      await safeDisableFirestoreNetwork();
     },
     resume: async () => {
-      await enableNetwork(db).catch(() => {});
+      await safeEnableFirestoreNetwork();
       if (analytics) {
         try {
           setAnalyticsCollectionEnabled(analytics, true);
@@ -246,8 +307,11 @@ export function formatFirestoreErrorMessage(err: unknown, fallbackBn: string): s
   if (code === 'deadline-exceeded') {
     return 'সার্ভার রেসপন্স সময়সীমা অতিক্রম করেছে (deadline-exceeded): অনুগ্রহ করে পুনরায় চেষ্টা করুন।';
   }
-  if (code === 'invalid-argument' || code === 'resource-exhausted') {
-    return `ডেটা সীমা বা ফরম্যাট ত্রুটি (${code}): ${rawMessage || fallbackBn}`;
+  if (code === 'resource-exhausted' || rawMessage.toLowerCase().includes('quota exceeded')) {
+    return 'Firebase Firestore-এর দৈনিক কোটা শেষ হয়ে গেছে (resource-exhausted / Quota exceeded)। কোটা রিসেট না হওয়া পর্যন্ত (সাধারণত পরের দিন) অথবা Firebase Console-এ Blaze প্ল্যান চালু না করা পর্যন্ত নতুন আপডেট সংরক্ষণ বা পড়া যাবে না।';
+  }
+  if (code === 'invalid-argument') {
+    return `ডেটা ফরম্যাট ত্রুটি (invalid-argument): ${rawMessage || fallbackBn}`;
   }
   if (code) {
     return `[${code}] ${rawMessage || fallbackBn}`;
@@ -263,7 +327,7 @@ export async function confirmFirestoreWrite(options?: {
   timeoutMs?: number;
   verifyDocRef?: DocumentReference;
   requireServerSnapExists?: boolean;
-}): Promise<void> {
+}): Promise<DocumentSnapshot | undefined> {
   const timeoutMs = options?.timeoutMs ?? 15000;
 
   const raceWithTimeout = async <T,>(promise: Promise<T>, label: string): Promise<T> => {
@@ -289,8 +353,8 @@ export async function confirmFirestoreWrite(options?: {
 
   // Ensure Firestore network is active (e.g. if e-book reading isolation paused it)
   // without stalling behind unrelated stale IndexedDB queued writes when verifying a specific doc.
-  await runWithFirebaseNetworkEnabled(async () => {
-    await enableNetwork(db).catch(() => {});
+  return await runWithFirebaseNetworkEnabled(async () => {
+    await safeEnableFirestoreNetwork();
 
     if (options?.verifyDocRef) {
       let serverSnap = await raceWithTimeout(
@@ -312,10 +376,11 @@ export async function confirmFirestoreWrite(options?: {
         (notPersistedErr as any).code = 'aborted';
         throw notPersistedErr;
       }
-      return;
+      return serverSnap;
     }
 
     await raceWithTimeout(waitForPendingWrites(db), 'pending-writes');
+    return undefined;
   });
 }
 
@@ -354,8 +419,8 @@ async function testConnection() {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
     try {
-      await enableNetwork(db).catch(() => {});
       if (isFirebasePausedForReading()) return;
+      await safeEnableFirestoreNetwork();
       await checkServer();
       return;
     } catch (retryError) {
@@ -382,7 +447,7 @@ if (typeof window !== 'undefined') {
   }, 1200);
   window.addEventListener('online', () => {
     if (!isFirebasePausedForReading()) {
-      void enableNetwork(db).catch(() => {});
+      void safeEnableFirestoreNetwork();
       void testConnection();
     }
   });

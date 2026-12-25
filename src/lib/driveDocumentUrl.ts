@@ -4,6 +4,8 @@
  * Reader share the exact same URL resolution logic with zero Firebase dependencies.
  */
 
+import { sanitizeExternalUrl } from './urlSafety';
+
 export type DocumentEmbedServiceType =
   | 'google_slides'
   | 'google_drive'
@@ -139,13 +141,18 @@ export function parseDocumentEmbedUrl(
     }
   }
 
+  const safeFallbackEmbed = sanitizeExternalUrl(fallbackEmbed, {
+    allowDataDocumentOrImage: true,
+  });
+
   const isGoogle =
-    trimmed.includes('google.com') ||
-    explicitSourceType === 'google_slides' ||
-    explicitSourceType === 'google_docs';
+    Boolean(safeFallbackEmbed) &&
+    (trimmed.includes('google.com') ||
+      explicitSourceType === 'google_slides' ||
+      explicitSourceType === 'google_docs');
 
   return {
-    embedUrl: fallbackEmbed,
+    embedUrl: safeFallbackEmbed,
     isGoogleService: isGoogle,
     serviceType: explicitSourceType === 'google_slides' ? 'google_slides' : 'other',
   };

@@ -51,7 +51,12 @@ import {
   findReferrerByCode
 } from '../lib/referralService';
 import { initFCMAndSaveToken, unregisterCurrentDeviceToken } from '../lib/notificationService';
-import { unregisterNativeDeviceToken } from '../lib/nativeNotificationService';
+import { unregisterNativeDeviceToken, triggerImmediateSystemNotification } from '../lib/nativeNotificationService';
+import {
+  buildDeviceNotificationPayload,
+  selectNewDeviceNotificationsToFire,
+  type DeviceNotifiableItem
+} from '../lib/deviceNotificationHelper';
 import { syncCourseSlidesAutoMcqApi } from '../lib/aiMcqJobService';
 import {
   initialUser,
@@ -1288,6 +1293,13 @@ const resolveUserAdminStatus = async (
       prevAuthUidRef.current = nextUid;
 
       if (fbUser) {
+        try {
+          localStorage.setItem(
+            'nexora_last_auth_user',
+            JSON.stringify({ uid: fbUser.uid, ts: Date.now() })
+          );
+        } catch {}
+
         // Skip duplicate Firestore transactions when loginWith*/registerWith* is actively handling it
         if (manualAuthInProgressRef.current) {
           setAuthInitializing(false);
@@ -1318,6 +1330,9 @@ const resolveUserAdminStatus = async (
               if (sessionErr?.code === 'DEVICE_LIMIT_FULL') {
                 if (auth.currentUser?.uid !== restoredUid) return;
                 console.warn('[Auth Listener] Device limit full on session restore, signing out:', sessionErr);
+                try {
+                  localStorage.removeItem('nexora_last_auth_user');
+                } catch {}
                 clearAllUserViewCaches();
                 resetFirebaseReadingIsolation();
                 void clearPaidEbookPdfCacheForUser(restoredUid);
@@ -1342,6 +1357,9 @@ const resolveUserAdminStatus = async (
         return;
       }
 
+      try {
+        localStorage.removeItem('nexora_last_auth_user');
+      } catch {}
       setCurrentUser(null);
       setAuthInitializing(false);
     });
@@ -1990,6 +2008,9 @@ const resolveUserAdminStatus = async (
     }
   }, [currentUser?.uid]);
 
+  const notificationsEnabledRef = useRef<boolean>(currentUser?.notificationsEnabled !== false);
+  notificationsEnabledRef.current = currentUser?.notificationsEnabled !== false;
+
   // Real-time listener for notifications collection with Audience Isolation & Persistent Read State
   useEffect(() => {
     if (authInitializing || !currentUser?.uid || !auth.currentUser) {
@@ -2003,6 +2024,21 @@ const resolveUserAdminStatus = async (
       setNotifications(cachedNotifs.filter((n) => !readNotifIdsRef.current.has(n.id)));
     }
 
+    const shownStorageKey = `nexora_shown_device_notifs_${currentUser.uid}`;
+    let shownDeviceNotifIds: string[] = [];
+    try {
+      const rawShown = localStorage.getItem(shownStorageKey);
+      if (rawShown) {
+        const parsed = JSON.parse(rawShown);
+        if (Array.isArray(parsed)) {
+          shownDeviceNotifIds = parsed.filter((id): id is string => typeof id === 'string');
+        }
+      }
+    } catch {
+      shownDeviceNotifIds = [];
+    }
+    let isInitialSnapshot = true;
+
     try {
       const notificationsQuery = query(collection(db, 'notifications'), limit(100));
       const unsubNotifs = onSnapshot(
@@ -2010,6 +2046,7 @@ const resolveUserAdminStatus = async (
         (snapshot) => {
           if (!snapshot.empty) {
             const list: NotificationItem[] = [];
+            const deviceNotifCandidates: DeviceNotifiableItem[] = [];
             const userUid = currentUser?.uid;
             const isUserAdminAccount = Boolean(
               currentUser && (
@@ -2025,13 +2062,23 @@ const resolveUserAdminStatus = async (
 
             snapshot.forEach((docSnap) => {
               const data = docSnap.data();
-              const targetUids = Array.isArray(data.targetUserIds) ? data.targetUserIds : null;
-              const targetAudience = data.targetAudience || (targetUids && targetUids.length > 0 ? 'enrolled_course' : 'all_students');
+              const targetUids = Array.isArray(data.targetUserIds)
+                ? data.targetUserIds
+                : Array.isArray(data.targetStudentUids)
+                  ? data.targetStudentUids
+                  : null;
+              const targetAudience =
+                data.targetAudience ||
+                (targetUids && targetUids.length > 0 ? 'enrolled_course' : 'all_students');
 
               // Audience Filter Guard:
-              // - If targetAudience is enrolled_course, only include if userUid is enrolled/targeted OR if user is admin
-              if (targetAudience === 'enrolled_course' && targetUids && targetUids.length > 0 && !isUserAdminAccount) {
-                if (!userUid || !targetUids.includes(userUid)) {
+              // - If notification targets enrolled/specific users, only include if userUid is targeted OR if user is admin
+              const isTargetedAudience =
+                targetAudience === 'enrolled_course' ||
+                targetAudience === 'enrolled_students' ||
+                targetAudience === 'specific_users';
+              if (isTargetedAudience && !isUserAdminAccount) {
+                if (!userUid || !targetUids || !targetUids.includes(userUid)) {
                   return;
                 }
               }
@@ -2049,7 +2096,7 @@ const resolveUserAdminStatus = async (
                 return;
               }
 
-              list.push({
+              const notifItem: NotificationItem = {
                 id: docSnap.id,
                 title: data.title || '',
                 titleBn: data.titleBn || data.title || '',
@@ -2074,6 +2121,12 @@ const resolveUserAdminStatus = async (
                 chapterTitle: data.chapterTitle || undefined,
                 lectureTitle: data.lectureTitle || undefined,
                 link: data.link || '',
+              };
+
+              list.push(notifItem);
+              deviceNotifCandidates.push({
+                ...notifItem,
+                action: typeof data.action === 'string' ? data.action : undefined,
               });
             });
 
@@ -2081,7 +2134,34 @@ const resolveUserAdminStatus = async (
             list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
             setNotifications(list);
             setCachedViewData(notifCacheKey, list);
+
+            const { toFire, nextShownIds } = selectNewDeviceNotificationsToFire({
+              incomingList: deviceNotifCandidates,
+              alreadyShownIds: shownDeviceNotifIds,
+              isInitialLoad: isInitialSnapshot,
+              notificationsEnabled: notificationsEnabledRef.current,
+            });
+
+            const shownChanged =
+              nextShownIds.length !== shownDeviceNotifIds.length ||
+              nextShownIds.some((id, idx) => id !== shownDeviceNotifIds[idx]);
+            shownDeviceNotifIds = nextShownIds;
+            if (shownChanged) {
+              try {
+                localStorage.setItem(shownStorageKey, JSON.stringify(nextShownIds));
+              } catch {
+                // ignore storage quota errors
+              }
+            }
+
+            isInitialSnapshot = false;
+
+            for (const item of toFire) {
+              const payload = buildDeviceNotificationPayload(item, 'bn');
+              void triggerImmediateSystemNotification(payload);
+            }
           } else if (!snapshot.metadata.fromCache) {
+            isInitialSnapshot = false;
             setNotifications([]);
             setCachedViewData(notifCacheKey, []);
           }
@@ -3120,6 +3200,9 @@ const resolveUserAdminStatus = async (
     const sessionToRevoke = currentSessionId;
 
     // Reset UI immediately with zero loading state or blocking spinners
+    try {
+      localStorage.removeItem('nexora_last_auth_user');
+    } catch {}
     clearAllUserViewCaches();
     resetFirebaseReadingIsolation();
     void clearPaidEbookPdfCacheForUser(uidToRevoke);
@@ -3194,6 +3277,9 @@ const resolveUserAdminStatus = async (
       try {
         await signOut(auth);
       } catch (e) {}
+      try {
+        localStorage.removeItem('nexora_last_auth_user');
+      } catch {}
       clearAllUserViewCaches();
       resetFirebaseReadingIsolation();
       void clearPaidEbookPdfCacheForUser(currentUser.uid);

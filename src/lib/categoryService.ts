@@ -203,16 +203,23 @@ export function generateStableDivisionId(name: string, existingIds: Iterable<str
   return `div_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function normalizeDivision(raw: Partial<CourseDivision> | null | undefined, index: number = 0): CourseDivision | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const primaryName = String(raw.name || raw.nameEn || raw.nameBn || '').trim().slice(0, MAX_DIVISION_NAME_LENGTH);
+export function normalizeDivision(
+  raw: Partial<CourseDivision> | string | null | undefined,
+  index: number = 0
+): CourseDivision | null {
+  const srcObj: Partial<CourseDivision> | null =
+    typeof raw === 'string' ? { name: raw } : raw && typeof raw === 'object' ? raw : null;
+  if (!srcObj) return null;
+  const primaryName = String(srcObj.name || srcObj.nameEn || srcObj.nameBn || '')
+    .trim()
+    .slice(0, MAX_DIVISION_NAME_LENGTH);
   if (!primaryName) return null;
-  const nameEn = String(raw.nameEn || primaryName).trim().slice(0, MAX_DIVISION_NAME_LENGTH);
-  const nameBn = String(raw.nameBn || primaryName).trim().slice(0, MAX_DIVISION_NAME_LENGTH);
-  const slug = slugifyCategory(raw.slug || primaryName, 'div');
-  const rawId = String(raw.id || '').trim();
+  const nameEn = String(srcObj.nameEn || primaryName).trim().slice(0, MAX_DIVISION_NAME_LENGTH);
+  const nameBn = String(srcObj.nameBn || primaryName).trim().slice(0, MAX_DIVISION_NAME_LENGTH);
+  const slug = slugifyCategory(srcObj.slug || primaryName, 'div');
+  const rawId = String(srcObj.id || '').trim();
   const id = isValidFirestoreDocId(rawId) ? rawId : `div_${slug}_${stableShortHash(`${primaryName}:${index}`)}`;
-  const parsedOrder = Number(raw.sortOrder);
+  const parsedOrder = Number(srcObj.sortOrder);
   const sortOrder = Number.isFinite(parsedOrder) ? Math.max(0, Math.min(99999, Math.floor(parsedOrder))) : index + 1;
 
   return {
@@ -222,7 +229,7 @@ export function normalizeDivision(raw: Partial<CourseDivision> | null | undefine
     nameBn,
     slug,
     sortOrder,
-    isActive: raw.isActive !== false,
+    isActive: srcObj.isActive !== false,
   };
 }
 
@@ -272,6 +279,14 @@ export function normalizeCategory(
   const rawOrder = src.sortOrder !== undefined ? Number(src.sortOrder) : Number(src.displayOrder);
   const sortOrder = Number.isFinite(rawOrder) ? Math.max(0, Math.min(99999, Math.floor(rawOrder))) : 0;
 
+  const rawHasDivisions = (src as { hasDivisions?: unknown }).hasDivisions;
+  const hasDivisions =
+    typeof rawHasDivisions === 'boolean'
+      ? rawHasDivisions
+      : typeof rawHasDivisions === 'string'
+        ? rawHasDivisions.trim().toLowerCase() === 'true'
+        : normalizedDivs.length > 0;
+
   return {
     id,
     name: primaryName,
@@ -280,7 +295,7 @@ export function normalizeCategory(
     nameBn,
     thumbnail: safeThumb,
     image: safeThumb,
-    hasDivisions: src.hasDivisions === true,
+    hasDivisions,
     divisions: sortDivisions(normalizedDivs),
     isActive: src.isActive !== false,
     sortOrder,
@@ -309,10 +324,32 @@ export function getActiveCategories(categories: ReadonlyArray<CourseCategory>): 
 }
 
 export function getActiveDivisions(category: CourseCategory | null | undefined): CourseDivision[] {
-  if (!category || !category.hasDivisions || !Array.isArray(category.divisions)) {
+  if (!category || !Array.isArray(category.divisions)) {
     return [];
   }
-  return sortDivisions(category.divisions).filter((div) => div.isActive !== false);
+  const seenDivIds = new Set<string>();
+  const normalizedDivs: CourseDivision[] = [];
+  for (let i = 0; i < category.divisions.length && normalizedDivs.length < MAX_DIVISIONS_PER_CATEGORY; i++) {
+    const normalized = normalizeDivision(
+      category.divisions[i] as unknown as Partial<CourseDivision> | string,
+      i
+    );
+    if (normalized && !seenDivIds.has(normalized.id)) {
+      seenDivIds.add(normalized.id);
+      normalizedDivs.push(normalized);
+    }
+  }
+  const rawHas = (category as unknown as { hasDivisions?: unknown }).hasDivisions;
+  const hasDivisions =
+    typeof rawHas === 'boolean'
+      ? rawHas
+      : typeof rawHas === 'string'
+        ? rawHas.trim().toLowerCase() === 'true'
+        : normalizedDivs.length > 0;
+  if (!hasDivisions) {
+    return [];
+  }
+  return sortDivisions(normalizedDivs).filter((div) => div.isActive !== false);
 }
 
 export function getCategoryDisplayName(

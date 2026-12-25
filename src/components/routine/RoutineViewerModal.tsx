@@ -5,6 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { downloadRoutineFile } from '../../lib/routineUtils';
 import { formatGoogleDriveImageUrl, getGoogleDriveOriginalUrl } from '../../lib/mediaUtils';
 import { pushBackHandler } from '../../lib/backHandler';
+import { openSafeExternalUrl, sanitizeExternalUrl } from '../../lib/urlSafety';
 import {
   X,
   Download,
@@ -181,9 +182,12 @@ export const RoutineViewerModal: React.FC<RoutineViewerModalProps> = ({
     if (isPdf) {
       downloadRoutineFile(routine, `${(courseTitle || 'course').replace(/\s+/g, '_')}_routine.pdf`);
     } else {
+      const safeImageUrl = sanitizeExternalUrl(activeImageUrl, { allowDataDocumentOrImage: true });
+      if (!safeImageUrl) return;
       const a = document.createElement('a');
-      a.href = activeImageUrl;
+      a.href = safeImageUrl;
       a.target = '_blank';
+      a.rel = 'noopener noreferrer';
       a.download = `${(courseTitle || 'course').replace(/\s+/g, '_')}_routine_img${currentImageIndex + 1}.png`;
       document.body.appendChild(a);
       a.click();
@@ -194,7 +198,7 @@ export const RoutineViewerModal: React.FC<RoutineViewerModalProps> = ({
   const handleOpenInDrive = () => {
     const targetUrl = driveFallbackUrl || routine.fileUrl;
     if (targetUrl) {
-      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      openSafeExternalUrl(targetUrl);
     }
   };
 

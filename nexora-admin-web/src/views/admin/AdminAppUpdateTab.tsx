@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import {
   EXPECTED_NEXORA_PACKAGE,
@@ -6,12 +7,15 @@ import {
   type ParsedApkMetadata,
 } from '../../lib/apkManifestParser';
 import {
+  DEFAULT_UPDATE_MESSAGE,
+  DEFAULT_UPDATE_TITLE,
   disableDirectAppUpdate,
   extractGoogleDriveFileId,
   formatApkSize,
   getDirectAdminAppUpdateConfig,
   publishDirectAppUpdate,
   validateGoogleDriveUrlClient,
+  validateYouTubeTutorialUrl,
 } from '../../lib/appUpdateService';
 import type {
   PublicAppUpdatePayload,
@@ -27,7 +31,9 @@ import {
   HardDriveDownload,
   HelpCircle,
   Link2,
+  Lock,
   PackageCheck,
+  Play,
   PowerOff,
   RefreshCw,
   Rocket,
@@ -38,10 +44,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-
-const DEFAULT_UPDATE_TITLE = 'New Update Available';
-const DEFAULT_UPDATE_MESSAGE =
-  'Nexora-এর নতুন ভার্সন এসেছে। নতুন ফিচার ও উন্নত অভিজ্ঞতা পেতে এখনই আপডেট করুন।';
 
 export const AdminAppUpdateTab: React.FC = () => {
   const { showToast } = useApp();
@@ -56,16 +58,19 @@ export const AdminAppUpdateTab: React.FC = () => {
   const [apkParsing, setApkParsing] = useState(false);
   const [apkParseError, setApkParseError] = useState<string | null>(null);
 
-  // Form Fields
+  // Form Fields (local draft until admin presses Publish Update)
   const [apkUrl, setApkUrl] = useState('');
+  const [tutorialYoutubeUrl, setTutorialYoutubeUrl] = useState('');
   const [confirmedSameApk, setConfirmedSameApk] = useState(false);
   const [updateTitle, setUpdateTitle] = useState(DEFAULT_UPDATE_TITLE);
   const [updateMessage, setUpdateMessage] = useState(DEFAULT_UPDATE_MESSAGE);
   const [changelog, setChangelog] = useState('');
+  const [forceUpdate, setForceUpdate] = useState(false);
   const [enabled, setEnabled] = useState(true);
 
   const [busyAction, setBusyAction] = useState<'publish' | 'disable' | null>(null);
   const [publishConfirmation, setPublishConfirmation] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
 
   const loadConfig = useCallback(async () => {
@@ -76,9 +81,11 @@ export const AdminAppUpdateTab: React.FC = () => {
       if (config.published || config.draft) {
         const src = config.published || config.draft;
         setApkUrl(config.apkUrl || src.apkDriveUrl || '');
+        setTutorialYoutubeUrl(config.tutorialYoutubeUrl || src.tutorialVideoUrl || '');
         setUpdateTitle(config.updateTitle || src.updateTitle || DEFAULT_UPDATE_TITLE);
         setUpdateMessage(config.updateMessage || src.updateDescription || DEFAULT_UPDATE_MESSAGE);
         setChangelog(config.changelog || src.changelog || '');
+        setForceUpdate(Boolean(config.forceUpdate ?? src.forceUpdate));
         setEnabled(config.enabled ?? true);
       }
     } catch (err: any) {
@@ -94,6 +101,10 @@ export const AdminAppUpdateTab: React.FC = () => {
 
   const driveValidation = useMemo(() => validateGoogleDriveUrlClient(apkUrl), [apkUrl]);
   const parsedFileId = useMemo(() => extractGoogleDriveFileId(apkUrl), [apkUrl]);
+  const tutorialValidation = useMemo(
+    () => validateYouTubeTutorialUrl(tutorialYoutubeUrl),
+    [tutorialYoutubeUrl]
+  );
 
   const currentPublishedCode = storedDoc?.isPublished
     ? storedDoc.versionCode ?? storedDoc.published?.latestVersionCode ?? 0
@@ -101,6 +112,9 @@ export const AdminAppUpdateTab: React.FC = () => {
   const currentPublishedName = storedDoc?.isPublished
     ? storedDoc.versionName ?? storedDoc.published?.latestVersionName ?? ''
     : '';
+  const currentPublishedForce = Boolean(
+    storedDoc?.isPublished && (storedDoc.forceUpdate ?? storedDoc.published?.forceUpdate)
+  );
 
   const versionNotNewerError = useMemo(() => {
     if (!parsedApk || !storedDoc?.isPublished || currentPublishedCode <= 0) return null;
@@ -118,6 +132,7 @@ export const AdminAppUpdateTab: React.FC = () => {
     setApkParseError(null);
     setParsedApk(null);
     setPublishConfirmation(null);
+    setPublishError(null);
     setConfirmedSameApk(false);
 
     try {
@@ -153,6 +168,9 @@ export const AdminAppUpdateTab: React.FC = () => {
     if (!driveValidation.valid) {
       return driveValidation.error || 'সঠিক Google Drive APK শেয়ার লিংক দিন।';
     }
+    if (!tutorialValidation.valid) {
+      return tutorialValidation.error || 'সঠিক YouTube টিউটোরিয়াল লিংক দিন অথবা ফাঁকা রাখুন।';
+    }
     if (!confirmedSameApk) {
       return 'Google Drive লিংকে একই APK আপলোড করা হয়েছে কিনা তা নিশ্চিতকরণ চেকবক্সে টিক দিন।';
     }
@@ -168,6 +186,7 @@ export const AdminAppUpdateTab: React.FC = () => {
     apkParseError,
     versionNotNewerError,
     driveValidation,
+    tutorialValidation,
     confirmedSameApk,
     updateTitle,
     updateMessage,
@@ -184,27 +203,32 @@ export const AdminAppUpdateTab: React.FC = () => {
 
     setBusyAction('publish');
     setPublishConfirmation(null);
+    setPublishError(null);
     try {
       const savedDoc = await publishDirectAppUpdate({
         versionCode: parsedApk.versionCode,
         versionName: parsedApk.versionName,
         packageName: parsedApk.packageName,
         apkUrl: apkUrl.trim(),
+        tutorialVideoUrl: tutorialYoutubeUrl.trim(),
         updateTitle: updateTitle.trim(),
         updateMessage: updateMessage.trim(),
         changelog: changelog.trim(),
+        forceUpdate,
         enabled,
         apkFileName: parsedApk.fileName,
         apkFileSizeBytes: parsedApk.fileSizeBytes,
       });
       setStoredDoc(savedDoc);
       const confirmationText = enabled
-        ? `Firestore-এ v${savedDoc.versionName} (versionCode ${savedDoc.versionCode}) সফলভাবে Publish করা হয়েছে!`
-        : `v${savedDoc.versionName} (versionCode ${savedDoc.versionCode}) সংরক্ষিত হয়েছে (Enabled: Off)।`;
+        ? `Firestore-এ v${savedDoc.versionName} (code ${savedDoc.versionCode}, ${forceUpdate ? 'Force ON' : 'Optional'}) সফলভাবে Publish করা হয়েছে!`
+        : `v${savedDoc.versionName} (code ${savedDoc.versionCode}) সংরক্ষিত হয়েছে (Enabled: Off)।`;
       setPublishConfirmation(confirmationText);
       showToast(confirmationText, 'success');
     } catch (err: any) {
-      showToast(err?.message || 'Firestore-এ আপডেট Publish করা যায়নি।', 'error');
+      const errMsg = err?.message || 'Firestore-এ আপডেট Publish করা যায়নি।';
+      setPublishError(errMsg);
+      showToast(errMsg, 'error');
     } finally {
       setBusyAction(null);
     }
@@ -214,13 +238,16 @@ export const AdminAppUpdateTab: React.FC = () => {
     if (busyAction !== null) return;
     setBusyAction('disable');
     setPublishConfirmation(null);
+    setPublishError(null);
     try {
       const updated = await disableDirectAppUpdate();
       setStoredDoc(updated);
       setEnabled(false);
       showToast('শিক্ষার্থীদের জন্য অ্যাপ আপডেট পপআপ বন্ধ (Disable) করা হয়েছে।', 'info');
     } catch (err: any) {
-      showToast(err?.message || 'আপডেট Disable করা যায়নি।', 'error');
+      const errMsg = err?.message || 'আপডেট Disable করা যায়নি।';
+      setPublishError(errMsg);
+      showToast(errMsg, 'error');
     } finally {
       setBusyAction(null);
     }
@@ -230,6 +257,10 @@ export const AdminAppUpdateTab: React.FC = () => {
     const versionName = parsedApk?.versionName || currentPublishedName || '1.0.12';
     const versionCode = parsedApk?.versionCode || currentPublishedCode || 12;
     const cleanUrl = driveValidation.normalizedShareUrl || apkUrl.trim();
+    const cleanTutorialUrl =
+      tutorialValidation.valid && tutorialValidation.normalizedUrl
+        ? tutorialValidation.normalizedUrl
+        : '';
     return {
       versionCode,
       versionName,
@@ -244,11 +275,13 @@ export const AdminAppUpdateTab: React.FC = () => {
         ? `https://drive.usercontent.google.com/download?id=${parsedFileId}&export=download&confirm=t`
         : null,
       proxyDownloadUrl: null,
+      tutorialVideoUrl: cleanTutorialUrl,
+      tutorialYoutubeUrl: cleanTutorialUrl,
       updateTitle: updateTitle.trim() || DEFAULT_UPDATE_TITLE,
       updateDescription: updateMessage.trim() || DEFAULT_UPDATE_MESSAGE,
       changelog: changelog.trim(),
-      forceUpdate: false,
-      optionalUpdate: true,
+      forceUpdate,
+      optionalUpdate: !forceUpdate,
       maintenanceMode: false,
       maintenanceMessage: '',
       publishedAt: storedDoc?.publishedAt || new Date().toISOString(),
@@ -260,9 +293,12 @@ export const AdminAppUpdateTab: React.FC = () => {
     driveValidation.normalizedShareUrl,
     apkUrl,
     parsedFileId,
+    tutorialValidation.valid,
+    tutorialValidation.normalizedUrl,
     updateTitle,
     updateMessage,
     changelog,
+    forceUpdate,
     storedDoc?.publishedAt,
   ]);
 
@@ -313,9 +349,19 @@ export const AdminAppUpdateTab: React.FC = () => {
               </p>
               <p className="text-xs font-bold text-[var(--text-primary)]">
                 {isCurrentlyPublished
-                  ? `Enabled • v${currentPublishedName} (code ${currentPublishedCode})`
+                  ? `v${currentPublishedName} (code ${currentPublishedCode}) • ${
+                      currentPublishedForce ? 'Force Update ON' : 'Optional Update'
+                    }`
                   : 'Updates Disabled'}
               </p>
+              {isCurrentlyPublished && (
+                <p className="text-[10px] font-medium text-[var(--text-secondary)]">
+                  Tutorial Video:{' '}
+                  {storedDoc?.tutorialYoutubeUrl || storedDoc?.tutorialVideoUrl
+                    ? 'Connected'
+                    : 'Not added'}
+                </p>
+              )}
               {storedDoc?.publishedAt && (
                 <p className="text-[10px] font-mono text-[var(--text-secondary)]">
                   Published: {new Date(storedDoc.publishedAt).toLocaleString()}
@@ -346,6 +392,13 @@ export const AdminAppUpdateTab: React.FC = () => {
         <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2.5">
           <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
           <span className="font-semibold">{publishConfirmation}</span>
+        </div>
+      )}
+
+      {publishError && (
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <span className="font-semibold leading-relaxed">{publishError}</span>
         </div>
       )}
 
@@ -536,6 +589,73 @@ export const AdminAppUpdateTab: React.FC = () => {
               </span>
             </label>
 
+            {/* YouTube Tutorial URL (Optional) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                  <Play className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>YouTube Tutorial URL (ঐচ্ছিক)</span>
+                </label>
+                {!tutorialValidation.isEmpty && tutorialValidation.valid && tutorialValidation.videoId && (
+                  <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
+                    Video ID: {tutorialValidation.videoId}
+                  </span>
+                )}
+              </div>
+              <input
+                type="url"
+                value={tutorialYoutubeUrl}
+                onChange={(e) => {
+                  setTutorialYoutubeUrl(e.target.value);
+                  setPublishConfirmation(null);
+                  setPublishError(null);
+                }}
+                placeholder="https://youtu.be/... বা youtube.com/watch?v=... বা /shorts/..."
+                className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              {!tutorialValidation.isEmpty && !tutorialValidation.valid && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                  {tutorialValidation.error}
+                </p>
+              )}
+            </div>
+
+            {/* Force Update ON/OFF Toggle */}
+            <label
+              className={`p-4 rounded-2xl border flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                forceUpdate
+                  ? 'bg-indigo-500/10 border-indigo-500/35'
+                  : 'bg-[var(--surface-secondary)] border-[var(--border-color)]'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Lock
+                  className={`w-4 h-4 mt-0.5 shrink-0 ${
+                    forceUpdate ? 'text-indigo-600 dark:text-indigo-300' : 'text-[var(--text-secondary)]'
+                  }`}
+                />
+                <div>
+                  <span className="text-xs font-bold text-[var(--text-primary)] block">
+                    Force Update {forceUpdate ? '(ON)' : '(OFF)'}
+                  </span>
+                  <span className="text-[11px] text-[var(--text-secondary)] leading-relaxed block mt-0.5">
+                    {forceUpdate
+                      ? 'পুরোনো ভার্সনের শিক্ষার্থীরা আপডেট না করা পর্যন্ত মূল অ্যাপে প্রবেশ করতে পারবে না।'
+                      : 'পুরোনো ভার্সনের শিক্ষার্থীরা "পরে করব" চেপে পপআপ বন্ধ করতে পারবে।'}
+                  </span>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={forceUpdate}
+                onChange={(e) => {
+                  setForceUpdate(e.target.checked);
+                  setPublishConfirmation(null);
+                }}
+                className="w-4 h-4 accent-indigo-600 cursor-pointer shrink-0"
+              />
+            </label>
+
             {/* Update Title */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-[var(--text-primary)] block">
@@ -612,8 +732,16 @@ export const AdminAppUpdateTab: React.FC = () => {
             </h3>
 
             {validationError && (
-              <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                {validationError}
+              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2 leading-relaxed">
+                <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                <span>{validationError}</span>
+              </div>
+            )}
+
+            {publishError && (
+              <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300 flex items-start gap-2 leading-relaxed">
+                <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                <span>{publishError}</span>
               </div>
             )}
 
@@ -697,15 +825,22 @@ export const AdminAppUpdateTab: React.FC = () => {
         </div>
       </form>
 
-      {/* Inline Student Update Popup Preview */}
-      {showPreview && (
-        <div
-          className="fixed inset-0 z-[999] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Student Update Popup Preview"
-        >
-          <div className="w-full max-w-md rounded-3xl bg-[var(--surface-primary)] border border-[var(--border-color)] shadow-2xl overflow-hidden">
+      {/* Inline Student Update Popup Preview (portaled above any transformed container) */}
+      {showPreview &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[999] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Student Update Popup Preview"
+          >
+            <div
+              aria-hidden="true"
+              onClick={() => setShowPreview(false)}
+              className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+            />
+            <div className="relative z-10 w-full max-w-md rounded-3xl bg-[var(--surface-primary)] border border-[var(--border-color)] shadow-2xl overflow-hidden">
             <div className="p-5 bg-gradient-to-br from-blue-600/15 to-violet-600/15 border-b border-[var(--border-color)] flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center flex-shrink-0">
@@ -732,9 +867,11 @@ export const AdminAppUpdateTab: React.FC = () => {
 
             <div className="p-5 space-y-4">
               <div className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border-color)]">
-                <span className="text-[var(--text-secondary)]">Installed: v1.0.10</span>
+                <span className="text-[var(--text-secondary)]">
+                  {previewPayload.forceUpdate ? 'Force Update ON' : 'Optional Update'}
+                </span>
                 <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
-                  New: v{previewPayload.latestVersionName} (code {previewPayload.latestVersionCode})
+                  v{previewPayload.latestVersionName} (code {previewPayload.latestVersionCode})
                 </span>
               </div>
 
@@ -744,34 +881,49 @@ export const AdminAppUpdateTab: React.FC = () => {
 
               {previewPayload.changelog && (
                 <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] space-y-1">
-                  <p className="text-[11px] font-bold text-[var(--text-heading)]">What&apos;s New</p>
+                  <p className="text-[11px] font-bold text-[var(--text-heading)]">নতুন পরিবর্তনসমূহ</p>
                   <p className="text-[11px] text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
                     {previewPayload.changelog}
                   </p>
                 </div>
               )}
 
-              <div className="flex items-center gap-2.5 pt-1">
+              {previewPayload.tutorialVideoUrl && (
+                <div className="p-3 rounded-2xl bg-indigo-500/8 border border-indigo-500/20 flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-xl bg-indigo-600/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <Play className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[var(--text-heading)]">কীভাবে আপডেট করবেন?</p>
+                    <p className="text-[10px] text-[var(--text-secondary)]">ভিডিও টিউটোরিয়াল দেখুন</p>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowPreview(false)}
-                  className="flex-1 py-2.5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
-                >
-                  Later
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowPreview(false)}
-                  className="flex-1 py-2.5 rounded-2xl btn-nexora-primary text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-2.5 rounded-2xl btn-nexora-primary text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Update Now</span>
+                  <span>আপডেট ডাউনলোড করুন</span>
                 </button>
+                {!previewPayload.forceUpdate && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPreview(false)}
+                    className="w-full py-2.5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                  >
+                    পরে করব
+                  </button>
+                )}
               </div>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

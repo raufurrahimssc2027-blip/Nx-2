@@ -19,6 +19,9 @@ import { verifyCentralMcqAdminRequest } from '../mcqAi/mcqFirestoreBridge';
 import { createCentralMcqAiRouter } from '../mcqAi/aiMcqRoutes';
 import { createSecureCourseAndQuizRouter } from '../routes/secureCourseQuizRoutes';
 import { createNotificationRouter } from '../notifications/notificationRoutes';
+import { createCorsMiddleware, resolveAllowedCorsOrigin } from './corsConfig';
+import { sanitizeExternalUrl } from '../../src/lib/urlSafety';
+import { parseDocumentEmbedUrl } from '../../src/lib/driveDocumentUrl';
 
 const TEST_TOKENS: Record<string, DecodedFirebaseIdentity> = {
   'tok-superadmin': {
@@ -192,6 +195,7 @@ async function startTestApp() {
 
   const app = express();
   app.use(express.json());
+  app.use(createCorsMiddleware());
 
   app.use(
     '/api/admin/central-mcq-ai',
@@ -502,6 +506,10 @@ test('1-10: Backend API security matrix across Unauthenticated, Student, Uploade
     // Ensure student PII/UIDs/tokens are NOT returned to Uploader
     assert.equal('studentUids' in uploaderNotifOk.json, false);
     assert.equal('tokens' in uploaderNotifOk.json, false);
+    const savedNotif = srv.savedNotifications.get(uploaderNotifOk.json.notificationId);
+    assert.equal(savedNotif?.targetAudience, 'enrolled_course');
+    assert.deepEqual(savedNotif?.targetUserIds, ['uid_student_1', 'uid_student_9']);
+    assert.deepEqual(savedNotif?.targetStudentUids, ['uid_student_1', 'uid_student_9']);
 
     // 6. Inactive Uploader is rejected (403)
     assert.equal(
@@ -737,4 +745,49 @@ test('URL validator blocks loopback, metadata, RFC1918, credentials, and non-HTT
   assert.equal(validateSlideUrl('file:///etc/passwd').ok, false);
   assert.equal(validateSlideUrl('http://10.0.0.5/slide.pdf').ok, false);
   assert.equal(validateSlideUrl('https://drive.google.com/file/d/abc123/view').ok, true);
+});
+
+test('CORS allowlist permits trusted Nexora/Capacitor origins and rejects arbitrary cross-origin preflights', async () => {
+  assert.equal(
+    resolveAllowedCorsOrigin('https://ais-pre-d3c7vooggffztpxrtvgsdf-549050827655.us-west1.run.app'),
+    'https://ais-pre-d3c7vooggffztpxrtvgsdf-549050827655.us-west1.run.app'
+  );
+  assert.equal(resolveAllowedCorsOrigin('https://localhost'), 'https://localhost');
+  assert.equal(resolveAllowedCorsOrigin('capacitor://localhost'), 'capacitor://localhost');
+  assert.equal(resolveAllowedCorsOrigin('https://evil-phishing.example.com'), null);
+
+  const srv = await startTestApp();
+  try {
+    const evilPreflight = await fetch(`${srv.baseUrl}/api/admin/central-mcq-ai/jobs`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil-phishing.example.com' },
+    });
+    assert.equal(evilPreflight.status, 403);
+    assert.equal(evilPreflight.headers.get('access-control-allow-origin'), null);
+
+    const validPreflight = await fetch(`${srv.baseUrl}/api/admin/central-mcq-ai/jobs`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://localhost' },
+    });
+    assert.equal(validPreflight.status, 204);
+    assert.equal(validPreflight.headers.get('access-control-allow-origin'), 'https://localhost');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('Client external and document URL sanitizers block javascript: and unsafe data: payloads', () => {
+  assert.equal(sanitizeExternalUrl('javascript:alert(document.cookie)'), '');
+  assert.equal(sanitizeExternalUrl('JaVaScRiPt:alert(1)'), '');
+  assert.equal(sanitizeExternalUrl('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(
+    sanitizeExternalUrl('data:application/pdf;base64,JVBERi0xLjQ=', { allowDataDocumentOrImage: true }),
+    'data:application/pdf;base64,JVBERi0xLjQ='
+  );
+  assert.equal(sanitizeExternalUrl('https://drive.google.com/file/d/abc123/view'), 'https://drive.google.com/file/d/abc123/view');
+  assert.equal(parseDocumentEmbedUrl('javascript:alert(1)').embedUrl, '');
+  assert.equal(
+    parseDocumentEmbedUrl('https://drive.google.com/file/d/abc123456789/view').embedUrl,
+    'https://drive.google.com/file/d/abc123456789/preview'
+  );
 });

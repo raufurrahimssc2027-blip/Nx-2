@@ -8,6 +8,7 @@ import { SourceBadge } from '../components/common/SourceBadge';
 import { AnimatedView } from '../components/common/AnimatedView';
 import { useLearningTimeTracker } from '../hooks/useLearningTimeTracker';
 import { ClassSource } from '../types';
+import { openSafeExternalUrl } from '../lib/urlSafety';
 
 import {
   CheckCircle2,
@@ -378,7 +379,7 @@ export const ClassView: React.FC = () => {
     if (src.type === 'external_link') {
       // Safe external resource launch without exposing raw URL text
       if (src.url) {
-        window.open(src.url, '_blank', 'noopener,noreferrer');
+        openSafeExternalUrl(src.url);
       }
     } else {
       setActiveSourceId(src.id);

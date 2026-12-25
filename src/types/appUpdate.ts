@@ -22,12 +22,16 @@ export interface AppUpdateConfigFields {
 export interface StoredAppUpdateDocument {
   versionCode?: number;
   versionName?: string;
+  latestVersionCode?: number;
+  latestVersionName?: string;
   packageName?: string;
   apkUrl?: string;
   updateTitle?: string;
   updateMessage?: string;
   changelog?: string;
   enabled?: boolean;
+  forceUpdate?: boolean;
+  tutorialYoutubeUrl?: string;
   apkFileName?: string;
   apkFileSizeBytes?: number;
   draft: AppUpdateConfigFields;
@@ -50,6 +54,7 @@ export interface PublicAppUpdatePayload {
   minSupportedVersionCode: number;
   apkDriveUrl: string;
   tutorialVideoUrl?: string;
+  tutorialYoutubeUrl?: string;
   driveFileId: string | null;
   directDownloadUrl: string | null;
   proxyDownloadUrl: string | null;
@@ -66,6 +71,8 @@ export interface PublicAppUpdatePayload {
 export interface AppUpdateCheckResponse {
   ok: boolean;
   networkError?: boolean;
+  quotaExceeded?: boolean;
+  fromCache?: boolean;
   checkedAt?: string;
   platform: string;
   installedVersionCode: number;

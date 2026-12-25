@@ -22,6 +22,9 @@ import {
   Eye,
   Tag,
   Trash2,
+  Download,
+  Link2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   cleanHandle,
@@ -29,6 +32,8 @@ import {
   buildTelegramLink,
   buildWhatsAppLink,
   DEFAULT_ENROLLMENT_CONTACTS,
+  saveAppDownloadDriveUrl,
+  validateAppDownloadDriveUrl,
 } from '../../lib/enrollmentContacts';
 
 export const AdminSettingsTab: React.FC = () => {
@@ -73,6 +78,85 @@ export const AdminSettingsTab: React.FC = () => {
     setTelegramDisplayNameInput((cur) => (cur === prev.telegramDisplayName ? next.telegramDisplayName : cur));
     lastSyncedRef.current = next;
   }, [enrollmentContacts]);
+
+  const savedAppDownloadUrl = (enrollmentContacts.appDownloadDriveUrl || '').trim();
+  const [appDownloadUrlInput, setAppDownloadUrlInput] = useState(savedAppDownloadUrl);
+  const [isSavingAppDownload, setIsSavingAppDownload] = useState(false);
+  const [appDownloadError, setAppDownloadError] = useState<string | null>(null);
+  const [appDownloadSavedNotice, setAppDownloadSavedNotice] = useState<string | null>(null);
+  const [copiedAppDownload, setCopiedAppDownload] = useState(false);
+  const lastSyncedAppUrlRef = useRef(savedAppDownloadUrl);
+
+  useEffect(() => {
+    const prev = lastSyncedAppUrlRef.current;
+    setAppDownloadUrlInput((cur) => (cur === prev ? savedAppDownloadUrl : cur));
+    lastSyncedAppUrlRef.current = savedAppDownloadUrl;
+  }, [savedAppDownloadUrl]);
+
+  const handleSaveAppDownloadLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAppDownloadError(null);
+    setAppDownloadSavedNotice(null);
+    const check = validateAppDownloadDriveUrl(appDownloadUrlInput);
+    if (!check.valid) {
+      setAppDownloadError(check.error || 'সঠিক Google Drive APK লিংক দিন।');
+      showToast(check.error || 'সঠিক Google Drive APK লিংক দিন।', 'error');
+      return;
+    }
+
+    setIsSavingAppDownload(true);
+    try {
+      await saveAppDownloadDriveUrl(
+        check.normalizedUrl,
+        currentUser?.email || currentUser?.name || 'Admin'
+      );
+      lastSyncedAppUrlRef.current = check.normalizedUrl;
+      setAppDownloadUrlInput(check.normalizedUrl);
+      const msg =
+        language === 'bn'
+          ? 'অ্যান্ড্রয়েড অ্যাপ ডাউনলোড লিংক সফলভাবে সংরক্ষিত হয়েছে!'
+          : 'Android app download link saved successfully!';
+      setAppDownloadSavedNotice(msg);
+      showToast(msg, 'success');
+    } catch (err: any) {
+      const errMsg = err?.message || 'ডাউনলোড লিংক সংরক্ষণ করা যায়নি।';
+      setAppDownloadError(errMsg);
+      showToast(errMsg, 'error');
+    } finally {
+      setIsSavingAppDownload(false);
+    }
+  };
+
+  const handleClearAppDownloadLink = async () => {
+    setAppDownloadError(null);
+    setAppDownloadSavedNotice(null);
+    setIsSavingAppDownload(true);
+    try {
+      await saveAppDownloadDriveUrl('', currentUser?.email || currentUser?.name || 'Admin');
+      lastSyncedAppUrlRef.current = '';
+      setAppDownloadUrlInput('');
+      const msg =
+        language === 'bn'
+          ? 'অ্যাপ ডাউনলোড লিংক মুছে ফেলা হয়েছে।'
+          : 'App download link cleared.';
+      setAppDownloadSavedNotice(msg);
+      showToast(msg, 'info');
+    } catch (err: any) {
+      const errMsg = err?.message || 'লিংক মুছে ফেলা যায়নি।';
+      setAppDownloadError(errMsg);
+      showToast(errMsg, 'error');
+    } finally {
+      setIsSavingAppDownload(false);
+    }
+  };
+
+  const handleCopyAppDownloadLink = () => {
+    if (!savedAppDownloadUrl) return;
+    navigator.clipboard.writeText(savedAppDownloadUrl);
+    setCopiedAppDownload(true);
+    showToast('ডাউনলোড লিংক কপি করা হয়েছে!', 'success');
+    setTimeout(() => setCopiedAppDownload(false), 2000);
+  };
 
   const handleCleanupFakeUsers = async () => {
     setIsCleaning(true);
@@ -162,6 +246,181 @@ export const AdminSettingsTab: React.FC = () => {
 
   return (
     <div id="admin-settings-tab-container" className="space-y-6">
+      {/* App Download Settings Card (Web-only Homepage Android APK Google Drive Link) */}
+      <AnimatedView glow="cyan" glowSecondary="brand" glowLevel={1}>
+        <form
+          onSubmit={handleSaveAppDownloadLink}
+          id="admin-app-download-settings-card"
+          className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] shadow-sm space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-color)] pb-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-cyan-500 text-white flex items-center justify-center shadow-md shrink-0">
+                <Download className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="nx-h2 text-[var(--text-heading)]">
+                  App Download Settings
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                  {language === 'bn'
+                    ? 'হোমপেজের "Download Android App" বাটনের জন্য আপনার Google Drive APK শেয়ার লিংক সেট করুন। এটি শুধুমাত্র ওয়েব ব্রাউজারে দেখাবে।'
+                    : 'Set the Google Drive share link for the web-only homepage "Download Android App" button.'}
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 self-start sm:self-center shrink-0">
+              {savedAppDownloadUrl
+                ? language === 'bn'
+                  ? 'লিংক সক্রিয়'
+                  : 'Link Active'
+                : language === 'bn'
+                ? 'লিংক সেট করা হয়নি'
+                : 'Not Configured'}
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            <label
+              htmlFor="admin-app-download-url-input"
+              className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5"
+            >
+              <Link2 className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+              <span>Android APK Google Drive Link</span>
+            </label>
+            <input
+              id="admin-app-download-url-input"
+              type="url"
+              value={appDownloadUrlInput}
+              onChange={(e) => {
+                setAppDownloadUrlInput(e.target.value);
+                if (appDownloadError) setAppDownloadError(null);
+                if (appDownloadSavedNotice) setAppDownloadSavedNotice(null);
+              }}
+              placeholder="https://drive.google.com/file/d/YOUR_FILE_ID/view?usp=sharing"
+              className="w-full px-4 py-3 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-cyan-500/30 focus:border-cyan-500 transition-all"
+            />
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              {language === 'bn'
+                ? 'Google Drive-এ APK আপলোড করে "Anyone with the link" অ্যাক্সেস দিয়ে শেয়ার লিংকটি এখানে পেস্ট করুন।'
+                : 'Upload the APK to Google Drive with "Anyone with the link" access and paste its share URL here.'}
+            </p>
+          </div>
+
+          {appDownloadError && (
+            <div
+              role="alert"
+              className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{appDownloadError}</span>
+            </div>
+          )}
+
+          {appDownloadSavedNotice && (
+            <div
+              role="status"
+              className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-300"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{appDownloadSavedNotice}</span>
+            </div>
+          )}
+
+          {/* Current Saved Link */}
+          <div className="p-3.5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[var(--text-primary)]">
+                {language === 'bn' ? 'বর্তমানে সংরক্ষিত লিংক' : 'Current Saved Link'}
+              </span>
+              {enrollmentContacts.appDownloadUpdatedAt && (
+                <span className="text-[10px] text-[var(--text-muted)] font-mono">
+                  {new Date(enrollmentContacts.appDownloadUpdatedAt).toLocaleString(
+                    language === 'bn' ? 'bn-BD' : 'en-US'
+                  )}
+                </span>
+              )}
+            </div>
+            {savedAppDownloadUrl ? (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <code className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-[11px] text-cyan-700 dark:text-cyan-300 truncate block">
+                  {savedAppDownloadUrl}
+                </code>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyAppDownloadLink}
+                    className="px-3 py-2 rounded-xl bg-[var(--surface-primary)] hover:bg-[var(--surface-secondary)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedAppDownload ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{language === 'bn' ? 'কপি' : 'Copy'}</span>
+                  </button>
+                  <a
+                    href={savedAppDownloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/25 text-xs font-semibold text-cyan-700 dark:text-cyan-300 flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{language === 'bn' ? 'খুলুন' : 'Open'}</span>
+                  </a>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--text-muted)]">
+                {language === 'bn'
+                  ? 'এখনো কোনো APK লিংক সংরক্ষণ করা হয়নি।'
+                  : 'No APK download link has been saved yet.'}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+            {savedAppDownloadUrl && (
+              <button
+                type="button"
+                onClick={handleClearAppDownloadLink}
+                disabled={isSavingAppDownload}
+                className="px-4 py-2.5 rounded-2xl bg-[var(--surface-secondary)] hover:bg-rose-500/10 border border-[var(--border-color)] hover:border-rose-500/30 text-xs font-semibold text-[var(--text-secondary)] hover:text-rose-600 dark:hover:text-rose-400 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{language === 'bn' ? 'লিংক মুছুন' : 'Clear Link'}</span>
+              </button>
+            )}
+            <button
+              id="save-app-download-link-btn"
+              type="submit"
+              disabled={isSavingAppDownload}
+              className="px-5 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+            >
+              {isSavingAppDownload ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <span>{language === 'bn' ? 'সংরক্ষণ হচ্ছে...' : 'Saving...'}</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  <span>
+                    {savedAppDownloadUrl
+                      ? language === 'bn'
+                        ? 'আপডেট করুন'
+                        : 'Update Link'
+                      : language === 'bn'
+                      ? 'সংরক্ষণ করুন'
+                      : 'Save Link'}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </AnimatedView>
+
       {/* Tab Overview Banner */}
       <AnimatedView glow="emerald" glowSecondary="teal" glowLevel={1}>
         <div className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">

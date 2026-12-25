@@ -25,6 +25,7 @@ import { runStartupRecoveryAndBackfillIfPossible } from './server/mcqAi/autoMcqO
 import { createSecureCourseAndQuizRouter } from './server/routes/secureCourseQuizRoutes';
 import { createComboRouter } from './server/routes/comboRoutes';
 import { createEbookRouter } from './server/routes/ebookRoutes';
+import { createCorsMiddleware } from './server/auth/corsConfig';
 
 dotenv.config();
 
@@ -49,19 +50,8 @@ const PORT = Math.max(1, Number(process.env.PORT) || 3000);
 
 app.use(express.json({ limit: '50mb' }));
 
-// CORS headers for Android WebView or multi-origin preview support
-app.use((req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Firebase-AppCheck, X-Admin-Panel-Token, X-Google-Drive-Token, X-Chunk-Start, X-File-Size, X-File-Name, X-File-Mime, X-Nexora-Platform, X-Nexora-Version-Code, X-Nexora-Version-Name'
-  );
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(204);
-  }
-  next();
-});
+// Strict CORS allowlist for Nexora web, Cloud Run previews, and Capacitor native shells
+app.use(createCorsMiddleware());
 
 // Enforce minimum supported Android APK version on student backend API endpoints
 app.use(
@@ -69,15 +59,15 @@ app.use(
   createAndroidMinVersionMiddleware()
 );
 
-// Comprehensive Health check endpoints for Cloud Run, Kubernetes, and reverse proxy
-app.get(['/health', '/_ah/health', '/healthz', '/api/health'], (req, res) => {
+// Comprehensive Health check endpoints for Cloud Run, Kubernetes, Render, and reverse proxy
+app.get(['/health', '/_ah/health', '/healthz', '/api/health', '/api/health/ready'], (req, res) => {
   res.status(200).json({
     status: 'ok',
     timestamp: new Date().toISOString(),
   });
 });
 
-app.head(['/', '/health', '/_ah/health', '/healthz', '/api/health'], (req, res) => {
+app.head(['/', '/health', '/_ah/health', '/healthz', '/api/health', '/api/health/ready'], (req, res) => {
   res.sendStatus(200);
 });
 

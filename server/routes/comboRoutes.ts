@@ -864,13 +864,19 @@ export function createComboRouter(deps: ComboRouterDeps = {}): Router {
       const allCourses = await store.getCourseDocs(authRes.context.idToken);
       const nowIso = new Date().toISOString();
 
+      const adminEmailNorm = (authRes.context.email || '').toLowerCase().trim();
+      const adminActor = authRes.context.email || authRes.context.uid;
+      const effectivePaid = Math.max(0, Math.round(Number(reqDoc.finalPayableAmount ?? combo.sellingPrice) || 0));
+
       await store.updateEnrollmentRequestDoc(
         requestId,
         {
           status: 'confirmed',
           confirmedAt: nowIso,
           confirmedAtIso: nowIso,
-          confirmedBy: authRes.context.email || authRes.context.uid,
+          confirmedBy: adminActor,
+          confirmedByUid: authRes.context.uid,
+          confirmedByEmail: adminEmailNorm,
           confirmedByName: authRes.context.email || 'Admin',
           updatedAt: nowIso,
         },
@@ -885,13 +891,53 @@ export function createComboRouter(deps: ComboRouterDeps = {}): Router {
         studentName: reqDoc.studentName,
         studentEmail: reqDoc.studentEmail,
         studentAccountNumber: reqDoc.studentAccountNumber,
-        purchasePrice: Number(reqDoc.finalPayableAmount) || combo.sellingPrice,
+        purchasePrice: effectivePaid,
         paymentReference: `REQ_${requestId}`,
-        grantedBy: authRes.context.email || authRes.context.uid,
+        grantedBy: adminActor,
+        grantedByUid: authRes.context.uid,
+        grantedByEmail: adminEmailNorm,
+        grantedByName: authRes.context.email || 'Admin',
         requestId,
         expiresAt: typeof req.body?.expiresAt === 'string' ? req.body.expiresAt : null,
         idToken: authRes.context.idToken,
       });
+
+      if (effectivePaid > 0) {
+        const pricing = calculateComboPricing(combo.courseIds, allCourses, combo.sellingPrice);
+        const saleId = `sale_combo_req_${requestId}`;
+        await store
+          .saveSaleDoc(
+            saleId,
+            {
+              id: saleId,
+              requestId,
+              studentUid: reqDoc.studentUid,
+              studentId: String(reqDoc.studentAccountNumber || ''),
+              studentName: String(reqDoc.studentName || 'Student'),
+              studentEmail: String(reqDoc.studentEmail || ''),
+              courseId: combo.id,
+              courseTitle: combo.name,
+              isCombo: true,
+              comboId: combo.id,
+              comboCourseIds: pricing.courseIds,
+              amountPaid: effectivePaid,
+              finalPrice: effectivePaid,
+              originalPrice: pricing.originalTotalPrice,
+              paymentStatus: 'paid',
+              date: nowIso,
+              createdAt: nowIso,
+              confirmedBy: adminActor,
+              confirmedByUid: authRes.context.uid,
+              confirmedByEmail: adminEmailNorm,
+              grantedBy: adminActor,
+              grantedByUid: authRes.context.uid,
+              grantedByEmail: adminEmailNorm,
+              grantedByName: authRes.context.email || 'Admin',
+            },
+            authRes.context.idToken
+          )
+          .catch(() => {});
+      }
 
       return res.json({
         ok: true,

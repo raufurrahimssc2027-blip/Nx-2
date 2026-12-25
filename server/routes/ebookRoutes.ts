@@ -542,7 +542,7 @@ export function createEbookRouter(deps: EbookRouterDeps = {}): Router {
       }
       res.setHeader(
         'Set-Cookie',
-        `${DRIVE_OAUTH_NONCE_COOKIE}=${encodeURIComponent(started.nonce)}; HttpOnly; Secure; SameSite=None; Path=/api/ebooks/drive-oauth/callback; Max-Age=600`
+        `${DRIVE_OAUTH_NONCE_COOKIE}=${encodeURIComponent(started.nonce)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/api/ebooks/drive-oauth/callback; Max-Age=600`
       );
       return res.json({
         ok: true,
@@ -555,7 +555,7 @@ export function createEbookRouter(deps: EbookRouterDeps = {}): Router {
   });
 
   const handleDriveOAuthCallback = async (req: Request, res: Response) => {
-    const clearCookie = `${DRIVE_OAUTH_NONCE_COOKIE}=; HttpOnly; Secure; SameSite=None; Path=/api/ebooks/drive-oauth/callback; Max-Age=0`;
+    const clearCookie = `${DRIVE_OAUTH_NONCE_COOKIE}=; HttpOnly; Secure; SameSite=None; Partitioned; Path=/api/ebooks/drive-oauth/callback; Max-Age=0`;
     res.setHeader('Set-Cookie', clearCookie);
 
     const oauthErr = typeof req.query.error === 'string' ? req.query.error.trim() : '';

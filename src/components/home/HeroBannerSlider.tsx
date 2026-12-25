@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { HomepageBanner } from '../../types/homepage';
 import { useLanguage } from '../../context/LanguageContext';
 import { useApp } from '../../context/AppContext';
@@ -15,6 +15,10 @@ export const HeroBannerSlider: React.FC<HeroBannerSliderProps> = React.memo(({ b
   const { language } = useLanguage();
   const { navigateTo } = useApp();
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [prevIndex, setPrevIndex] = useState<number | null>(null);
+  const [direction, setDirection] = useState<'next' | 'prev' | 'init'>('init');
+  const [transitionSeq, setTransitionSeq] = useState(0);
+  const exitTimerRef = useRef<number | null>(null);
 
   const activeBanners = useMemo(() => {
     const now = new Date();
@@ -26,11 +30,54 @@ export const HeroBannerSlider: React.FC<HeroBannerSliderProps> = React.memo(({ b
     });
   }, [banners]);
 
+  const goToIndex = useCallback(
+    (targetIdx: number, dir: 'next' | 'prev') => {
+      if (activeBanners.length <= 1) return;
+      const normalized = ((targetIdx % activeBanners.length) + activeBanners.length) % activeBanners.length;
+      setCurrentIndex((prev) => {
+        if (prev === normalized) return prev;
+        setPrevIndex(prev);
+        setDirection(dir);
+        setTransitionSeq((s) => s + 1);
+        if (exitTimerRef.current !== null) {
+          window.clearTimeout(exitTimerRef.current);
+        }
+        exitTimerRef.current = window.setTimeout(() => {
+          exitTimerRef.current = null;
+          setPrevIndex(null);
+        }, 620);
+        return normalized;
+      });
+    },
+    [activeBanners.length]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (activeBanners.length <= 1) return;
     const interval = setInterval(() => {
       if (document.hidden) return;
-      setCurrentIndex((prev) => (prev + 1) % activeBanners.length);
+      setCurrentIndex((prev) => {
+        const next = (prev + 1) % activeBanners.length;
+        setPrevIndex(prev);
+        setDirection('next');
+        setTransitionSeq((s) => s + 1);
+        if (exitTimerRef.current !== null) {
+          window.clearTimeout(exitTimerRef.current);
+        }
+        exitTimerRef.current = window.setTimeout(() => {
+          exitTimerRef.current = null;
+          setPrevIndex(null);
+        }, 620);
+        return next;
+      });
     }, 6000);
     return () => clearInterval(interval);
   }, [activeBanners.length]);
@@ -47,33 +94,62 @@ export const HeroBannerSlider: React.FC<HeroBannerSliderProps> = React.memo(({ b
 
   if (activeBanners.length === 0) return null;
 
-  const current = activeBanners[currentIndex] || activeBanners[0];
+  const safeCurrentIndex = currentIndex % activeBanners.length;
+  const current = activeBanners[safeCurrentIndex] || activeBanners[0];
+  const outgoing = prevIndex !== null ? activeBanners[prevIndex % activeBanners.length] : null;
+
   const title = language === 'bn' ? current.titleBn || current.title : current.title;
   const subtitle = language === 'bn' ? current.subtitleBn || current.subtitle : current.subtitle;
   const actionText = language === 'bn' ? current.actionTextBn || current.actionText : current.actionText;
 
-  const handleNext = () => {
-    setCurrentIndex((prev) => (prev + 1) % activeBanners.length);
-  };
+  const handleNext = () => goToIndex(safeCurrentIndex + 1, 'next');
+  const handlePrev = () => goToIndex(safeCurrentIndex - 1, 'prev');
 
-  const handlePrev = () => {
-    setCurrentIndex((prev) => (prev - 1 + activeBanners.length) % activeBanners.length);
-  };
+  const enterClass =
+    direction === 'next'
+      ? 'hero-banner-enter-next'
+      : direction === 'prev'
+        ? 'hero-banner-enter-prev'
+        : '';
 
   return (
     <AnimatedView glow="blue" glowIntensity="subtle">
-      <div className="relative rounded-3xl overflow-hidden aspect-[16/9] sm:aspect-[21/9] shadow-lg border border-[var(--border-color)] group">
-        <ThumbnailImage
-          src={getDirectImageUrl(current.imageUrl, undefined, 960)}
-          alt={title}
-          priority
-          width={960}
-          height={411}
-          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-        />
+      <div className="relative rounded-3xl overflow-hidden aspect-[16/9] sm:aspect-[21/9] shadow-lg border border-[var(--border-color)] group bg-slate-950">
+        {outgoing && outgoing.id !== current.id && (
+          <div
+            key={`out-${outgoing.id}-${transitionSeq}`}
+            aria-hidden="true"
+            className="absolute inset-0 z-0 hero-banner-exit pointer-events-none"
+          >
+            <ThumbnailImage
+              src={getDirectImageUrl(outgoing.imageUrl, undefined, 960)}
+              alt=""
+              width={960}
+              height={411}
+              className="w-full h-full object-cover"
+            />
+          </div>
+        )}
 
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent flex flex-col justify-end p-5 sm:p-6">
-          <div className="max-w-xl space-y-2">
+        <div
+          key={`in-${current.id}-${transitionSeq}`}
+          className={`absolute inset-0 z-[1] ${enterClass}`}
+        >
+          <ThumbnailImage
+            src={getDirectImageUrl(current.imageUrl, undefined, 960)}
+            alt={title}
+            priority
+            width={960}
+            height={411}
+            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+          />
+        </div>
+
+        <div className="absolute inset-0 z-[2] bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent flex flex-col justify-end p-5 sm:p-6">
+          <div
+            key={`txt-${current.id}-${transitionSeq}`}
+            className={`max-w-xl space-y-2 ${transitionSeq > 0 ? 'hero-banner-text-in' : ''}`}
+          >
             <h2 className="nx-h2 text-white line-clamp-1">
               {title}
             </h2>
@@ -124,10 +200,10 @@ export const HeroBannerSlider: React.FC<HeroBannerSliderProps> = React.memo(({ b
                     key={idx}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setCurrentIndex(idx);
+                      goToIndex(idx, idx > safeCurrentIndex ? 'next' : 'prev');
                     }}
-                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      idx === currentIndex ? 'w-6 bg-[var(--brand-primary)]' : 'w-1.5 bg-white/40'
+                    className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                      idx === safeCurrentIndex ? 'w-6 bg-[var(--brand-primary)]' : 'w-1.5 bg-white/40'
                     }`}
                   />
                 ))}

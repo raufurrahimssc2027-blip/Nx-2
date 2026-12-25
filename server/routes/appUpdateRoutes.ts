@@ -42,7 +42,7 @@ export function createPublicAppUpdateRouter(): Router {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
       const platform = String(
-        req.query.platform || req.header('x-nexora-platform') || 'android'
+        req.query.platform || req.header('x-nexora-platform') || ''
       )
         .toLowerCase()
         .trim();
@@ -52,6 +52,20 @@ export function createPublicAppUpdateRouter(): Router {
       const installedVersionName = String(
         req.query.versionName ?? req.header('x-nexora-version-name') ?? ''
       ).trim();
+
+      if (platform !== 'android') {
+        return res.status(200).json({
+          ok: true,
+          checkedAt: new Date().toISOString(),
+          platform: platform || 'web',
+          installedVersionCode,
+          installedVersionName: installedVersionName || null,
+          action: 'none',
+          status: 'disabled',
+          isPublished: false,
+          update: null,
+        });
+      }
 
       const stored = await getStoredAppUpdateDocument(true);
       const decision = evaluateAppUpdateDecision(stored, installedVersionCode, platform);
@@ -103,11 +117,23 @@ export function createPublicAppUpdateRouter(): Router {
       }
 
       const safeVer = stored.published.latestVersionName.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const downloadFileName = upstream.fileName || `Nexora-v${safeVer}.apk`;
+      const fallbackFileName = `Nexora-v${safeVer}.apk`;
+      const cleanedUpstreamName = String(upstream.fileName || '')
+        .replace(/[\r\n"\\/:*?<>|\x00-\x1f\x7f]/g, '_')
+        .trim()
+        .slice(0, 120);
+      const rawSafeName = cleanedUpstreamName || fallbackFileName;
+      const ensuredApkName = rawSafeName.toLowerCase().endsWith('.apk')
+        ? rawSafeName
+        : `${rawSafeName}.apk`;
+      const asciiSafeName = ensuredApkName.replace(/[^\x20-\x7E]/g, '_') || fallbackFileName;
 
       res.status(upstream.status);
       res.setHeader('Content-Type', upstream.contentType);
-      res.setHeader('Content-Disposition', `attachment; filename="${downloadFileName}"`);
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${asciiSafeName}"; filename*=UTF-8''${encodeURIComponent(ensuredApkName)}`
+      );
       res.setHeader('Cache-Control', 'no-store');
       if (upstream.acceptRanges) res.setHeader('Accept-Ranges', upstream.acceptRanges);
       if (upstream.contentLength) res.setHeader('Content-Length', upstream.contentLength);

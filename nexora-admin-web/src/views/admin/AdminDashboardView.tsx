@@ -1134,10 +1134,10 @@ export const AdminDashboardView: React.FC = () => {
                   ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)] shadow-sm'
                   : 'bg-[var(--surface-primary)] hover:bg-[var(--surface-secondary)] border-[var(--border-color)] text-[var(--text-primary)]'
               }`}
-              title="টেলিগ্রাম ও হোয়াটসঅ্যাপ ইউজারনেম সেটিংস"
+              title="App Download ও কন্টাক্ট সেটিংস"
             >
               <MessageSquare className="w-3.5 h-3.5" />
-              <span>কন্টাক্ট চ্যানেল (WA / TG)</span>
+              <span>সেটিংস ও App Download</span>
             </button>
           </div>
         </div>
@@ -1345,7 +1345,7 @@ export const AdminDashboardView: React.FC = () => {
             }`}
           >
             <MessageSquare className="w-4 h-4" />
-            <span>কন্টাক্ট সেটিংস (WA / TG)</span>
+            <span>সেটিংস ও App Download</span>
           </button>
         </div>
 

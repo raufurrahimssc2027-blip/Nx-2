@@ -575,12 +575,17 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): Rou
         message: copyResult.body,
         messageBn: copyResult.body,
         createdAtMs: nowMs,
-        targetAudience: isNewCourseBroadcast ? 'all_students' : 'enrolled_students',
+        targetAudience: isNewCourseBroadcast ? 'all_students' : 'enrolled_course',
         targetCourseId: courseId,
         ...(subjectId ? { targetSubjectId: subjectId } : {}),
         ...(chapterId ? { targetChapterId: chapterId } : {}),
         ...(lectureId ? { targetLectureId: lectureId } : {}),
-        ...(isNewCourseBroadcast ? {} : { targetStudentUids: resolved.studentUids }),
+        ...(isNewCourseBroadcast
+          ? {}
+          : {
+              targetUserIds: resolved.studentUids,
+              targetStudentUids: resolved.studentUids,
+            }),
         action: copyResult.action,
         triggeredByUid: ctx.uid,
         triggeredByRole: ctx.role,

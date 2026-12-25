@@ -1,18 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
+  ChevronRight,
   Download,
-  Smartphone,
+  Play,
+  RefreshCw,
   Wrench,
   X,
-  RefreshCw,
-  ExternalLink,
-  AlertTriangle,
 } from 'lucide-react';
-import { NexoraLogo } from '../branding/NexoraLogo';
 import { useTheme } from '../../context/ThemeContext';
-import { openExternalUpdateUrl } from '../../lib/appUpdateService';
+import {
+  DEFAULT_UPDATE_MESSAGE,
+  DEFAULT_UPDATE_TITLE,
+  isNativeAndroidApk,
+  openExternalUpdateUrl,
+  validateYouTubeTutorialUrl,
+} from '../../lib/appUpdateService';
 import type { PublicAppUpdatePayload } from '../../types/appUpdate';
-import { UpdateTutorialSection } from './UpdateTutorialSection';
+import { YouTubeTutorialModal } from './YouTubeTutorialModal';
 
 interface MandatoryUpdateScreenProps {
   mode: 'mandatory' | 'maintenance';
@@ -37,184 +43,360 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
 }) => {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
+
+  const [isOpeningLink, setIsOpeningLink] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [entered, setEntered] = useState(false);
 
-  // Strict scroll lock
+  const tutorialCheck = useMemo(
+    () => validateYouTubeTutorialUrl(update?.tutorialVideoUrl || update?.tutorialYoutubeUrl || ''),
+    [update?.tutorialVideoUrl, update?.tutorialYoutubeUrl]
+  );
+  const hasValidTutorial =
+    mode !== 'maintenance' &&
+    !tutorialCheck.isEmpty &&
+    tutorialCheck.valid &&
+    Boolean(tutorialCheck.videoId);
+
+  // Strict scroll lock blocking main app interaction until installed version meets requirement
   useEffect(() => {
-    const originalOverflow = document.body.style.overflow;
-    const originalPosition = document.body.style.position;
-    const originalWidth = document.body.style.width;
+    if (!isPreview && !isNativeAndroidApk()) return;
+    const raf = window.requestAnimationFrame(() => setEntered(true));
+    const html = document.documentElement;
+    const body = document.body;
+    const originalBodyOverflow = body.style.overflow;
+    const originalHtmlOverflow = html.style.overflow;
 
-    document.body.style.overflow = 'hidden';
-    document.body.style.position = 'fixed';
-    document.body.style.width = '100%';
+    html.classList.add('nexora-modal-open');
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
 
-    const preventScroll = (e: Event) => {
-      e.preventDefault();
+    const preventBackgroundTouch = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-mandatory-update-scroll="true"]')) {
+        return;
+      }
+      if (e.cancelable) {
+        e.preventDefault();
+      }
     };
 
-    window.addEventListener('wheel', preventScroll, { passive: false });
-    window.addEventListener('touchmove', preventScroll, { passive: false });
+    window.addEventListener('touchmove', preventBackgroundTouch, { passive: false });
 
     return () => {
-      document.body.style.overflow = originalOverflow;
-      document.body.style.position = originalPosition;
-      document.body.style.width = originalWidth;
-      window.removeEventListener('wheel', preventScroll);
-      window.removeEventListener('touchmove', preventScroll);
+      window.cancelAnimationFrame(raf);
+      html.style.overflow = originalHtmlOverflow;
+      body.style.overflow = originalBodyOverflow;
+      html.classList.remove('nexora-modal-open');
+      window.removeEventListener('touchmove', preventBackgroundTouch);
     };
   }, []);
 
   const apkUrl = (update?.apkUrl || update?.apkDriveUrl || '').trim();
+  const latestVersionName = update?.latestVersionName || update?.versionName || '1.0.0';
+  const heading =
+    mode === 'maintenance'
+      ? 'অ্যাপ রক্ষণাবেক্ষণ চলছে'
+      : (update?.updateTitle || '').trim() || DEFAULT_UPDATE_TITLE;
+  const message =
+    mode === 'maintenance'
+      ? update.maintenanceMessage ||
+        'সার্ভার ও অ্যাপ উন্নয়নের কাজ চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
+      : (update?.updateDescription || '').trim() || DEFAULT_UPDATE_MESSAGE;
+  const changelog = (update?.changelog || '').trim();
 
   const handleDownloadClick = async () => {
-    if (!apkUrl) return;
+    if (!apkUrl || isOpeningLink) return;
     setLinkError(null);
-    const res = await openExternalUpdateUrl(apkUrl);
-    if (!res.opened) {
-      setLinkError(res.error || 'ডাউনলোড লিংক ওপেন করা যায়নি।');
+    setIsOpeningLink(true);
+    try {
+      const res = await openExternalUpdateUrl(apkUrl);
+      if (!res.opened) {
+        setLinkError(
+          res.error || 'ডাউনলোড লিংক ওপেন করা যায়নি। অনুগ্রহ করে ব্রাউজার যাচাই করে আবার চেষ্টা করুন।'
+        );
+      }
+    } catch (err: any) {
+      setLinkError(err?.message || 'ডাউনলোড লিংক ওপেন করা যায়নি।');
+    } finally {
+      setIsOpeningLink(false);
     }
   };
 
-  return (
-    <div
-      id="nexora-manual-update-screen"
-      className={`fixed inset-0 z-[9950] w-full h-[100vh] h-[100dvh] overflow-hidden overscroll-none flex flex-col items-center justify-center px-4 py-4 select-none ${
-        isDark ? 'bg-[#060A12] text-[#F8FAFC]' : 'bg-[#F6F8FC] text-[#172033]'
-      }`}
-    >
-      {/* Subtle top-down radial accent */}
+  const screenNode = (
+    <>
       <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0"
-        style={{
-          background: isDark
-            ? 'radial-gradient(circle at 50% 18%, rgba(59, 130, 246, 0.14) 0%, rgba(124, 58, 237, 0.06) 38%, rgba(6, 10, 18, 0) 70%)'
-            : 'radial-gradient(circle at 50% 18%, rgba(37, 99, 235, 0.09) 0%, rgba(124, 58, 237, 0.04) 38%, rgba(246, 248, 252, 0) 70%)',
-        }}
-      />
-
-      {/* Top row: Preview Exit ONLY when opened from Admin Preview */}
-      {isPreview && (
-        <div className="absolute top-4 left-4 right-4 z-20 flex items-center justify-between rounded-xl px-3.5 py-2 bg-indigo-500/10 border border-indigo-500/25 max-w-md mx-auto">
-          <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">
-            Admin Preview Mode ({mode === 'maintenance' ? 'Maintenance' : 'Manual Update'})
-          </span>
-          {onExitPreview && (
-            <button
-              type="button"
-              onClick={onExitPreview}
-              className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>বন্ধ করুন</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Main Content Card */}
-      <main className="relative z-10 w-full max-w-md my-auto">
+        id="nexora-manual-update-screen"
+        data-no-scroll-motion="true"
+        data-mandatory-update-scroll="true"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="force-update-title"
+        className={`fixed inset-0 z-[9950] w-full h-[100dvh] overflow-y-auto overscroll-contain flex flex-col items-center px-4 py-6 ${
+          isDark ? 'bg-[#060C18] text-[#F8FAFC]' : 'bg-[#F4F6FB] text-[#172033]'
+        }`}
+      >
+        {/* Subtle blue/violet background tint */}
         <div
-          className={`rounded-3xl p-5 sm:p-6 border shadow-xl space-y-4 ${
-            isDark
-              ? 'bg-[#0F1726]/95 border-[#243247] shadow-black/40'
-              : 'bg-white/95 border-[#E4E8EF] shadow-slate-900/5'
-          }`}
-        >
-          {/* Logo & Header */}
-          <div className="flex flex-col items-center text-center space-y-2.5">
-            <NexoraLogo variant="horizontal" size="sm" lightMode={!isDark} showSubtitle={true} />
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0"
+          style={{
+            background: isDark
+              ? 'radial-gradient(ellipse at 50% 12%, rgba(99, 102, 241, 0.14) 0%, rgba(59, 130, 246, 0.06) 42%, rgba(6, 12, 24, 0) 75%)'
+              : 'radial-gradient(ellipse at 50% 12%, rgba(99, 102, 241, 0.09) 0%, rgba(59, 130, 246, 0.05) 42%, rgba(244, 246, 251, 0) 75%)',
+          }}
+        />
 
+        {/* Preview Exit ONLY shown in Admin Preview mode */}
+        {isPreview && (
+          <div className="relative z-20 w-full max-w-[400px] mb-3 flex items-center justify-between rounded-xl px-3.5 py-2 bg-indigo-500/10 border border-indigo-500/25">
+            <span className="text-xs font-medium text-indigo-600 dark:text-indigo-300">
+              Admin Preview ({mode === 'maintenance' ? 'Maintenance' : 'Force Update'})
+            </span>
+            {onExitPreview && (
+              <button
+                type="button"
+                onClick={onExitPreview}
+                className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-medium flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>বন্ধ করুন</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Main Blocking Update Card (NO close button, NO "পরে করব") */}
+        <main className="relative z-10 w-full max-w-[400px] my-auto">
+          <div
+            className={`relative rounded-2xl border shadow-2xl overflow-hidden transition-all duration-200 ease-out motion-reduce:transition-none motion-reduce:transform-none ${
+              entered ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2.5 scale-[0.985]'
+            } ${
+              isDark
+                ? 'bg-[#0C1424]/96 border-[#2A3B59] shadow-black/60'
+                : 'bg-white/96 border-[#D8E1F0] shadow-slate-900/14'
+            }`}
+          >
+            {/* Delicate top wash */}
             <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center ${
-                mode === 'maintenance'
-                  ? 'bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25'
-                  : 'bg-gradient-to-br from-blue-600/15 to-violet-600/15 text-blue-600 dark:text-blue-400 border border-blue-500/25'
-              }`}
-            >
-              {mode === 'maintenance' ? (
-                <Wrench className="w-6 h-6" />
-              ) : (
-                <Smartphone className="w-6 h-6" />
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-28"
+              style={{
+                background: isDark
+                  ? 'radial-gradient(ellipse at 50% 0%, rgba(99, 102, 241, 0.16) 0%, rgba(59, 130, 246, 0.08) 45%, rgba(12, 20, 36, 0) 80%)'
+                  : 'radial-gradient(ellipse at 50% 0%, rgba(99, 102, 241, 0.10) 0%, rgba(59, 130, 246, 0.06) 45%, rgba(255, 255, 255, 0) 80%)',
+              }}
+            />
+
+            <div className="relative z-10 p-5 sm:p-6 space-y-5">
+              {/* Icon */}
+              <div
+                className={`w-12 h-12 rounded-xl flex items-center justify-center border ${
+                  mode === 'maintenance'
+                    ? 'bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-300'
+                    : 'bg-gradient-to-br from-blue-600/12 via-indigo-500/12 to-violet-600/15 border-indigo-500/20 text-blue-600 dark:text-indigo-300'
+                }`}
+              >
+                {mode === 'maintenance' ? (
+                  <Wrench className="w-5 h-5" />
+                ) : (
+                  <Download className="w-5 h-5" />
+                )}
+              </div>
+
+              {/* Heading, version metadata & message */}
+              <div className="space-y-2">
+                <div className="space-y-1.5">
+                  <h1
+                    id="force-update-title"
+                    className="text-xl font-semibold leading-snug tracking-tight text-[var(--text-heading)]"
+                    style={{ textWrap: 'balance' }}
+                  >
+                    {heading}
+                  </h1>
+                  {mode === 'mandatory' && (
+                    <div
+                      className={`flex flex-wrap items-center gap-2 text-xs tabular-nums ${
+                        isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                      }`}
+                    >
+                      <span className="font-mono font-medium text-blue-600 dark:text-indigo-300">
+                        v{latestVersionName}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono">বর্তমান v{installedVersionName}</span>
+                    </div>
+                  )}
+                </div>
+
+                <p
+                  className={`text-sm leading-relaxed ${
+                    isDark ? 'text-[#CBD5E1]' : 'text-[#334155]'
+                  }`}
+                >
+                  {message}
+                </p>
+              </div>
+
+              {/* Optional Changelog */}
+              {mode === 'mandatory' && changelog && (
+                <div
+                  className={`pt-3.5 border-t space-y-1.5 ${
+                    isDark ? 'border-[#202E47]' : 'border-[#E6ECF5]'
+                  }`}
+                >
+                  <p
+                    className={`text-xs font-medium ${
+                      isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    নতুন কী থাকছে
+                  </p>
+                  <p
+                    className={`text-xs leading-relaxed whitespace-pre-line ${
+                      isDark ? 'text-[#CBD5E1]' : 'text-[#334155]'
+                    }`}
+                  >
+                    {changelog}
+                  </p>
+                </div>
               )}
-            </div>
 
-            <div className="space-y-1">
-              <h1 className="text-lg sm:text-xl font-bold tracking-tight">
-                {mode === 'maintenance'
-                  ? 'অ্যাপ রক্ষণাবেক্ষণ চলছে'
-                  : 'New Version Available!'}
-              </h1>
-              <p className="text-xs font-medium text-[#667085] dark:text-[#94A3B8]">
-                {mode === 'maintenance'
-                  ? (update.maintenanceMessage || 'সার্ভার ও অ্যাপ উন্নয়নের কাজ চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।')
-                  : `Nexora v${update.latestVersionName || '1.0.0'} প্রকাশিত হয়েছে। নতুন সংস্করণটি ব্যবহার করতে নিচের নির্দেশনাগুলো অনুসরণ করুন।`}
-              </p>
+              {/* Clickable YouTube Tutorial Card (hidden when no valid YouTube URL is set) */}
+              {hasValidTutorial && (
+                <button
+                  type="button"
+                  onClick={() => setTutorialOpen(true)}
+                  className={`group w-full min-h-[58px] px-3.5 py-3 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                    isDark
+                      ? 'bg-[#121C30] border-[#26354F] hover:bg-[#17243D] hover:border-indigo-400/45'
+                      : 'bg-[#F5F7FC] border-[#DCE4F2] hover:bg-[#EDF1FA] hover:border-indigo-400/45'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 motion-reduce:transform-none ${
+                        isDark
+                          ? 'bg-indigo-500/20 text-indigo-300'
+                          : 'bg-indigo-600/10 text-indigo-600'
+                      }`}
+                    >
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold leading-tight text-[var(--text-heading)] truncate">
+                        কীভাবে আপডেট করবেন?
+                      </p>
+                      <p
+                        className={`text-xs mt-0.5 leading-tight truncate ${
+                          isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                        }`}
+                      >
+                        ভিডিও টিউটোরিয়াল দেখুন
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight
+                    className={`w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transform-none ${
+                      isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                    }`}
+                  />
+                </button>
+              )}
+
+              {/* Link Error */}
+              {linkError && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                    isDark
+                      ? 'bg-rose-500/10 border-rose-500/25 text-rose-300'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{linkError}</span>
+                </div>
+              )}
+
+              {/* Primary Action */}
+              <div className="space-y-2.5 pt-1">
+                {mode === 'maintenance' ? (
+                  <button
+                    type="button"
+                    onClick={() => onRecheck?.()}
+                    disabled={isRechecking}
+                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isRechecking ? 'animate-spin' : ''}`} />
+                    <span>{isRechecking ? 'যাচাই করা হচ্ছে...' : 'পুনরায় যাচাই করুন'}</span>
+                  </button>
+                ) : apkUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadClick()}
+                    disabled={isOpeningLink}
+                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0C1424]"
+                  >
+                    {isOpeningLink ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Download className="w-4 h-4" />
+                    )}
+                    <span>{linkError ? 'আবার চেষ্টা করুন' : 'আপডেট ডাউনলোড করুন'}</span>
+                  </button>
+                ) : (
+                  <div
+                    className={`p-3 rounded-xl border text-center text-xs font-medium ${
+                      isDark
+                        ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                    }`}
+                  >
+                    এডমিন এখনো ডাউনলোড লিংক যুক্ত করেননি।
+                  </div>
+                )}
+
+                {mode === 'mandatory' && (
+                  <p
+                    className={`text-center text-xs leading-relaxed ${
+                      isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    নতুন ভার্সন ইনস্টল করে অ্যাপ পুনরায় খুললে স্বয়ংক্রিয়ভাবে চালু হবে।
+                  </p>
+                )}
+
+                {isPreview && (
+                  <p className="text-center text-[11px] font-mono text-[#64748B] dark:text-[#94A3B8]">
+                    Build #{installedVersionCode} → #{update.latestVersionCode}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
+        </main>
+      </div>
 
-          {/* Version Details */}
-          {mode === 'mandatory' && (
-            <div
-              className={`flex items-center justify-between p-3 rounded-2xl border text-xs font-mono ${
-                isDark ? 'bg-[#141E2D] border-[#243247]' : 'bg-[#F6F8FC] border-[#E4E8EF]'
-              }`}
-            >
-              <div>
-                <span className="text-[#667085] dark:text-[#94A3B8] text-[11px] block">Current</span>
-                <span className="font-bold">v{installedVersionName}</span>
-              </div>
-              <div className="text-right">
-                <span className="text-blue-600 dark:text-blue-400 text-[11px] block">New Version</span>
-                <span className="font-bold text-blue-600 dark:text-blue-400">
-                  v{update.latestVersionName || '1.0.0'}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Professional Update Tutorial Section */}
-          {mode !== 'maintenance' && (
-            <UpdateTutorialSection tutorialVideoUrl={update?.tutorialVideoUrl} isDark={isDark} />
-          )}
-
-          {/* Download Button / Actions */}
-          <div className="space-y-2 pt-1">
-            {linkError && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                <span>{linkError}</span>
-              </div>
-            )}
-            {mode === 'maintenance' ? (
-              <button
-                type="button"
-                onClick={() => onRecheck?.()}
-                disabled={isRechecking}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl btn-nexora-primary text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRechecking ? 'animate-spin' : ''}`} />
-                <span>{isRechecking ? 'যাচাই করা হচ্ছে...' : 'পুনরায় যাচাই করুন (Check Again)'}</span>
-              </button>
-            ) : apkUrl ? (
-              <button
-                type="button"
-                onClick={handleDownloadClick}
-                className="w-full min-h-[46px] px-5 py-3 rounded-2xl btn-nexora-primary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download New APK (নতুন APK ডাউনলোড)</span>
-                <ExternalLink className="w-3.5 h-3.5 opacity-80 ml-0.5" />
-              </button>
-            ) : (
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-center text-xs text-amber-700 dark:text-amber-300 font-medium">
-                এডমিন এখনো ডাউনলোড লিংক (APK URL) সেট করেননি। অনুগ্রহ করে কিছুক্ষণ পর চেষ্টা করুন।
-              </div>
-            )}
-          </div>
-        </div>
-      </main>
-    </div>
+      {/* Inline YouTube tutorial player — closing returns to Force Update with Force Update still active */}
+      {tutorialOpen && hasValidTutorial && tutorialCheck.videoId && (
+        <YouTubeTutorialModal
+          videoId={tutorialCheck.videoId}
+          watchUrl={tutorialCheck.watchUrl}
+          embedUrl={tutorialCheck.embedUrl}
+          title="কীভাবে আপডেট করবেন?"
+          onClose={() => setTutorialOpen(false)}
+        />
+      )}
+    </>
   );
+
+  if (!isPreview && !isNativeAndroidApk()) {
+    return null;
+  }
+
+  if (typeof document === 'undefined') {
+    return screenNode;
+  }
+  return createPortal(screenNode, document.body);
 };

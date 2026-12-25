@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useLanguage } from '../context/LanguageContext';
 import { useApp } from '../context/AppContext';
 import { StackedFeaturedCourseSlider } from '../components/home/StackedFeaturedCourseSlider';
@@ -95,7 +96,7 @@ export const HomeView: React.FC = React.memo(() => {
   const showQuizFeature = isSectionVisible('regular_exam_quiz');
   const showLearningFeatures = showLiveFeature || showPracticeFeature || showQuizFeature;
   const showReviews = isSectionVisible('student_reviews');
-  const showAppPromo = isSectionVisible('app_promotion');
+  const showAppPromo = !Capacitor.isNativePlatform() && isSectionVisible('app_promotion');
   const showSupport = isSectionVisible('support_contact');
   const showFaq = isSectionVisible('faq_section');
   const showFooter = isSectionVisible('footer_section');

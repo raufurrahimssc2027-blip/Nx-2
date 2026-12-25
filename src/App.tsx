@@ -3,17 +3,18 @@ import { NavigationTab, ScreenView } from './types';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AppProvider, useApp } from './context/AppContext';
-import { initCapacitorBridge, exitAndroidApp, hideNativeSplash, syncNativeStatusBar } from './lib/capacitor';
+import { initCapacitorBridge, exitAndroidApp, hideNativeSplash, isNativeAndroid, syncNativeStatusBar } from './lib/capacitor';
 import { executeTopBackHandler } from './lib/backHandler';
 import { initNativeNotifications } from './lib/nativeNotificationService';
 import { resetScrollVelocityTracker } from './components/common/AnimatedView';
 import { scheduleIdleTask, shouldAvoidHeavyPrefetch } from './lib/appViewCache';
 import { isFirebasePausedForReading } from './lib/firebaseReadingIsolation';
-import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 import {
   checkForAppUpdate,
   dismissOptionalUpdateForSession,
   isOptionalUpdateDismissed,
+  recheckInstalledVersionAgainstUpdate,
 } from './lib/appUpdateService';
 import type { AppUpdateCheckResponse } from './types/appUpdate';
 
@@ -28,6 +29,12 @@ import { BottomNavigation } from './components/common/BottomNavigation';
 import { Toast } from './components/common/Toast';
 import { OfflineBanner } from './components/common/OfflineBanner';
 import { GlobalAmbientBackground } from './components/common/GlobalAmbientBackground';
+import { FeatureComingSoonView } from './components/common/FeatureComingSoonView';
+import {
+  FEATURE_FLAGS,
+  detectDirectFeatureDeepLink,
+  requestOpenAiAssistant,
+} from './config/featureFlags';
 
 // Lazy-Loaded Secondary Views & Heavy Modules (with eager preloading for main nav tabs)
 const loadCoursesView = () => import('./views/CoursesView').then((m) => ({ default: m.CoursesView }));
@@ -68,7 +75,9 @@ export function preloadMainTabChunks() {
   if (mainTabsPreloaded) return;
   mainTabsPreloaded = true;
   void loadCoursesView();
-  void loadEbooksView();
+  if (!FEATURE_FLAGS.EBOOKS_COMING_SOON) {
+    void loadEbooksView();
+  }
   void loadLearnView();
   void loadQuizView();
   void loadPerformanceView();
@@ -96,7 +105,7 @@ const PRIMARY_SECONDARY_LOADERS: Array<() => Promise<unknown>> = [
 ];
 
 const HEAVY_SECONDARY_LOADERS: Array<() => Promise<unknown>> = [
-  loadEbookDetailsView,
+  ...(FEATURE_FLAGS.EBOOKS_COMING_SOON ? [] : [loadEbookDetailsView]),
   loadClassView,
   loadSlideView,
 ];
@@ -259,8 +268,10 @@ const AppContent: React.FC = () => {
   const [isRecheckingUpdate, setIsRecheckingUpdate] = useState(false);
   const [optionalDismissedVersion, setOptionalDismissedVersion] = useState<number | null>(null);
 
+  const isNativeAndroidApk = isNativeAndroid();
+
   const runAppUpdateCheck = React.useCallback(async () => {
-    if (isFirebasePausedForReading()) return;
+    if (!isNativeAndroid() || isFirebasePausedForReading()) return;
     setIsRecheckingUpdate(true);
     try {
       const res = await checkForAppUpdate();
@@ -272,20 +283,56 @@ const AppContent: React.FC = () => {
     }
   }, []);
 
-  // Check for Android APK updates cleanly once per native Android launch (cached in memory for session)
+  const recheckInstalledOnResume = React.useCallback(async () => {
+    if (!isNativeAndroid()) return;
+    setIsRecheckingUpdate(true);
+    try {
+      const refreshed = await recheckInstalledVersionAgainstUpdate();
+      if (refreshed && refreshed.ok) {
+        setAppUpdateResult(refreshed);
+      }
+    } finally {
+      setIsRecheckingUpdate(false);
+    }
+  }, []);
+
+  // Check for Android APK updates once per native Android cold launch (at most 1 Firestore read),
+  // and re-read ONLY native Android versionCode on app resume (0 Firestore reads).
   useEffect(() => {
-    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    if (!isNativeAndroid()) {
       return;
     }
 
+    let isDisposed = false;
     const startupTimer = window.setTimeout(() => {
       void runAppUpdateCheck();
     }, 650);
 
+    let removeAppStateListener: (() => Promise<void>) | null = null;
+    void CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive && !isDisposed) {
+        void recheckInstalledOnResume();
+      }
+    })
+      .then((handle) => {
+        if (isDisposed) {
+          void handle.remove();
+        } else {
+          removeAppStateListener = () => handle.remove();
+        }
+      })
+      .catch(() => {
+        // Ignore listener setup errors on unsupported WebView environments
+      });
+
     return () => {
+      isDisposed = true;
       window.clearTimeout(startupTimer);
+      if (removeAppStateListener) {
+        void removeAppStateListener();
+      }
     };
-  }, [runAppUpdateCheck]);
+  }, [runAppUpdateCheck, recheckInstalledOnResume]);
 
   // Preload JS bundles immediately on app boot (during splash) so chunks are already cached before user interaction
   useEffect(() => {
@@ -455,6 +502,43 @@ const AppContent: React.FC = () => {
       hideNativeSplash(200);
     }
   }, [currentView]);
+
+  const lastAppliedFeatureDeepLinkRef = useRef<string | null>(null);
+  const isPastSplashForDeepLink = currentView !== 'splash';
+
+  // Route direct URLs, query parameters, and hash links for E-Books and AI Assistant
+  useEffect(() => {
+    if (!isPastSplashForDeepLink || currentView === 'welcome' || currentView === 'admin_panel') {
+      return;
+    }
+
+    const applyFeatureDeepLink = () => {
+      if (typeof window === 'undefined') return;
+      const locKey = `${window.location.pathname}|${window.location.search}|${window.location.hash}`;
+      if (lastAppliedFeatureDeepLinkRef.current === locKey) return;
+
+      const feature = detectDirectFeatureDeepLink(window.location);
+      if (!feature) return;
+
+      lastAppliedFeatureDeepLinkRef.current = locKey;
+      if (feature === 'ebooks') {
+        setActiveTab('ebooks');
+        if (currentViewRef.current !== 'main') {
+          navigateTo('main');
+        }
+      } else if (feature === 'ai') {
+        requestOpenAiAssistant();
+      }
+    };
+
+    applyFeatureDeepLink();
+    window.addEventListener('hashchange', applyFeatureDeepLink);
+    window.addEventListener('popstate', applyFeatureDeepLink);
+    return () => {
+      window.removeEventListener('hashchange', applyFeatureDeepLink);
+      window.removeEventListener('popstate', applyFeatureDeepLink);
+    };
+  }, [isPastSplashForDeepLink, currentView, setActiveTab, navigateTo]);
 
   const isPastSplash = currentView !== 'splash';
   const navActionsRef = useRef({
@@ -746,7 +830,15 @@ const AppContent: React.FC = () => {
         return <div key="course_details" className="animate-fade-in"><CourseDetailsView /></div>;
 
       case 'ebook_details':
-        return <div key="ebook_details" className="animate-fade-in"><EbookDetailsView /></div>;
+        return (
+          <div key="ebook_details" className="animate-fade-in">
+            {FEATURE_FLAGS.EBOOKS_COMING_SOON ? (
+              <FeatureComingSoonView feature="ebooks" onBack={goBack} />
+            ) : (
+              <EbookDetailsView />
+            )}
+          </div>
+        );
 
       case 'combo_details':
         return <div key="combo_details" className="animate-fade-in"><ComboDetailsView /></div>;
@@ -826,12 +918,14 @@ const AppContent: React.FC = () => {
   const showBottomNav = currentView === 'main' && !hideBottomNavigation;
 
   const isMandatoryOrMaintenance =
+    isNativeAndroidApk &&
     currentView !== 'splash' &&
     appUpdateResult?.ok === true &&
     Boolean(appUpdateResult.update) &&
     (appUpdateResult.action === 'mandatory' || appUpdateResult.action === 'maintenance');
 
   const showOptionalDialog =
+    isNativeAndroidApk &&
     !isMandatoryOrMaintenance &&
     currentView === 'main' &&
     appUpdateResult?.ok === true &&
@@ -854,7 +948,7 @@ const AppContent: React.FC = () => {
           aria-hidden={!showMainShell || undefined}
           className={
             showMainShell
-              ? 'min-h-screen app-canvas flex flex-col justify-between transition-colors w-full relative'
+              ? 'min-h-screen app-canvas flex flex-col justify-between transition-colors w-full relative overflow-x-clip'
               : 'hidden'
           }
         >
@@ -877,9 +971,13 @@ const AppContent: React.FC = () => {
             )}
             {(visitedTabs.includes('ebooks') || displayTab === 'ebooks') && (
               <div data-tab-pane="ebooks" className={displayTab === 'ebooks' ? 'block animate-tab-enter' : 'hidden'}>
-                <Suspense fallback={null}>
-                  <EbooksView />
-                </Suspense>
+                {FEATURE_FLAGS.EBOOKS_COMING_SOON ? (
+                  <FeatureComingSoonView feature="ebooks" onBack={() => setActiveTab('home')} />
+                ) : (
+                  <Suspense fallback={null}>
+                    <EbooksView />
+                  </Suspense>
+                )}
               </div>
             )}
             {(visitedTabs.includes('learn') || displayTab === 'learn') && (
@@ -952,7 +1050,7 @@ const AppContent: React.FC = () => {
             installedVersionName={appUpdateResult.installedVersionName || '1.0'}
             installedVersionCode={appUpdateResult.installedVersionCode}
             update={appUpdateResult.update}
-            onRecheck={runAppUpdateCheck}
+            onRecheck={recheckInstalledOnResume}
             isRechecking={isRecheckingUpdate}
           />
         </Suspense>

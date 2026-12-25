@@ -1,5 +1,6 @@
 import {
   doc,
+  enableNetwork,
   getDoc,
   getDocFromServer,
   serverTimestamp,
@@ -18,9 +19,9 @@ import type {
 
 const APP_UPDATE_COLLECTION = 'settings';
 const APP_UPDATE_DOC_ID = 'appUpdate';
-const DEFAULT_UPDATE_TITLE = 'New Update Available';
-const DEFAULT_UPDATE_MESSAGE =
-  'Nexora-এর নতুন ভার্সন এসেছে। নতুন ফিচার ও উন্নত অভিজ্ঞতা পেতে এখনই আপডেট করুন।';
+export const DEFAULT_UPDATE_TITLE = 'নতুন আপডেট এসেছে!';
+export const DEFAULT_UPDATE_MESSAGE =
+  'Nexora-এর নতুন ভার্সন প্রকাশিত হয়েছে। সর্বশেষ ফিচার ও উন্নত অভিজ্ঞতা পেতে অ্যাপটি আপডেট করুন।';
 
 const ALLOWED_DRIVE_HOSTS = new Set([
   'drive.google.com',
@@ -117,6 +118,98 @@ export function validateGoogleDriveUrlClient(rawUrl: string): {
   };
 }
 
+const ALLOWED_YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'youtu.be',
+  'www.youtu.be',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+]);
+
+export function extractYouTubeVideoId(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const shortMatch = trimmed.match(/youtu\.be\/([a-zA-Z0-9_-]{11})/);
+  if (shortMatch?.[1]) return shortMatch[1];
+  const liveMatch = trimmed.match(/(?:youtube(?:-nocookie)?\.com\/live\/)([a-zA-Z0-9_-]{11})/);
+  if (liveMatch?.[1]) return liveMatch[1];
+  const fullMatch = trimmed.match(
+    /(?:youtube(?:-nocookie)?\.com\/(?:watch\?.*v=|embed\/|shorts\/|v\/))([a-zA-Z0-9_-]{11})/
+  );
+  if (fullMatch?.[1]) return fullMatch[1];
+  const vParamMatch = trimmed.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+  if (vParamMatch?.[1]) return vParamMatch[1];
+  return null;
+}
+
+export function validateYouTubeTutorialUrl(rawUrl?: string | null): {
+  valid: boolean;
+  isEmpty: boolean;
+  videoId: string | null;
+  watchUrl: string;
+  embedUrl: string;
+  error?: string;
+} {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    return { valid: true, isEmpty: true, videoId: null, watchUrl: '', embedUrl: '' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      valid: false,
+      isEmpty: false,
+      videoId: null,
+      watchUrl: '',
+      embedUrl: '',
+      error: 'সঠিক YouTube URL দিন (watch, youtu.be বা shorts)।',
+    };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      valid: false,
+      isEmpty: false,
+      videoId: null,
+      watchUrl: '',
+      embedUrl: '',
+      error: 'নিরাপদ HTTPS YouTube লিংক ব্যবহার করুন।',
+    };
+  }
+  if (!ALLOWED_YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return {
+      valid: false,
+      isEmpty: false,
+      videoId: null,
+      watchUrl: '',
+      embedUrl: '',
+      error: 'শুধুমাত্র অফিশিয়াল YouTube (youtube.com, youtu.be, shorts) লিংক অনুমোদিত।',
+    };
+  }
+  const videoId = extractYouTubeVideoId(trimmed);
+  if (!videoId) {
+    return {
+      valid: false,
+      isEmpty: false,
+      videoId: null,
+      watchUrl: '',
+      embedUrl: '',
+      error: 'YouTube লিংক থেকে Video ID শনাক্ত করা যায়নি।',
+    };
+  }
+  return {
+    valid: true,
+    isEmpty: false,
+    videoId,
+    watchUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0&playsinline=1&modestbranding=1`,
+  };
+}
+
 export function formatApkSize(bytes?: number | null): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return 'Unknown size';
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -163,6 +256,7 @@ function sanitizeFields(raw: any): AppUpdateConfigFields {
   const versionNameRaw = raw.latestVersionName ?? raw.versionName;
   const apkUrlRaw = raw.apkDriveUrl ?? raw.apkUrl;
   const msgRaw = raw.updateDescription ?? raw.updateMessage;
+  const tutorialRaw = raw.tutorialVideoUrl ?? raw.tutorialYoutubeUrl;
 
   return {
     latestVersionName:
@@ -172,7 +266,7 @@ function sanitizeFields(raw: any): AppUpdateConfigFields {
     latestVersionCode,
     minSupportedVersionCode: Math.min(minSupportedVersionCode, latestVersionCode),
     apkDriveUrl: typeof apkUrlRaw === 'string' ? apkUrlRaw.trim().slice(0, 512) : '',
-    tutorialVideoUrl: typeof raw.tutorialVideoUrl === 'string' ? raw.tutorialVideoUrl.trim().slice(0, 512) : '',
+    tutorialVideoUrl: typeof tutorialRaw === 'string' ? tutorialRaw.trim().slice(0, 512) : '',
     updateTitle:
       typeof raw.updateTitle === 'string' && raw.updateTitle.trim()
         ? raw.updateTitle.trim().slice(0, 160)
@@ -208,12 +302,16 @@ export function normalizeAppUpdateDocument(raw: any): StoredAppUpdateDocument {
     return {
       versionCode: empty.latestVersionCode,
       versionName: empty.latestVersionName,
+      latestVersionCode: empty.latestVersionCode,
+      latestVersionName: empty.latestVersionName,
       packageName: EXPECTED_NEXORA_PACKAGE,
       apkUrl: '',
       updateTitle: empty.updateTitle,
       updateMessage: empty.updateDescription,
       changelog: '',
       enabled: false,
+      forceUpdate: false,
+      tutorialYoutubeUrl: '',
       draft: empty,
       published: null,
       isPublished: false,
@@ -226,9 +324,41 @@ export function normalizeAppUpdateDocument(raw: any): StoredAppUpdateDocument {
   }
 
   const hasFlatMeta =
-    typeof raw.versionCode === 'number' && typeof raw.versionName === 'string';
-  const publishedSource = raw.published || (hasFlatMeta ? raw : null);
-  const draftSource = raw.draft || (hasFlatMeta ? raw : publishedSource);
+    (typeof raw.versionCode === 'number' || typeof raw.latestVersionCode === 'number') &&
+    (typeof raw.versionName === 'string' || typeof raw.latestVersionName === 'string');
+  const publishedSourceRaw = raw.published || (hasFlatMeta ? raw : null);
+  const draftSourceRaw = raw.draft || (hasFlatMeta ? raw : publishedSourceRaw);
+
+  const publishedSource = publishedSourceRaw
+    ? {
+        ...publishedSourceRaw,
+        tutorialVideoUrl:
+          publishedSourceRaw.tutorialVideoUrl ??
+          publishedSourceRaw.tutorialYoutubeUrl ??
+          raw.tutorialVideoUrl ??
+          raw.tutorialYoutubeUrl ??
+          '',
+        forceUpdate:
+          typeof publishedSourceRaw.forceUpdate === 'boolean'
+            ? publishedSourceRaw.forceUpdate
+            : Boolean(raw.forceUpdate),
+      }
+    : null;
+  const draftSource = draftSourceRaw
+    ? {
+        ...draftSourceRaw,
+        tutorialVideoUrl:
+          draftSourceRaw.tutorialVideoUrl ??
+          draftSourceRaw.tutorialYoutubeUrl ??
+          raw.tutorialVideoUrl ??
+          raw.tutorialYoutubeUrl ??
+          '',
+        forceUpdate:
+          typeof draftSourceRaw.forceUpdate === 'boolean'
+            ? draftSourceRaw.forceUpdate
+            : Boolean(raw.forceUpdate),
+      }
+    : null;
 
   const draft = sanitizeFields(draftSource);
   const published = publishedSource ? sanitizeFields(publishedSource) : null;
@@ -243,15 +373,24 @@ export function normalizeAppUpdateDocument(raw: any): StoredAppUpdateDocument {
     status = published.maintenanceMode ? 'maintenance' : 'active';
   }
 
+  const resolvedCode = published?.latestVersionCode ?? draft.latestVersionCode;
+  const resolvedName = published?.latestVersionName ?? draft.latestVersionName;
+  const resolvedForce = Boolean(published?.forceUpdate ?? draft.forceUpdate);
+  const resolvedTutorial = published?.tutorialVideoUrl ?? draft.tutorialVideoUrl ?? '';
+
   return {
-    versionCode: published?.latestVersionCode ?? draft.latestVersionCode,
-    versionName: published?.latestVersionName ?? draft.latestVersionName,
+    versionCode: resolvedCode,
+    versionName: resolvedName,
+    latestVersionCode: resolvedCode,
+    latestVersionName: resolvedName,
     packageName: published?.packageName ?? EXPECTED_NEXORA_PACKAGE,
     apkUrl: published?.apkDriveUrl ?? draft.apkDriveUrl,
     updateTitle: published?.updateTitle ?? draft.updateTitle,
     updateMessage: published?.updateDescription ?? draft.updateDescription,
     changelog: published?.changelog ?? draft.changelog ?? '',
     enabled,
+    forceUpdate: resolvedForce,
+    tutorialYoutubeUrl: resolvedTutorial,
     apkFileName:
       typeof raw.apkFileName === 'string' ? raw.apkFileName : published?.apkFileName,
     apkFileSizeBytes:
@@ -269,15 +408,79 @@ export function normalizeAppUpdateDocument(raw: any): StoredAppUpdateDocument {
   };
 }
 
+function formatAdminUpdateError(err: unknown, fallbackBn: string): string {
+  const code = typeof (err as any)?.code === 'string' ? (err as any).code.toLowerCase() : '';
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+
+  if (code === 'resource-exhausted' || rawMessage.toLowerCase().includes('quota exceeded')) {
+    return 'Firebase Firestore-এর দৈনিক কোটা শেষ হয়ে গেছে (resource-exhausted / Quota exceeded)। কোটা রিসেট না হওয়া পর্যন্ত অথবা Firebase Console-এ Blaze প্ল্যান চালু না করা পর্যন্ত নতুন আপডেট সংরক্ষণ বা পড়া যাবে না।';
+  }
+  if (code === 'permission-denied') {
+    return 'অনুমতি নেই (permission-denied): শুধুমাত্র ভেরিফাইড অ্যাডমিন Firebase-এ আপডেট Publish করতে পারবেন। Google Sign-In দিয়ে লগইন করে চেষ্টা করুন।';
+  }
+  if (code === 'unauthenticated') {
+    return 'সেশন মেয়াদোত্তীর্ণ বা লগইন নেই (unauthenticated): পুনরায় লগইন করে চেষ্টা করুন।';
+  }
+  if (code === 'unavailable' || rawMessage.toLowerCase().includes('offline')) {
+    return 'Firebase সার্ভারে সংযোগ পাওয়া যায়নি (unavailable): ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।';
+  }
+  if (code) {
+    return `[${code}] ${rawMessage || fallbackBn}`;
+  }
+  return rawMessage || fallbackBn;
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  const code = typeof (err as any)?.code === 'string' ? (err as any).code.toLowerCase() : '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  return code === 'resource-exhausted' || msg.includes('quota exceeded');
+}
+
+async function assertVerifiedAdminSession() {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।');
+  }
+
+  let isVerified = Boolean(user.emailVerified);
+  try {
+    const tokenResult = await user.getIdTokenResult(false);
+    const claims = tokenResult?.claims as Record<string, any> | undefined;
+    isVerified =
+      claims?.email_verified === true ||
+      String(claims?.firebase?.sign_in_provider || '') === 'google.com';
+  } catch {
+    // Fall back to user.emailVerified if token refresh fails transiently
+  }
+
+  if (!isVerified) {
+    throw new Error(
+      `অ্যাডমিন হিসেবে আপডেট Publish করতে ইমেইল ভেরিফাইড হওয়া আবশ্যক (${user.email || user.uid})। ইমেইল ভেরিফাই করুন অথবা Google Sign-In দিয়ে লগইন করুন (permission-denied)।`
+    );
+  }
+
+  return user;
+}
+
 export async function getDirectAdminAppUpdateConfig(): Promise<StoredAppUpdateDocument> {
   const ref = doc(db, APP_UPDATE_COLLECTION, APP_UPDATE_DOC_ID);
-  let snap;
   try {
-    snap = await getDocFromServer(ref);
-  } catch {
-    snap = await getDoc(ref);
+    await enableNetwork(db).catch(() => {});
+    let snap;
+    try {
+      snap = await getDocFromServer(ref);
+    } catch (serverErr) {
+      if (isQuotaExceededError(serverErr)) {
+        throw serverErr;
+      }
+      snap = await getDoc(ref);
+    }
+    return normalizeAppUpdateDocument(snap.exists() ? snap.data() : null);
+  } catch (err) {
+    throw new Error(
+      formatAdminUpdateError(err, 'App Update কনফিগারেশন Firestore থেকে লোড করা যায়নি।')
+    );
   }
-  return normalizeAppUpdateDocument(snap.exists() ? snap.data() : null);
 }
 
 export interface PublishDirectAppUpdateInput {
@@ -289,6 +492,7 @@ export interface PublishDirectAppUpdateInput {
   updateMessage: string;
   changelog: string;
   enabled: boolean;
+  forceUpdate?: boolean;
   apkFileName?: string;
   apkFileSizeBytes?: number;
   tutorialVideoUrl?: string;
@@ -297,10 +501,7 @@ export interface PublishDirectAppUpdateInput {
 export async function publishDirectAppUpdate(
   input: PublishDirectAppUpdateInput
 ): Promise<StoredAppUpdateDocument> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।');
-  }
+  const user = await assertVerifiedAdminSession();
   if (input.packageName !== EXPECTED_NEXORA_PACKAGE) {
     throw new Error(`শুধুমাত্র ${EXPECTED_NEXORA_PACKAGE} প্যাকেজ অনুমোদিত।`);
   }
@@ -312,8 +513,13 @@ export async function publishDirectAppUpdate(
   }
 
   const driveCheck = validateGoogleDriveUrlClient(input.apkUrl);
-  if (input.enabled && !driveCheck.valid) {
+  if (!driveCheck.valid) {
     throw new Error(driveCheck.error || 'সঠিক Google Drive APK শেয়ার লিংক দিন।');
+  }
+
+  const tutorialCheck = validateYouTubeTutorialUrl(input.tutorialVideoUrl);
+  if (!tutorialCheck.valid) {
+    throw new Error(tutorialCheck.error || 'সঠিক YouTube টিউটোরিয়াল লিংক দিন।');
   }
 
   const adminIdentity = user.email || user.uid;
@@ -322,7 +528,8 @@ export async function publishDirectAppUpdate(
   const cleanTitle = (input.updateTitle || DEFAULT_UPDATE_TITLE).trim().slice(0, 160);
   const cleanMessage = (input.updateMessage || DEFAULT_UPDATE_MESSAGE).trim().slice(0, 2000);
   const cleanChangelog = (input.changelog || '').trim().slice(0, 4000);
-  const cleanTutorialUrl = (input.tutorialVideoUrl || '').trim().slice(0, 512);
+  const cleanTutorialUrl = tutorialCheck.isEmpty ? '' : tutorialCheck.watchUrl.slice(0, 512);
+  const isForceUpdate = Boolean(input.forceUpdate);
 
   const snapshotFields: AppUpdateConfigFields = {
     latestVersionName: input.versionName.trim(),
@@ -334,8 +541,8 @@ export async function publishDirectAppUpdate(
     updateDescription: cleanMessage,
     changelog: cleanChangelog,
     packageName: EXPECTED_NEXORA_PACKAGE,
-    forceUpdate: false,
-    optionalUpdate: true,
+    forceUpdate: isForceUpdate,
+    optionalUpdate: !isForceUpdate,
     maintenanceMode: false,
     maintenanceMessage:
       'সার্ভার ও অ্যাপ উন্নয়নের কাজ চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
@@ -367,38 +574,53 @@ export async function publishDirectAppUpdate(
   };
 
   const ref = doc(db, APP_UPDATE_COLLECTION, APP_UPDATE_DOC_ID);
-  await setDoc(ref, payload, { merge: false });
-  const verifiedSnap = await getDocFromServer(ref);
-  return normalizeAppUpdateDocument(
-    verifiedSnap.exists()
-      ? verifiedSnap.data()
-      : { ...payload, updatedAt: nowIso, publishedAt: nowIso }
-  );
+  try {
+    await enableNetwork(db).catch(() => {});
+    await setDoc(ref, payload, { merge: false });
+    const verifiedSnap = await getDocFromServer(ref);
+    if (!verifiedSnap.exists()) {
+      throw new Error('সার্ভারে আপডেট ডকুমেন্ট সংরক্ষণ নিশ্চিত করা যায়নি।');
+    }
+    return normalizeAppUpdateDocument(
+      verifiedSnap.exists()
+        ? verifiedSnap.data()
+        : { ...payload, updatedAt: nowIso, publishedAt: nowIso }
+    );
+  } catch (err) {
+    throw new Error(formatAdminUpdateError(err, 'Firestore-এ আপডেট মেটাডেটা সংরক্ষণ করা যায়নি।'));
+  }
 }
 
 export async function disableDirectAppUpdate(): Promise<StoredAppUpdateDocument> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।');
-  }
+  const user = await assertVerifiedAdminSession();
 
   const current = await getDirectAdminAppUpdateConfig();
   const adminIdentity = user.email || user.uid;
   const pub = current.published || current.draft;
   const ref = doc(db, APP_UPDATE_COLLECTION, APP_UPDATE_DOC_ID);
 
+  const safeVersionCode =
+    Number.isInteger(current.versionCode) && current.versionCode >= 1
+      ? current.versionCode
+      : Math.max(1, Math.floor(pub.latestVersionCode || 1));
+  const safeVersionName = (current.versionName || pub.latestVersionName || '1.0.0').trim().slice(0, 40);
+  const safeUpdateTitle = (current.updateTitle || pub.updateTitle || DEFAULT_UPDATE_TITLE).trim().slice(0, 160);
+
   const payload = {
-    versionCode: current.versionCode ?? pub.latestVersionCode ?? 1,
-    versionName: current.versionName ?? pub.latestVersionName ?? '1.0.0',
+    versionCode: safeVersionCode,
+    versionName: safeVersionName || '1.0.0',
     packageName: EXPECTED_NEXORA_PACKAGE,
-    apkUrl: current.apkUrl ?? pub.apkDriveUrl ?? '',
-    updateTitle: current.updateTitle ?? pub.updateTitle ?? DEFAULT_UPDATE_TITLE,
-    updateMessage: current.updateMessage ?? pub.updateDescription ?? DEFAULT_UPDATE_MESSAGE,
-    changelog: current.changelog ?? pub.changelog ?? '',
+    apkUrl: (current.apkUrl ?? pub.apkDriveUrl ?? '').slice(0, 512),
+    updateTitle: safeUpdateTitle || DEFAULT_UPDATE_TITLE,
+    updateMessage: (current.updateMessage ?? pub.updateDescription ?? DEFAULT_UPDATE_MESSAGE).slice(0, 2000),
+    changelog: (current.changelog ?? pub.changelog ?? '').slice(0, 4000),
     enabled: false,
-    apkFileName: current.apkFileName ?? null,
-    apkFileSizeBytes: current.apkFileSizeBytes ?? null,
-    tutorialVideoUrl: pub.tutorialVideoUrl || null,
+    apkFileName: current.apkFileName ? current.apkFileName.slice(0, 200) : null,
+    apkFileSizeBytes:
+      typeof current.apkFileSizeBytes === 'number' && current.apkFileSizeBytes >= 0
+        ? Math.floor(current.apkFileSizeBytes)
+        : null,
+    tutorialVideoUrl: pub.tutorialVideoUrl ? pub.tutorialVideoUrl.slice(0, 512) : null,
     isPublished: false,
     status: 'disabled' as const,
     draft: current.draft,
@@ -409,9 +631,17 @@ export async function disableDirectAppUpdate(): Promise<StoredAppUpdateDocument>
     publishedBy: current.publishedBy || null,
   };
 
-  await setDoc(ref, payload, { merge: false });
-  const verifiedSnap = await getDocFromServer(ref);
-  return normalizeAppUpdateDocument(verifiedSnap.exists() ? verifiedSnap.data() : payload);
+  try {
+    await enableNetwork(db).catch(() => {});
+    await setDoc(ref, payload, { merge: false });
+    const verifiedSnap = await getDocFromServer(ref);
+    if (!verifiedSnap.exists()) {
+      throw new Error('সার্ভারে আপডেট Disable নিশ্চিত করা যায়নি।');
+    }
+    return normalizeAppUpdateDocument(verifiedSnap.data());
+  } catch (err) {
+    throw new Error(formatAdminUpdateError(err, 'আপডেট Disable করা যায়নি।'));
+  }
 }
 
 export async function testAdminAppUpdateLink(

@@ -549,6 +549,9 @@ export interface EnrollmentContactSettings {
   telegramDisplayName?: string; // e.g. "Nexora Education Admin"
   whatsappNumber: string; // e.g. "+8801306556832" or "8801306556832"
   whatsappDisplayName: string; // e.g. "Nexora Education" (shown to students on enrollment page, hiding phone number)
+  appDownloadDriveUrl?: string;
+  appDownloadUpdatedAt?: string;
+  appDownloadUpdatedBy?: string;
   updatedAt?: string;
   updatedBy?: string;
 }

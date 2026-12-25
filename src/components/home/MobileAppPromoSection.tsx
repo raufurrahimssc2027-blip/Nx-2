@@ -1,12 +1,31 @@
-import React from 'react';
+import React, { useMemo } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useLanguage } from '../../context/LanguageContext';
-import { Smartphone, Download, CheckCircle2 } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import { validateAppDownloadDriveUrl } from '../../lib/enrollmentContacts';
+import { Smartphone, Download, CheckCircle2, Clock } from 'lucide-react';
 
 export const MobileAppPromoSection: React.FC = React.memo(() => {
   const { language } = useLanguage();
+  const { enrollmentContacts } = useApp();
+
+  const isNativeApp = Capacitor.isNativePlatform();
+  const configuredUrl = (enrollmentContacts?.appDownloadDriveUrl || '').trim();
+  const validation = useMemo(
+    () => (configuredUrl ? validateAppDownloadDriveUrl(configuredUrl) : { valid: false, normalizedUrl: '' }),
+    [configuredUrl]
+  );
+
+  // Never render the download section inside the native Android/Capacitor APK
+  if (isNativeApp) {
+    return null;
+  }
 
   return (
-    <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-800 dark:from-[#0C2146] dark:via-[#102956] dark:to-[#173068] border border-blue-400/35 dark:border-sky-400/25 p-6 sm:p-7 shadow-lg space-y-5 text-white card-ambient-glow nexora-soft-card nexora-soft-sheen">
+    <div
+      id="mobile-app-download-section"
+      className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-800 dark:from-[#0C2146] dark:via-[#102956] dark:to-[#173068] border border-blue-400/35 dark:border-sky-400/25 p-6 sm:p-7 shadow-lg space-y-5 text-white card-ambient-glow nexora-soft-card nexora-soft-sheen"
+    >
       {/* Decorative pre-feathered radial lighting (zero GPU blur) */}
       <div
         aria-hidden="true"
@@ -24,7 +43,7 @@ export const MobileAppPromoSection: React.FC = React.memo(() => {
           <span>{language === 'bn' ? 'আমাদের মোবাইল অ্যাপ ডাউনলোড করুন' : 'Download our mobile app'}</span>
         </div>
 
-        {/* Heading matching video */}
+        {/* Heading */}
         <h2 className="nx-h1 text-white">
           Your classroom, <br />
           in your pocket
@@ -37,27 +56,38 @@ export const MobileAppPromoSection: React.FC = React.memo(() => {
         </p>
       </div>
 
-      {/* Google Play / APK button matching reference video */}
-      <div className="relative z-10 flex flex-wrap items-center gap-3 pt-1">
-        <a
-          href="/assets/apk/app-release.apk"
-          download="nexora-education.apk"
-          className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-slate-900/60 dark:bg-slate-950/65 hover:bg-slate-900/75 border border-white/25 transition-colors cursor-pointer shadow-md active:scale-95 text-white"
-        >
-          <div className="w-6 h-6 flex items-center justify-center">
-            {/* Google Play Tri-color SVG */}
-            <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current" aria-hidden="true">
-              <path fill="#4285F4" d="M3.6 2.4l11.4 11.4-3.4 3.4L3.6 2.4z"/>
-              <path fill="#34A853" d="M15 13.8L18.4 12c1.2-.7 1.2-1.9 0-2.6L15 7.6 11.6 11l3.4 2.8z"/>
-              <path fill="#EA4335" d="M3.6 21.6l11.4-11.4-3.4-2.8L3.6 21.6z"/>
-              <path fill="#FBBC05" d="M3.6 2.4c-.4.5-.6 1.2-.6 2.2v14.8c0 1 .2 1.7.6 2.2l8-8-8-11.2z"/>
-            </svg>
+      {/* Single Web-Only Download Android App Button */}
+      <div className="relative z-10 flex flex-wrap items-center gap-3.5 pt-1">
+        {validation.valid ? (
+          <a
+            id="download-android-app-btn"
+            href={validation.normalizedUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group inline-flex items-center gap-3 px-5 py-3 rounded-2xl bg-white/[0.14] hover:bg-white/[0.21] dark:bg-slate-900/45 dark:hover:bg-slate-900/60 backdrop-blur-md border border-cyan-200/40 hover:border-cyan-200/70 shadow-[0_0_0_1px_rgba(125,211,252,0.18),0_10px_24px_-8px_rgba(34,211,238,0.34)] hover:shadow-[0_0_0_1px_rgba(125,211,252,0.35),0_12px_28px_-8px_rgba(56,189,248,0.48)] transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out active:scale-[0.98] cursor-pointer text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+          >
+            <span className="w-8 h-8 rounded-xl bg-cyan-300/15 border border-cyan-200/30 flex items-center justify-center shrink-0">
+              <Download className="w-4 h-4 text-cyan-100 transition-transform duration-200 ease-out group-hover:translate-y-0.5" />
+            </span>
+            <span className="text-left leading-tight">
+              <span className="block text-sm font-semibold tracking-[0.01em] text-white">
+                Download Android App
+              </span>
+              <span className="block text-[11px] font-medium text-blue-100/85 dark:text-cyan-100/80">
+                {language === 'bn' ? 'অ্যান্ড্রয়েড APK • সরাসরি ডাউনলোড' : 'Android APK • Google Drive'}
+              </span>
+            </span>
+          </a>
+        ) : (
+          <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/10 border border-white/20 text-xs font-medium text-blue-100/90">
+            <Clock className="w-4 h-4 text-cyan-200/85 shrink-0" />
+            <span>
+              {language === 'bn'
+                ? 'অ্যান্ড্রয়েড অ্যাপ ডাউনলোড লিংক শীঘ্রই আসছে'
+                : 'Android app download link coming soon'}
+            </span>
           </div>
-          <div className="text-left">
-            <span className="text-[9px] uppercase tracking-wider text-blue-100/90 dark:text-slate-300 block font-medium">GET IT ON</span>
-            <span className="text-xs font-bold text-white block -mt-0.5">Google Play</span>
-          </div>
-        </a>
+        )}
 
         <div className="flex items-center gap-2 nx-caption text-blue-100 dark:text-cyan-200/85 font-medium">
           <CheckCircle2 className="w-4 h-4 text-emerald-300 dark:text-emerald-400" />

@@ -768,8 +768,13 @@ service cloud.firestore {
       allow read: if isSignedIn() && (
         isAdmin() ||
         resource.data.targetAudience == 'all_students' ||
-        (!('targetAudience' in resource.data) && (!('targetUserIds' in resource.data) || resource.data.targetUserIds.size() == 0)) ||
-        (resource.data.targetUserIds is list && request.auth.uid in resource.data.targetUserIds)
+        (
+          !('targetAudience' in resource.data) &&
+          (!('targetUserIds' in resource.data) || resource.data.targetUserIds.size() == 0) &&
+          (!('targetStudentUids' in resource.data) || resource.data.targetStudentUids.size() == 0)
+        ) ||
+        (resource.data.targetUserIds is list && request.auth.uid in resource.data.targetUserIds) ||
+        (resource.data.targetStudentUids is list && request.auth.uid in resource.data.targetStudentUids)
       );
       allow write: if isAdmin();
     }
@@ -1631,6 +1636,103 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidEbookReadingSession(request.resource.data) && (isAdmin() || request.resource.data.userId == request.auth.uid);
       allow update: if isSignedIn() && isValidEbookReadingSession(request.resource.data) && (isAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid && request.resource.data.ebookId == resource.data.ebookId));
       allow delete: if isAdmin() && isValidId(sessionId);
+    }
+
+    // --- COURSE-WISE LEADERBOARD (Spark-Optimized Summary + Owner-Only Dedup Ledger) ---
+    match /courseLeaderboards/{courseId}/entries/{studentId} {
+      function isValidCourseLeaderboardEntry(data) {
+        return isValidId(courseId) &&
+          isValidId(studentId) &&
+          data.keys().hasAll([
+            'courseId', 'studentId', 'studentName', 'avatarUrl', 'accountNumber',
+            'totalPoints', 'completedQuizCount', 'lastAwardedAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'courseId', 'studentId', 'studentName', 'avatarUrl', 'accountNumber',
+            'totalPoints', 'completedQuizCount', 'lastAwardedAt', 'updatedAt'
+          ]) &&
+          data.courseId == courseId &&
+          data.studentId == studentId &&
+          data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+          data.avatarUrl is string && data.avatarUrl.size() <= 2048 &&
+          (data.avatarUrl == '' || data.avatarUrl.matches('^[hH][tT][tT][pP][sS]?://.*')) &&
+          data.accountNumber is string && data.accountNumber.size() <= 40 &&
+          data.totalPoints is int && data.totalPoints >= 0 && data.totalPoints <= 1000000 &&
+          data.completedQuizCount is int && data.completedQuizCount >= 0 && data.completedQuizCount <= 100000 &&
+          data.lastAwardedAt is string && data.lastAwardedAt.size() > 0 && data.lastAwardedAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isSignedIn() && isValidId(courseId) && isValidId(studentId);
+      allow list: if isSignedIn() && (isAdmin() || (resource.data.totalPoints is int && resource.data.totalPoints >= 0));
+      allow create: if isSignedIn() && isValidCourseLeaderboardEntry(request.resource.data) && (
+        isAdmin() || (
+          request.resource.data.studentId == request.auth.uid &&
+          existsAfter(/databases/$(database)/documents/courseLeaderboardAwards/$(courseId)/students/$(studentId)) &&
+          getAfter(/databases/$(database)/documents/courseLeaderboardAwards/$(courseId)/students/$(studentId)).data.totalPoints == request.resource.data.totalPoints
+        )
+      );
+      allow update: if isSignedIn() && isValidCourseLeaderboardEntry(request.resource.data) && (
+        isAdmin() || (
+          resource.data.studentId == request.auth.uid &&
+          request.resource.data.studentId == request.auth.uid &&
+          request.resource.data.courseId == resource.data.courseId &&
+          request.resource.data.totalPoints >= resource.data.totalPoints &&
+          request.resource.data.completedQuizCount >= resource.data.completedQuizCount &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'studentName', 'avatarUrl', 'accountNumber',
+            'totalPoints', 'completedQuizCount', 'lastAwardedAt', 'updatedAt'
+          ]) &&
+          existsAfter(/databases/$(database)/documents/courseLeaderboardAwards/$(courseId)/students/$(studentId)) &&
+          getAfter(/databases/$(database)/documents/courseLeaderboardAwards/$(courseId)/students/$(studentId)).data.totalPoints == request.resource.data.totalPoints
+        )
+      );
+      allow delete: if isAdmin() && isValidId(courseId) && isValidId(studentId);
+    }
+
+    match /courseLeaderboardAwards/{courseId}/students/{studentId} {
+      function isValidCourseLeaderboardAward(data) {
+        return isValidId(courseId) &&
+          isValidId(studentId) &&
+          data.keys().hasAll([
+            'courseId', 'studentId', 'totalPoints',
+            'awardedQuestionIds', 'processedAttemptIds', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'courseId', 'studentId', 'totalPoints',
+            'awardedQuestionIds', 'processedAttemptIds', 'updatedAt'
+          ]) &&
+          data.courseId == courseId &&
+          data.studentId == studentId &&
+          data.totalPoints is int && data.totalPoints >= 0 && data.totalPoints <= 1000000 &&
+          data.awardedQuestionIds is list && data.awardedQuestionIds.size() <= 2000 &&
+          (data.awardedQuestionIds.size() == 0 || data.awardedQuestionIds[0] is string) &&
+          data.processedAttemptIds is list && data.processedAttemptIds.size() <= 1000 &&
+          (data.processedAttemptIds.size() == 0 || data.processedAttemptIds[0] is string) &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+      }
+
+      allow get: if isSignedIn() && isValidId(courseId) && isValidId(studentId) && (isAdmin() || request.auth.uid == studentId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidCourseLeaderboardAward(request.resource.data) && (
+        isAdmin() || (
+          request.resource.data.studentId == request.auth.uid &&
+          request.resource.data.totalPoints <= request.resource.data.awardedQuestionIds.size()
+        )
+      );
+      allow update: if isSignedIn() && isValidCourseLeaderboardAward(request.resource.data) && (
+        isAdmin() || (
+          resource.data.studentId == request.auth.uid &&
+          request.resource.data.studentId == request.auth.uid &&
+          request.resource.data.courseId == resource.data.courseId &&
+          request.resource.data.totalPoints >= resource.data.totalPoints &&
+          request.resource.data.totalPoints <= request.resource.data.awardedQuestionIds.size() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'totalPoints', 'awardedQuestionIds', 'processedAttemptIds', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isAdmin() && isValidId(courseId) && isValidId(studentId);
     }
   }
 }

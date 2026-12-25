@@ -28,7 +28,7 @@ export const BottomNavigation: React.FC = React.memo(() => {
       id="nexora-bottom-nav"
       role="navigation"
       aria-label="Main Navigation"
-      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom,0.75rem))] sm:bottom-6 left-2.5 right-2.5 sm:left-4 sm:right-4 max-w-md sm:max-w-lg mx-auto z-40 p-1 sm:p-1.5 glass-dock rounded-3xl transform-gpu isolate"
+      className="fixed bottom-[calc(max(env(safe-area-inset-bottom,0px),var(--nexora-safe-bottom,0px))+0.625rem)] sm:bottom-[calc(max(env(safe-area-inset-bottom,0px),var(--nexora-safe-bottom,0px))+1.25rem)] left-[calc(max(env(safe-area-inset-left,0px),var(--nexora-safe-left,0px))+0.625rem)] right-[calc(max(env(safe-area-inset-right,0px),var(--nexora-safe-right,0px))+0.625rem)] sm:left-4 sm:right-4 max-w-md sm:max-w-lg mx-auto z-40 p-1 sm:p-1.5 glass-dock rounded-3xl transform-gpu isolate"
     >
       <div className="relative grid grid-cols-6 items-center">
         {/* Pure GPU-composited sliding active background & top indicator (zero JS layout thrashing) */}

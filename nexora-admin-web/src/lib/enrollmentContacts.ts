@@ -7,7 +7,102 @@ export const DEFAULT_ENROLLMENT_CONTACTS: EnrollmentContactSettings = {
   telegramDisplayName: '@RaufurRahim',
   whatsappNumber: '+8801306556832',
   whatsappDisplayName: 'Nexora Education',
+  appDownloadDriveUrl: '',
 };
+
+export function extractAppDownloadDriveFileId(rawUrl: string): string | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'drive.google.com' && host !== 'drive.usercontent.google.com') {
+      return null;
+    }
+
+    const idParam = parsed.searchParams.get('id');
+    if (idParam && /^[a-zA-Z0-9_-]{10,120}$/.test(idParam.trim())) {
+      return idParam.trim();
+    }
+
+    const pathMatch =
+      parsed.pathname.match(/\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{10,120})/) ||
+      parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,120})/);
+    if (pathMatch && pathMatch[1]) {
+      return pathMatch[1];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function validateAppDownloadDriveUrl(rawUrl: string): {
+  valid: boolean;
+  normalizedUrl: string;
+  fileId: string | null;
+  error?: string;
+} {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      fileId: null,
+      error: 'অনুগ্রহ করে Google Drive APK লিংক দিন।',
+    };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return {
+        valid: false,
+        normalizedUrl: '',
+        fileId: null,
+        error: 'নিরাপত্তার জন্য লিংকটি অবশ্যই https:// দিয়ে শুরু হতে হবে।',
+      };
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'drive.google.com' && host !== 'drive.usercontent.google.com') {
+      return {
+        valid: false,
+        normalizedUrl: '',
+        fileId: null,
+        error: 'শুধুমাত্র সঠিক Google Drive লিংক (drive.google.com) গ্রহণযোগ্য।',
+      };
+    }
+    if (parsed.pathname.includes('/drive/folders/')) {
+      return {
+        valid: false,
+        normalizedUrl: '',
+        fileId: null,
+        error: 'ফোল্ডার লিংক নয়, APK ফাইলের শেয়ার লিংক দিন (যেমন: /file/d/FILE_ID/view)।',
+      };
+    }
+    const fileId = extractAppDownloadDriveFileId(trimmed);
+    if (!fileId) {
+      return {
+        valid: false,
+        normalizedUrl: '',
+        fileId: null,
+        error: 'সঠিক Google Drive ফাইল লিংক দিন (যেমন: https://drive.google.com/file/d/FILE_ID/view?usp=sharing)।',
+      };
+    }
+    return {
+      valid: true,
+      normalizedUrl: trimmed,
+      fileId,
+    };
+  } catch {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      fileId: null,
+      error: 'ভুল URL ফরম্যাট। অনুগ্রহ করে একটি বৈধ Google Drive লিংক পেস্ট করুন।',
+    };
+  }
+}
 
 /**
  * Strips leading '@' and whitespace from a handle
@@ -47,7 +142,7 @@ export function buildWhatsAppLink(target: string, message: string): string {
 }
 
 /**
- * Subscribes to real-time enrollment contact settings from Firestore
+ * Subscribes to real-time enrollment contact & web app download settings from Firestore
  */
 export function subscribeEnrollmentContactSettings(
   onChange: (settings: EnrollmentContactSettings) => void
@@ -65,6 +160,9 @@ export function subscribeEnrollmentContactSettings(
             telegramDisplayName: data.telegramDisplayName || DEFAULT_ENROLLMENT_CONTACTS.telegramDisplayName,
             whatsappNumber: data.whatsappNumber || DEFAULT_ENROLLMENT_CONTACTS.whatsappNumber,
             whatsappDisplayName: data.whatsappDisplayName || DEFAULT_ENROLLMENT_CONTACTS.whatsappDisplayName,
+            appDownloadDriveUrl: typeof data.appDownloadDriveUrl === 'string' ? data.appDownloadDriveUrl.trim() : '',
+            appDownloadUpdatedAt: typeof data.appDownloadUpdatedAt === 'string' ? data.appDownloadUpdatedAt : undefined,
+            appDownloadUpdatedBy: typeof data.appDownloadUpdatedBy === 'string' ? data.appDownloadUpdatedBy : undefined,
             updatedAt: data.updatedAt,
             updatedBy: data.updatedBy,
           });
@@ -111,6 +209,33 @@ export async function saveEnrollmentContactSettings(
       whatsappDisplayName,
       updatedAt: new Date().toISOString(),
       updatedBy: adminEmail || 'Admin',
+      serverTimestamp: serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  return true;
+}
+
+export async function saveAppDownloadDriveUrl(
+  driveUrl: string,
+  adminEmail?: string
+): Promise<boolean> {
+  const trimmed = (driveUrl || '').trim();
+  if (trimmed) {
+    const check = validateAppDownloadDriveUrl(trimmed);
+    if (!check.valid) {
+      throw new Error(check.error || 'ভুল Google Drive লিংক।');
+    }
+  }
+
+  const docRef = doc(db, 'settings', 'enrollmentContact');
+  await setDoc(
+    docRef,
+    {
+      appDownloadDriveUrl: trimmed,
+      appDownloadUpdatedAt: new Date().toISOString(),
+      appDownloadUpdatedBy: adminEmail || 'Admin',
       serverTimestamp: serverTimestamp(),
     },
     { merge: true }

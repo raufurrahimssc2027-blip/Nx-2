@@ -19,7 +19,11 @@ import {
   type SupportedGeminiModelId,
 } from '../../src/lib/aiModels';
 
-const SOLE_SUPER_ADMIN_EMAIL = 'raufurrahimssc2027@gmail.com';
+import {
+  BOOTSTRAPPED_ADMIN_EMAILS,
+  SOLE_SUPER_ADMIN_EMAIL,
+} from '../auth/adminAuthVerifier';
+
 const RAPID_REQUEST_COOLDOWN_MS = 1500;
 
 const inFlightAiUsers = new Set<string>();
@@ -241,11 +245,15 @@ async function firestoreRestSetDoc(
 }
 
 export async function verifyAdminCaller(caller: VerifiedCaller): Promise<boolean> {
-  if (caller.email === SOLE_SUPER_ADMIN_EMAIL && caller.emailVerified) {
-    return true;
-  }
   if (!caller.emailVerified) {
     return false;
+  }
+  const normalizedEmail = (caller.email || '').toLowerCase().trim();
+  if (normalizedEmail === SOLE_SUPER_ADMIN_EMAIL) {
+    return true;
+  }
+  if (normalizedEmail && BOOTSTRAPPED_ADMIN_EMAILS.has(normalizedEmail)) {
+    return true;
   }
 
   // Try Admin SDK Firestore first if configured
@@ -263,6 +271,20 @@ export async function verifyAdminCaller(caller: VerifiedCaller): Promise<boolean
           return true;
         }
       }
+      if (normalizedEmail) {
+        const inviteSnap = await adminDb.collection('admins').where('email', '==', normalizedEmail).get();
+        const validInvite = inviteSnap.docs.find((d) => {
+          const fd = d.data() as Record<string, any>;
+          return (
+            fd?.active === true &&
+            fd?.role === 'admin' &&
+            String(fd?.grantedBy || '').toLowerCase().trim() === SOLE_SUPER_ADMIN_EMAIL
+          );
+        });
+        if (validInvite) {
+          return true;
+        }
+      }
       return false;
     } catch {
       // Fall back to Firestore REST with caller's verified ID token
@@ -271,13 +293,28 @@ export async function verifyAdminCaller(caller: VerifiedCaller): Promise<boolean
 
   try {
     const docRes = await firestoreRestGetDoc(`admins/${caller.uid}`, caller.idToken);
-    if (!docRes.exists) return false;
-    const data = docRes.data;
-    return (
-      data?.active === true &&
-      data?.role === 'admin' &&
-      String(data?.grantedBy || '').toLowerCase().trim() === SOLE_SUPER_ADMIN_EMAIL
-    );
+    if (docRes.exists) {
+      const data = docRes.data;
+      if (
+        data?.active === true &&
+        data?.role === 'admin' &&
+        String(data?.grantedBy || '').toLowerCase().trim() === SOLE_SUPER_ADMIN_EMAIL
+      ) {
+        return true;
+      }
+    }
+    if (normalizedEmail) {
+      const emailDocRes = await firestoreRestGetDoc(`admins/${encodeURIComponent(normalizedEmail)}`, caller.idToken);
+      if (emailDocRes.exists) {
+        const ed = emailDocRes.data;
+        return (
+          ed?.active === true &&
+          ed?.role === 'admin' &&
+          String(ed?.grantedBy || '').toLowerCase().trim() === SOLE_SUPER_ADMIN_EMAIL
+        );
+      }
+    }
+    return false;
   } catch {
     return false;
   }

@@ -33,7 +33,7 @@ export function useApkUpdater({ update, isPreview = false }: UseApkUpdaterOption
 
   // Subscribe to native DownloadManager progress events and restore ready APK status if already downloaded
   useEffect(() => {
-    if (isPreview) return;
+    if (isPreview || !(Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android')) return;
     let active = true;
     let removeListener: (() => void) | null = null;
 
@@ -67,7 +67,7 @@ export function useApkUpdater({ update, isPreview = false }: UseApkUpdaterOption
 
   // When returning from Android "Install Unknown Apps" settings, re-check permission & trigger install
   useEffect(() => {
-    if (isPreview || !Capacitor.isNativePlatform()) return;
+    if (isPreview || !(Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android')) return;
     let cancelled = false;
     let handle: { remove: () => Promise<void> } | null = null;
 

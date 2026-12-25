@@ -1167,10 +1167,10 @@ export const AdminDashboardView: React.FC = () => {
                     ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)] glow-tab-inline'
                     : 'bg-[var(--surface-primary)] hover:bg-[var(--surface-secondary)] border-[var(--border-color)] text-[var(--text-primary)]'
                 }`}
-                title="টেলিগ্রাম ও হোয়াটসঅ্যাপ ইউজারনেম সেটিংস"
+                title="App Download ও কন্টাক্ট সেটিংস"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                <span>কন্টাক্ট চ্যানেল (WA / TG)</span>
+                <span>সেটিংস ও App Download</span>
               </button>
             </div>
           </div>
@@ -1445,7 +1445,7 @@ export const AdminDashboardView: React.FC = () => {
             }`}
           >
             <MessageSquare className="w-4 h-4" />
-            <span>কন্টাক্ট সেটিংস (WA / TG)</span>
+            <span>সেটিংস ও App Download</span>
           </button>
 
           <button
@@ -1479,6 +1479,7 @@ export const AdminDashboardView: React.FC = () => {
                   isLoading={isLoadingData}
                   isSuperAdmin={isSuperAdminCaller}
                   adminUid={adminUid}
+                  adminEmail={adminEmail}
                   onSelectStudent={(st) => {
                     setSelectedStudent(st);
                     setActiveTab('students');
@@ -1500,6 +1501,7 @@ export const AdminDashboardView: React.FC = () => {
                   accessRecords={accessRecords}
                   isSuperAdmin={isSuperAdminCaller}
                   adminUid={adminUid}
+                  adminEmail={adminEmail}
                 />
               </Suspense>
             </div>
@@ -1596,6 +1598,7 @@ export const AdminDashboardView: React.FC = () => {
               <Suspense fallback={null}>
                 <AdminCourseManagerTab
                   courses={courses}
+                  isSuperAdmin={isSuperAdminCaller}
                   onCreateCourse={createCourse || (async () => false)}
                   onUpdateCourse={updateCourse || (async () => false)}
                   onDeleteCourse={handleDeleteCourse}
@@ -1682,7 +1685,12 @@ export const AdminDashboardView: React.FC = () => {
           {(visitedTabs.includes('logs') || activeTab === 'logs') && (
             <div className={activeTab === 'logs' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'logs' || undefined}>
               <Suspense fallback={null}>
-                <AdminAccessLogsTab accessRecords={accessRecords} isSuperAdmin={isSuperAdminCaller} />
+                <AdminAccessLogsTab
+                  accessRecords={accessRecords}
+                  isSuperAdmin={isSuperAdminCaller}
+                  adminUid={adminUid}
+                  adminEmail={adminEmail}
+                />
               </Suspense>
             </div>
           )}

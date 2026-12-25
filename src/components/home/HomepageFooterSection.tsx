@@ -78,7 +78,7 @@ export const HomepageFooterSection: React.FC = () => {
               </button>
             </li>
             <li>
-              <button onClick={() => setActiveTab('courses')} className="hover:text-[var(--text-heading)] transition-colors cursor-pointer">
+              <button onClick={() => setActiveTab('ebooks')} className="hover:text-[var(--text-heading)] transition-colors cursor-pointer">
                 E-Books
               </button>
             </li>

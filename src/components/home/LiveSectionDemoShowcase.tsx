@@ -7,7 +7,6 @@ import { ClassItem, ClassSource, Course, SourceType } from '../../types';
 import {
   detectAndNormalizeVideoSource,
   NormalizedVideoSource,
-  parseYouTubeUrl,
 } from '../../lib/mediaUtils';
 
 interface DemoPlaylistItem {
@@ -45,82 +44,14 @@ const FLOATING_REACTIONS: readonly FloatingReactionSpec[] = [
   { id: 'r6', emoji: '❤️', side: 'left', offsetPx: 14, bottomPx: 16, sizeClass: 'text-xs sm:text-sm', durationSec: 4.6, delaySec: 3.5, variant: 'b' },
 ];
 
-// Shared lightweight YouTube IFrame API loader (safe when VideoPlayer isn't mounted yet)
-let liveShowcaseYtScriptLoaded = false;
-let liveShowcaseYtWaiters: Array<(yt: any) => void> = [];
-
-function ensureYouTubeIframeApi(): Promise<any> {
-  if (typeof window === 'undefined') return Promise.resolve(null);
-  if (window.YT && window.YT.Player) {
-    return Promise.resolve(window.YT);
-  }
-
-  return new Promise((resolve) => {
-    liveShowcaseYtWaiters.push(resolve);
-
-    const flush = () => {
-      if (window.YT && window.YT.Player) {
-        const list = [...liveShowcaseYtWaiters];
-        liveShowcaseYtWaiters = [];
-        list.forEach((cb) => cb(window.YT));
-        return true;
-      }
-      return false;
-    };
-
-    if (!liveShowcaseYtScriptLoaded) {
-      liveShowcaseYtScriptLoaded = true;
-      if (!document.getElementById('yt-iframe-api-script')) {
-        const tag = document.createElement('script');
-        tag.id = 'yt-iframe-api-script';
-        tag.src = 'https://www.youtube.com/iframe_api';
-        document.head.appendChild(tag);
-      }
-
-      const prevReady = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = () => {
-        if (typeof prevReady === 'function') {
-          try {
-            prevReady();
-          } catch {
-            // ignore external listener failure
-          }
-        }
-        flush();
-      };
-
-      const poll = window.setInterval(() => {
-        if (flush()) {
-          window.clearInterval(poll);
-        }
-      }, 120);
-
-      window.setTimeout(() => {
-        window.clearInterval(poll);
-        flush();
-        if (liveShowcaseYtWaiters.length > 0) {
-          const remaining = [...liveShowcaseYtWaiters];
-          liveShowcaseYtWaiters = [];
-          remaining.forEach((cb) => cb(null));
-        }
-      }, 9000);
-    }
-  });
-}
-
 function isValidShowcaseUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
   const trimmed = url.trim();
   if (!trimmed || trimmed.length < 4) return false;
   if (/^(javascript|data:text|vbscript):/i.test(trimmed)) return false;
 
-  // Reject known placeholder stream tokens such as youtube.com/watch?v=live_stream
-  if (/youtube\.com\/watch\?v=live_stream$/i.test(trimmed)) return false;
-
-  // If it's a YouTube URL, validate that an actual 11-char videoId exists
-  if (/youtube\.com|youtu\.be/i.test(trimmed)) {
-    return Boolean(parseYouTubeUrl(trimmed)?.videoId);
-  }
+  // Exclude all YouTube links from live preview so YouTube channel logos/branding never appear
+  if (/youtube\.com|youtu\.be|youtube-nocookie\.com/i.test(trimmed)) return false;
 
   return (
     /^https?:\/\//i.test(trimmed) ||
@@ -203,17 +134,13 @@ function extractLectureNormalizedSources(lecture: ClassItem): NormalizedVideoSou
   const normalized: NormalizedVideoSource[] = [];
   for (const item of candidates) {
     const norm = detectAndNormalizeVideoSource(item.url, item.sourceType);
-    // Google Drive preview embeds cannot guarantee silent muted autoplay without user touch
-    if (norm.kind === 'google_drive' || norm.kind === 'iframe') continue;
+    // Exclude Google Drive, generic iframes, and all YouTube links (avoid YouTube channel logo/branding in preview)
+    if (norm.kind === 'google_drive' || norm.kind === 'iframe' || norm.kind === 'youtube') continue;
     normalized.push(norm);
   }
 
-  // Prefer native direct HTML5/HLS videos first, then YouTube, then hosted players
-  const priorityRank = (kind: NormalizedVideoSource['kind']) => {
-    if (kind === 'direct') return 0;
-    if (kind === 'youtube') return 1;
-    return 2;
-  };
+  // Prefer native direct HTML5/HLS videos first, then hosted players
+  const priorityRank = (kind: NormalizedVideoSource['kind']) => (kind === 'direct' ? 0 : 1);
   normalized.sort((a, b) => priorityRank(a.kind) - priorityRank(b.kind));
 
   return normalized;
@@ -293,8 +220,6 @@ export const LiveSectionDemoShowcase: React.FC = React.memo(() => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
-  const ytMountRef = useRef<HTMLDivElement | null>(null);
-  const ytPlayerRef = useRef<any>(null);
   const hasSeekedInitialMidpointRef = useRef<boolean>(false);
 
   const demoPlaylist = useMemo(() => collectDemoLectures(courses), [courses]);
@@ -339,20 +264,6 @@ export const LiveSectionDemoShowcase: React.FC = React.memo(() => {
           v.volume = 0;
           if (shouldPlayRef.current) {
             void v.play().catch(() => {});
-          }
-        } catch {
-          // ignore
-        }
-      }
-      const yt = ytPlayerRef.current;
-      if (yt && typeof yt.seekTo === 'function') {
-        try {
-          const dur = typeof yt.getDuration === 'function' ? yt.getDuration() : 0;
-          const midSec = dur > 4 ? Math.floor(dur * 0.5) : 0;
-          yt.mute();
-          yt.seekTo(midSec, true);
-          if (shouldPlayRef.current) {
-            yt.playVideo();
           }
         } catch {
           // ignore
@@ -542,160 +453,6 @@ export const LiveSectionDemoShowcase: React.FC = React.memo(() => {
     }
   }, [shouldPlay, activeSource]);
 
-  // YouTube Demo Video management (deferred until viewport settles, silent, non-interactive, auto-next)
-  useEffect(() => {
-    if (!hasActivatedMedia || !activeSource || activeSource.kind !== 'youtube') {
-      if (ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.destroy();
-        } catch {
-          // ignore
-        }
-        ytPlayerRef.current = null;
-      }
-      return;
-    }
-
-    let cancelled = false;
-
-    const mountYouTube = async () => {
-      const YT = await ensureYouTubeIframeApi();
-      if (cancelled || !YT || !YT.Player || !ytMountRef.current) {
-        if (!cancelled) handleSourceFailure();
-        return;
-      }
-
-      ytMountRef.current.innerHTML = '';
-      const iframe = document.createElement('iframe');
-      iframe.id = `nexora-live-demo-yt-${Date.now()}`;
-      iframe.style.width = '100%';
-      iframe.style.height = '100%';
-      iframe.style.border = '0';
-      iframe.style.pointerEvents = 'none';
-      iframe.tabIndex = -1;
-      iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
-
-      const initialEstimatedMidSec =
-        activeItem?.durationSeconds && Number.isFinite(activeItem.durationSeconds) && activeItem.durationSeconds > 8
-          ? Math.floor(activeItem.durationSeconds * 0.5)
-          : 0;
-
-      const ytUrl = new URL(`https://www.youtube-nocookie.com/embed/${activeSource.videoId}`);
-      ytUrl.searchParams.set('enablejsapi', '1');
-      ytUrl.searchParams.set('autoplay', shouldPlayRef.current ? '1' : '0');
-      ytUrl.searchParams.set('mute', '1');
-      ytUrl.searchParams.set('controls', '0');
-      ytUrl.searchParams.set('disablekb', '1');
-      ytUrl.searchParams.set('fs', '0');
-      ytUrl.searchParams.set('iv_load_policy', '3');
-      ytUrl.searchParams.set('modestbranding', '1');
-      ytUrl.searchParams.set('rel', '0');
-      ytUrl.searchParams.set('playsinline', '1');
-      if (initialEstimatedMidSec > 0) {
-        ytUrl.searchParams.set('start', String(initialEstimatedMidSec));
-      } else if (activeSource.startTime) {
-        ytUrl.searchParams.set('start', activeSource.startTime);
-      }
-      if (typeof window !== 'undefined' && window.location.origin.startsWith('http')) {
-        ytUrl.searchParams.set('origin', window.location.origin);
-      }
-
-      iframe.src = ytUrl.toString();
-      ytMountRef.current.appendChild(iframe);
-
-      const seekToMidpointIfReady = (targetPlayer: any) => {
-        if (hasSeekedInitialMidpointRef.current || !targetPlayer) return;
-        try {
-          const exactDur = typeof targetPlayer.getDuration === 'function' ? targetPlayer.getDuration() : 0;
-          if (exactDur > 4) {
-            hasSeekedInitialMidpointRef.current = true;
-            const midSec = Math.floor(exactDur * 0.5);
-            const cur = typeof targetPlayer.getCurrentTime === 'function' ? targetPlayer.getCurrentTime() : 0;
-            if (Math.abs(cur - midSec) > 3 && typeof targetPlayer.seekTo === 'function') {
-              targetPlayer.seekTo(midSec, true);
-            }
-          }
-        } catch {
-          // ignore if duration not ready yet
-        }
-      };
-
-      const player = new YT.Player(iframe, {
-        events: {
-          onReady: (ev: any) => {
-            if (cancelled) return;
-            ytPlayerRef.current = ev.target;
-            try {
-              ev.target.mute();
-              seekToMidpointIfReady(ev.target);
-              if (shouldPlayRef.current) {
-                ev.target.playVideo();
-              } else {
-                ev.target.pauseVideo();
-              }
-            } catch {
-              // ignore
-            }
-          },
-          onStateChange: (ev: any) => {
-            if (cancelled) return;
-            try {
-              ev.target.mute();
-            } catch {
-              // ignore
-            }
-            if (ev.data === 1) {
-              seekToMidpointIfReady(ev.target);
-              setIsPlayingVisual(true);
-            } else if (ev.data === 0) {
-              advanceToNextVideo();
-            }
-          },
-          onError: () => {
-            if (!cancelled) {
-              handleSourceFailure();
-            }
-          },
-        },
-      });
-
-      ytPlayerRef.current = player;
-    };
-
-    void mountYouTube();
-
-    return () => {
-      cancelled = true;
-      if (ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.destroy();
-        } catch {
-          // ignore
-        }
-        ytPlayerRef.current = null;
-      }
-      if (ytMountRef.current) {
-        ytMountRef.current.innerHTML = '';
-      }
-    };
-  }, [hasActivatedMedia, activeSource, activeItem?.durationSeconds, advanceToNextVideo, handleSourceFailure]);
-
-  // Pause / resume YouTube demo player cleanly on viewport visibility change
-  useEffect(() => {
-    const yt = ytPlayerRef.current;
-    if (!yt || !activeSource || activeSource.kind !== 'youtube') return;
-    try {
-      if (typeof yt.mute === 'function') yt.mute();
-      if (shouldPlay && typeof yt.playVideo === 'function') {
-        yt.playVideo();
-      } else if (!shouldPlay && typeof yt.pauseVideo === 'function') {
-        yt.pauseVideo();
-      }
-    } catch {
-      // player might still be initializing
-    }
-  }, [shouldPlay, activeSource]);
-
   // Auto-rotate fallback timer for hosted iframe players (which may not fire HTMLMediaElement ended events)
   useEffect(() => {
     if (!shouldPlay || !activeSource || activeSource.kind !== 'hosted_player' || playablePlaylist.length <= 1) {
@@ -801,17 +558,6 @@ export const LiveSectionDemoShowcase: React.FC = React.memo(() => {
                 onEnded={advanceToNextVideo}
                 onError={handleSourceFailure}
                 className={`relative z-[1] w-full h-full object-contain pointer-events-none select-none transition-opacity duration-300 ${
-                  isTransitioning ? 'opacity-65' : 'opacity-100'
-                }`}
-              />
-            )}
-
-            {/* YouTube Silent Embed (zero controls, non-interactive, starts from midpoint) */}
-            {activeSource.kind === 'youtube' && (
-              <div
-                ref={ytMountRef}
-                aria-hidden="true"
-                className={`relative z-[1] w-full h-full pointer-events-none select-none [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0 [&>iframe]:pointer-events-none transition-opacity duration-300 ${
                   isTransitioning ? 'opacity-65' : 'opacity-100'
                 }`}
               />

@@ -50,15 +50,13 @@ let globalScannerInitialized = false;
 let pendingRoots: Set<Element> = new Set();
 let rafId: number | null = null;
 
-function isNativeAndroidWebView(): boolean {
-  if (typeof document === 'undefined') return false;
-  return document.documentElement.classList.contains('nexora-native-android');
-}
-
 function prefersReducedMotion(): boolean {
-  if (isNativeAndroidWebView()) return false;
   if (typeof window === 'undefined' || !window.matchMedia) return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
 }
 
 export function getSharedScrollMotionObserver(): IntersectionObserver | null {
@@ -100,7 +98,7 @@ export function getSharedScrollMotionObserver(): IntersectionObserver | null {
     },
     {
       root: null,
-      rootMargin: '-14px 0px -22px 0px',
+      rootMargin: '0px 0px -12px 0px',
       threshold: 0,
     }
   );

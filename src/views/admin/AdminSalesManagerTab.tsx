@@ -54,6 +54,7 @@ interface AdminSalesManagerTabProps {
   onSaleDeleted?: (saleId: string) => void;
   isSuperAdmin?: boolean;
   adminUid?: string;
+  adminEmail?: string;
 }
 
 export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
@@ -63,11 +64,12 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
   onSaleDeleted,
   isSuperAdmin = false,
   adminUid,
+  adminEmail,
 }) => {
   const { language, t } = useLanguage();
   const { showToast, currentUser } = useApp();
   const effectiveAdminUid = adminUid || currentUser?.uid || '';
-  const effectiveAdminEmail = normalizeEmail(currentUser?.email);
+  const effectiveAdminEmail = normalizeEmail(adminEmail || currentUser?.email);
   const effectiveAdminName = currentUser?.name || effectiveAdminEmail || 'Admin';
 
   const [salesRecords, setSalesRecords] = useState<SaleRecord[]>([]);
@@ -197,6 +199,14 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
               updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : data.updatedAt || new Date().toISOString(),
             };
 
+            if (!isSuperAdmin) {
+              const recUid = resolvedRecord.grantedByUid || '';
+              const recEmail = normalizeEmail(resolvedRecord.grantedByEmail || resolvedRecord.grantedBy || resolvedRecord.confirmedBy);
+              const ownsByUid = effectiveAdminUid && recUid ? recUid === effectiveAdminUid : false;
+              const ownsByEmail = !recUid && effectiveAdminEmail && recEmail ? recEmail === effectiveAdminEmail : false;
+              if (!ownsByUid && !ownsByEmail) return;
+            }
+
             list.push(resolvedRecord);
           });
 
@@ -230,8 +240,18 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
     }
   }, [saleToDelete]);
 
-  // Core Financial Metric Calculations
-  // Requirement 13: Revenue must always be calculated from the remaining valid sales/payment records
+  const isConfirmedPaidSale = (sale: SaleRecord): boolean => {
+    const isTest = Boolean(sale.isTest || sale.saleType === 'test');
+    if (isTest) return false;
+    const status = String(sale.paymentStatus || '').toLowerCase().trim();
+    if (['pending', 'failed', 'refunded', 'cancelled', 'canceled', 'free', 'unpaid'].includes(status)) return false;
+    const amt = typeof sale.amountPaid === 'number' ? sale.amountPaid : sale.finalPrice || 0;
+    if (amt <= 0) return false;
+    if (status && !['paid', 'completed', 'confirmed', 'success', 'succeeded'].includes(status)) return false;
+    return true;
+  };
+
+  // Core Financial Metric Calculations (confirmed paid sales only; free grants excluded from revenue)
   const { totalRevenue, totalPaidSalesCount, totalTestSalesCount, totalDiscountsGranted, totalValidSalesCount } = useMemo(() => {
     let rev = 0;
     let paidCount = 0;
@@ -241,20 +261,19 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
 
     salesRecords.forEach((sale) => {
       const isTest = Boolean(sale.isTest || sale.saleType === 'test');
-      const amt = typeof sale.amountPaid === 'number' ? sale.amountPaid : (sale.finalPrice || 0);
+      const amt = typeof sale.amountPaid === 'number' ? sale.amountPaid : sale.finalPrice || 0;
 
       if (isTest) {
         testCount += 1;
       } else {
-        // Valid real transaction
         validCount += 1;
-        if (amt > 0) {
+        if (isConfirmedPaidSale(sale)) {
           rev += amt;
           paidCount += 1;
         }
       }
 
-      if (typeof sale.discountAmount === 'number' && sale.discountAmount > 0) {
+      if (!isTest && typeof sale.discountAmount === 'number' && sale.discountAmount > 0 && isConfirmedPaidSale(sale)) {
         totalDisc += sale.discountAmount;
       }
     });
@@ -267,6 +286,32 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
       totalValidSalesCount: validCount,
     };
   }, [salesRecords]);
+
+  // Super Admin: Per-admin confirmed revenue summary
+  const adminRevenueRows = useMemo(() => {
+    if (!isSuperAdmin) return [];
+    const map = new Map<string, { key: string; name: string; email: string; revenue: number; paidCount: number; freeCount: number }>();
+
+    salesRecords.forEach((sale) => {
+      if (sale.isTest || sale.saleType === 'test') return;
+      const email = normalizeEmail(sale.grantedByEmail || sale.grantedBy || sale.confirmedBy);
+      const key = sale.grantedByUid || email || 'direct';
+      const name = sale.grantedByName || sale.confirmedByName || sale.grantedByEmail || sale.grantedBy || (language === 'bn' ? 'সরাসরি / সিস্টেম' : 'Direct / System');
+      if (!map.has(key)) {
+        map.set(key, { key, name, email, revenue: 0, paidCount: 0, freeCount: 0 });
+      }
+      const entry = map.get(key)!;
+      const amt = typeof sale.amountPaid === 'number' ? sale.amountPaid : sale.finalPrice || 0;
+      if (isConfirmedPaidSale(sale)) {
+        entry.revenue += amt;
+        entry.paidCount += 1;
+      } else {
+        entry.freeCount += 1;
+      }
+    });
+
+    return Array.from(map.values()).sort((a, b) => b.revenue - a.revenue || b.paidCount - a.paidCount);
+  }, [isSuperAdmin, salesRecords, language]);
 
   // Filtered & Sorted Sales Records
   const displayedSales = useMemo(() => {
@@ -300,10 +345,10 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
           return isTest;
         }
         if (selectedFilter === 'paid') {
-          return !isTest && amt > 0;
+          return isConfirmedPaidSale(sale);
         }
         if (selectedFilter === 'manual') {
-          return !isTest && amt === 0;
+          return !isTest && !isConfirmedPaidSale(sale);
         }
 
         return true;
@@ -668,10 +713,14 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
             </div>
             <div>
               <h2 className="nx-h2 text-[var(--text-heading)]">
-                {t('salesManagementTitle')}
+                {isSuperAdmin ? t('salesManagementTitle') : language === 'bn' ? 'আমার সেলস ও রেভিনিউ' : 'My Sales & Revenue'}
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {t('salesManagementSubtitle')}
+                {isSuperAdmin
+                  ? t('salesManagementSubtitle')
+                  : language === 'bn'
+                  ? 'আপনার নিশ্চিতকৃত পেইড সেল ও ট্রানজাকশন হিস্ট্রি'
+                  : 'Your confirmed paid sales and transaction history'}
               </p>
             </div>
           </div>
@@ -683,9 +732,9 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
                 if (students.length > 0) setTestStudentId(students[0].accountNumber);
                 setIsCreateTestModalOpen(true);
               }}
-              className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-tertiary)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+              className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-tertiary)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-95 transition-all cursor-pointer"
             >
-              <FlaskConical className="w-4 h-4 text-amber-500" />
+              <FlaskConical className="w-4 h-4 text-amber-500 shrink-0" />
               <span>+ টেস্ট সেল তৈরি করুন</span>
             </button>
           </div>
@@ -693,22 +742,23 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
       </AnimatedView>
 
       {/* Financial Metric Cards Grid */}
-      {/* Requirement 13: Calculated strictly from valid sales */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {/* Valid Gross Revenue */}
         <AnimatedView staggerIndex={0} className="h-full" glow="emerald" glowIntensity="subtle" glowSize="sm">
           <div className="p-4 sm:p-5 rounded-3xl glass-panel border border-[var(--border-color)] space-y-2 shadow-sm h-full">
-            <div className="flex items-center justify-between text-[var(--text-secondary)]">
-              <span className="text-xs font-medium">{t('totalGrossRevenue')}</span>
-              <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+            <div className="flex items-center justify-between gap-2 text-[var(--text-secondary)]">
+              <span className="text-xs font-medium">
+                {isSuperAdmin ? t('totalGrossRevenue') : language === 'bn' ? 'আমার মোট রেভিনিউ' : 'My Total Revenue'}
+              </span>
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
                 <DollarSign className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-xl sm:text-2xl font-bold font-inter text-emerald-600 dark:text-emerald-400">
+            <div className="text-xl sm:text-2xl font-bold font-inter tabular-nums text-emerald-600 dark:text-emerald-400">
               ৳ {totalRevenue.toLocaleString()}
             </div>
-            <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+            <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1 tabular-nums">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
               <span>{totalPaidSalesCount} {t('paidSalesCount')}</span>
             </div>
           </div>
@@ -753,13 +803,13 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
         {/* Coupon Discounts Granted */}
         <AnimatedView staggerIndex={3} className="h-full" glow="purple" glowIntensity="subtle" glowSize="sm">
           <div className="p-4 sm:p-5 rounded-3xl glass-panel border border-[var(--border-color)] space-y-2 shadow-sm h-full">
-            <div className="flex items-center justify-between text-[var(--text-secondary)]">
+            <div className="flex items-center justify-between gap-2 text-[var(--text-secondary)]">
               <span className="text-xs font-medium">কুপন ডিসকাউন্ট</span>
-              <div className="w-8 h-8 rounded-xl bg-purple-500/10 text-purple-600 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-xl bg-purple-500/10 text-purple-600 flex items-center justify-center shrink-0">
                 <Tag className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-xl sm:text-2xl font-bold font-inter text-purple-600 dark:text-purple-400">
+            <div className="text-xl sm:text-2xl font-bold font-inter tabular-nums text-purple-600 dark:text-purple-400">
               ৳ {totalDiscountsGranted.toLocaleString()}
             </div>
             <div className="text-[11px] text-[var(--text-secondary)]">
@@ -768,6 +818,41 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
           </div>
         </AnimatedView>
       </div>
+
+      {/* Super Admin Only: Admin-wise Sales Revenue Breakdown */}
+      {isSuperAdmin && adminRevenueRows.length > 0 && (
+        <AnimatedView>
+          <div className="p-4 sm:p-5 rounded-3xl glass-panel border border-[var(--border-color)] space-y-3.5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-color)]">
+              <h3 className="nx-h3 text-[var(--text-heading)]">
+                {language === 'bn' ? 'অ্যাডমিন-ভিত্তিক রেভিনিউ সারাংশ' : 'Admin-wise Revenue Summary'}
+              </h3>
+              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                ৳ {totalRevenue.toLocaleString()}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {adminRevenueRows.map((row) => (
+                <div
+                  key={row.key}
+                  className="p-3.5 rounded-2xl bg-[var(--surface-secondary)]/60 border border-[var(--border-color)] flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[var(--text-heading)] truncate">{row.name}</div>
+                    <div className="text-[11px] text-[var(--text-secondary)] tabular-nums mt-0.5">
+                      {row.paidCount} {language === 'bn' ? 'পেইড' : 'paid'}
+                      {row.freeCount > 0 ? ` · ${row.freeCount} ${language === 'bn' ? 'ফ্রি' : 'free'}` : ''}
+                    </div>
+                  </div>
+                  <div className="text-sm font-bold font-inter tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
+                    ৳ {row.revenue.toLocaleString()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </AnimatedView>
+      )}
 
       {/* Controls, Filters & Search Bar */}
       <AnimatedView>
@@ -908,7 +993,73 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Mobile Card List */}
+          <div className="md:hidden divide-y divide-[var(--border-color)]">
+            {displayedSales.map((sale) => {
+              const isTest = Boolean(sale.isTest || sale.saleType === 'test');
+              const isPaidConfirmed = isConfirmedPaidSale(sale);
+              const amt = typeof sale.amountPaid === 'number' ? sale.amountPaid : sale.finalPrice || 0;
+              return (
+                <div
+                  key={sale.id}
+                  className={`p-4 space-y-2.5 ${isTest ? 'bg-amber-500/5 dark:bg-amber-500/10' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-[var(--text-heading)] break-words">
+                        {sale.studentName}
+                      </div>
+                      <div className="text-[11px] font-mono text-[var(--brand-primary)] font-semibold mt-0.5">
+                        {sale.studentId}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-bold font-inter tabular-nums text-sm text-[var(--text-heading)]">
+                        ৳ {amt.toLocaleString()}
+                      </div>
+                      <div className={`text-[11px] font-semibold ${isTest ? 'text-amber-600 dark:text-amber-400' : isPaidConfirmed ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'}`}>
+                        {isTest ? 'TEST' : isPaidConfirmed ? 'PAID' : (sale.paymentStatus || 'FREE').toUpperCase()}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-xs font-medium text-[var(--text-primary)] break-words">
+                    {sale.courseTitle || 'Course'}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                    <span className="tabular-nums">
+                      {new Date(sale.date || sale.createdAt || '').toLocaleDateString('bn-BD', {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                      {isSuperAdmin && (sale.grantedByName || sale.confirmedByName || sale.grantedByEmail)
+                        ? ` · ${sale.grantedByName || sale.confirmedByName || sale.grantedByEmail}`
+                        : ''}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => handleToggleTestStatus(sale)}
+                        className="p-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--surface-secondary)] text-[var(--text-muted)] hover:text-amber-500 cursor-pointer"
+                        title={isTest ? 'আসল বিক্রয় হিসেবে চিহ্নিত করুন' : 'টেস্ট সেল হিসেবে চিহ্নিত করুন'}
+                      >
+                        <FlaskConical className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setSaleToDelete(sale)}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                        title="রেকর্ড মুছুন"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-[var(--surface-secondary)]/70 text-[var(--text-secondary)] border-b border-[var(--border-color)] font-semibold">
@@ -1002,8 +1153,8 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
                           ৳ {amt.toLocaleString()}
                         </div>
                         <span
-                          className={`inline-flex items-center gap-1 text-[9.5px] font-semibold ${
-                            amt > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-500'
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
+                            isConfirmedPaidSale(sale) ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--text-secondary)]'
                           }`}
                         >
                           <CheckCircle2 className="w-3 h-3" />
@@ -1014,18 +1165,18 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
                       {/* Sale Type / Test Indicator */}
                       <td className="py-3.5 px-4">
                         {isTest ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400">
                             <FlaskConical className="w-3 h-3" />
                             <span>TEST</span>
                           </span>
-                        ) : amt > 0 ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                        ) : isConfirmedPaidSale(sale) ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                             <CreditCard className="w-3 h-3" />
                             <span>PAID</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                            <span>MANUAL</span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                            <span>{(sale.paymentStatus || 'MANUAL').toUpperCase()}</span>
                           </span>
                         )}
                       </td>
@@ -1099,6 +1250,7 @@ export const AdminSalesManagerTab: React.FC<AdminSalesManagerTabProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
         </div>
       </AnimatedView>

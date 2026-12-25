@@ -5,6 +5,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { ExternalLink, RefreshCw, AlertCircle, FileText, Lock, ShieldAlert } from 'lucide-react';
 
 import { parseDocumentEmbedUrl } from '../../lib/driveDocumentUrl';
+import { openSafeExternalUrl } from '../../lib/urlSafety';
 
 export { parseDocumentEmbedUrl };
 
@@ -33,7 +34,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
 
   const handleOpenExternal = () => {
     if (rawUrl) {
-      window.open(rawUrl, '_blank', 'noopener,noreferrer');
+      openSafeExternalUrl(rawUrl);
     }
   };
 

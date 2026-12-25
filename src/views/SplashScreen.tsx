@@ -9,11 +9,17 @@ import { hideNativeSplash } from '../lib/capacitor';
 const MIN_SPLASH_DURATION_MS = 1200;
 const SPLASH_EXIT_FADE_MS = 320;
 const MAX_AUTH_WAIT_MS = 3500;
+const MAX_AUTH_WAIT_WITH_HINT_MS = 7000;
 const HARD_FAILSAFE_MS = 4500;
+const HARD_FAILSAFE_WITH_HINT_MS = 8500;
 
 function hasPersistedFirebaseAuthHint(): boolean {
   if (typeof window === 'undefined' || !window.localStorage) return false;
   try {
+    const lastAuthRaw = window.localStorage.getItem('nexora_last_auth_user');
+    if (lastAuthRaw && lastAuthRaw.includes('"uid"')) {
+      return true;
+    }
     for (let i = 0; i < window.localStorage.length; i++) {
       const key = window.localStorage.key(i);
       if (key && key.startsWith('firebase:authUser:')) {
@@ -48,15 +54,31 @@ export const SplashScreen: React.FC = () => {
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
 
+  const authInitializingRef = useRef(authInitializing);
+  authInitializingRef.current = authInitializing;
+
   const resolveDestination = (): 'main' | 'welcome' => {
-    return currentUserRef.current || auth.currentUser ? 'main' : 'welcome';
+    if (currentUserRef.current || auth.currentUser) {
+      return 'main';
+    }
+    // Only route to welcome when auth initialization actually finished with no user.
+    // If a persisted signed-in hint still exists and auth hasn't reported null yet, go to main
+    // (AppContext will still sign out to welcome if Firebase later reports revoked/missing session).
+    if (persistedHintRef.current && authInitializingRef.current && hasPersistedFirebaseAuthHint()) {
+      return 'main';
+    }
+    return 'welcome';
   };
 
   // Wait for Firebase Auth persistence before leaving splash.
   // If a persisted auth record exists in localStorage, wait for authInitializing to finish
   // so a signed-in student never gets flashed straight to the login screen on cold boot.
   const hasResolvedUser = Boolean(currentUser || auth.currentUser);
-  const waitingForPersistedHint = persistedHintRef.current && authInitializing && !hasResolvedUser && !authTimedOut;
+  const waitingForPersistedHint =
+    persistedHintRef.current &&
+    (authInitializing || !authReady) &&
+    !hasResolvedUser &&
+    !authTimedOut;
   const isAuthDone =
     (authReady && (!authInitializing || hasResolvedUser) && !waitingForPersistedHint) || authTimedOut;
 
@@ -64,6 +86,7 @@ export const SplashScreen: React.FC = () => {
   // and enforce a clean minimum splash display window so it never flashes or skips.
   useEffect(() => {
     let active = true;
+    const hasHint = persistedHintRef.current;
 
     const enterRaf = window.requestAnimationFrame(() => {
       if (active) setEntered(true);
@@ -95,20 +118,26 @@ export const SplashScreen: React.FC = () => {
       setAuthReady(true);
     }
 
-    const maxAuthWaitTimer = window.setTimeout(() => {
-      if (active) setAuthTimedOut(true);
-    }, MAX_AUTH_WAIT_MS);
+    const maxAuthWaitTimer = window.setTimeout(
+      () => {
+        if (active) setAuthTimedOut(true);
+      },
+      hasHint ? MAX_AUTH_WAIT_WITH_HINT_MS : MAX_AUTH_WAIT_MS
+    );
 
-    const hardFailsafeTimer = window.setTimeout(() => {
-      if (!hasNavigatedRef.current) {
-        hasNavigatedRef.current = true;
-        try {
-          navigateToRef.current(resolveDestination());
-        } catch {
-          navigateToRef.current('welcome');
+    const hardFailsafeTimer = window.setTimeout(
+      () => {
+        if (!hasNavigatedRef.current) {
+          hasNavigatedRef.current = true;
+          try {
+            navigateToRef.current(resolveDestination());
+          } catch {
+            navigateToRef.current('welcome');
+          }
         }
-      }
-    }, HARD_FAILSAFE_MS);
+      },
+      hasHint ? HARD_FAILSAFE_WITH_HINT_MS : HARD_FAILSAFE_MS
+    );
 
     return () => {
       active = false;
@@ -163,7 +192,7 @@ export const SplashScreen: React.FC = () => {
     <div
       id="nexora-splash-screen"
       data-splash-screen="true"
-      className={`fixed inset-0 z-[9999] w-full h-[100dvh] min-h-screen flex flex-col items-center justify-between px-6 py-10 select-none overflow-hidden transition-opacity duration-300 ease-out ${
+      className={`fixed inset-0 z-[9999] w-full h-[100dvh] min-h-screen flex flex-col items-center justify-between px-6 pt-[calc(max(env(safe-area-inset-top,0px),var(--nexora-safe-top,0px))+2.5rem)] pb-[calc(max(env(safe-area-inset-bottom,0px),var(--nexora-safe-bottom,0px))+2.5rem)] select-none overflow-hidden transition-opacity duration-300 ease-out ${
         exiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
       } ${isDark ? 'bg-[#060A12]' : 'bg-[#F8FAFC]'}`}
     >
