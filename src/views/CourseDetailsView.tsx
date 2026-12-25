@@ -1141,7 +1141,7 @@ export const CourseDetailsView: React.FC = () => {
       {/* Floating Bottom Sticky Bar for Enrollment / Continue */}
       <div
         id="course-enrollment-bottom-bar-container"
-        className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom,0.75rem))] left-0 right-0 z-30 px-2.5 sm:px-4 pointer-events-none flex justify-center"
+        className="fixed bottom-[calc(max(env(safe-area-inset-bottom,0px),var(--nexora-safe-bottom,0px))+0.625rem)] sm:bottom-[calc(max(env(safe-area-inset-bottom,0px),var(--nexora-safe-bottom,0px))+1rem)] left-0 right-0 z-30 px-2.5 sm:px-4 pointer-events-none flex justify-center"
       >
         <div className="relative w-full max-w-2xl mx-auto">
           {/* 
