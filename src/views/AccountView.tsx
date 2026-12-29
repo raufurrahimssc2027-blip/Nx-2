@@ -426,6 +426,26 @@ export const AccountView: React.FC = () => {
           </button>
         </div>
 
+        {/* Auto-assigned OMR Roll (6 digits) & Registration (10 digits) */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="px-3.5 py-2.5 rounded-2xl bg-[var(--surface-secondary)]/70 border border-[var(--border-color)]">
+            <span className="text-[10px] font-semibold text-[var(--text-muted)] block">
+              {language === 'bn' ? 'OMR রোল (৬ ঘর)' : 'OMR Roll (6 digits)'}
+            </span>
+            <span className="text-xs sm:text-sm font-mono font-bold text-[var(--text-heading)] tracking-wide">
+              {currentUser?.rollNumber || '—'}
+            </span>
+          </div>
+          <div className="px-3.5 py-2.5 rounded-2xl bg-[var(--surface-secondary)]/70 border border-[var(--border-color)]">
+            <span className="text-[10px] font-semibold text-[var(--text-muted)] block">
+              {language === 'bn' ? 'OMR রেজি. (১০ ঘর)' : 'OMR Reg. (10 digits)'}
+            </span>
+            <span className="text-xs sm:text-sm font-mono font-bold text-[var(--text-heading)] tracking-wide">
+              {currentUser?.registrationNumber || '—'}
+            </span>
+          </div>
+        </div>
+
         {/* My Profile & Account Settings Entry Button */}
         <button
           id="account-my-profile-btn"

@@ -8,6 +8,8 @@ import { getDirectImageUrl, DEFAULT_COURSE_THUMBNAIL } from '../lib/mediaUtils';
 import { AnimatedView, AnimatedExpandCollapse } from '../components/common/AnimatedView';
 import { ThumbnailImage } from '../components/common/ThumbnailImage';
 import { resolveCourseCategoryDisplay } from '../lib/categoryService';
+import { getCourseAssignedInstructors } from '../lib/platformService';
+import { CircularDriveAvatar } from '../components/common/CircularDriveAvatar';
 import { getChapterSerialNumber, sortChaptersByOrder } from '../lib/chapterOrderUtils';
 import { resolveCoursePricing, resolvePreBookingState } from '../lib/coursePricing';
 import { CoursePreBookingBanner } from '../components/common/CoursePreBookingBanner';
@@ -42,11 +44,15 @@ export const CourseDetailsView: React.FC = () => {
   const {
     selectedCourse: rawSelectedCourse,
     categories,
+    platforms,
+    instructors,
     currentUser,
     openEnrollmentModal,
     openLearnCourse,
     openClassPlayer,
     openSlideViewer,
+    openPlatformDetails,
+    openInstructorProfile,
     goBack,
     showToast,
     getCourseEnrollmentCount,
@@ -58,6 +64,15 @@ export const CourseDetailsView: React.FC = () => {
     clearChapterTarget,
   } = useApp();
   const { effectiveCourse: selectedCourse } = useEffectiveCourse(rawSelectedCourse);
+
+  const assignedPlatform = useMemo(() => {
+    if (!selectedCourse?.platformId) return null;
+    return platforms.find((p) => p.id === selectedCourse.platformId && p.isActive) || null;
+  }, [platforms, selectedCourse?.platformId]);
+
+  const assignedPlatformInstructors = useMemo(() => {
+    return getCourseAssignedInstructors(selectedCourse, instructors, { activeOnly: true });
+  }, [selectedCourse, instructors]);
 
   const [activeContentTab, setActiveContentTab] = useState<'syllabus' | 'demo'>('syllabus');
   const [expandedSubjects, setExpandedSubjects] = useState<Record<string, boolean>>({
@@ -331,6 +346,27 @@ export const CourseDetailsView: React.FC = () => {
         {/* Title, Category & Price */}
         <AnimatedView>
         <div className="p-5 sm:p-6 rounded-3xl glass-panel space-y-3">
+          {assignedPlatform && (
+            <button
+              type="button"
+              onClick={() => openPlatformDetails(assignedPlatform.id)}
+              className="group min-h-[40px] inline-flex items-center gap-2.5 pr-3 pl-1.5 py-1.5 rounded-full bg-blue-500/8 hover:bg-blue-500/15 border border-blue-500/20 hover:border-blue-500/40 transition-all cursor-pointer"
+            >
+              <CircularDriveAvatar
+                src={assignedPlatform.thumbnailUrl}
+                name={assignedPlatform.name}
+                variant="platform"
+                sizePx={160}
+                sizeClass="w-7 h-7"
+                textSizeClass="text-[10px]"
+              />
+              <span className="text-xs font-bold text-blue-700 dark:text-blue-300 group-hover:underline truncate max-w-[220px]">
+                {assignedPlatform.name}
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-blue-500/80 group-hover:translate-x-0.5 transition-transform shrink-0" />
+            </button>
+          )}
+
           <h1 className="nx-h1 app-heading">
             {title}
           </h1>
@@ -545,10 +581,60 @@ export const CourseDetailsView: React.FC = () => {
           </AnimatedView>
         </div>
 
-        {/* Instructor Profile Card */}
+        {/* Course Instructors Section */}
         {(() => {
-          const instName = (selectedCourse.instructorName || selectedCourse.instructor?.name || '').trim();
-          const displayInstName = instName || t('instructorNotAssigned');
+          if (assignedPlatformInstructors.length > 0) {
+            return (
+              <AnimatedView>
+                <div className="p-4 sm:p-5 rounded-3xl glass-panel space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--brand-primary)] tracking-normal">
+                      {language === 'bn' ? 'কোর্স ইন্সট্রাক্টরবৃন্দ' : 'Course Instructors'}
+                    </span>
+                    <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                      {language === 'bn'
+                        ? `${assignedPlatformInstructors.length} জন`
+                        : `${assignedPlatformInstructors.length} instructor${assignedPlatformInstructors.length === 1 ? '' : 's'}`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {assignedPlatformInstructors.map((inst) => (
+                      <button
+                        key={inst.id}
+                        type="button"
+                        onClick={() => openInstructorProfile(inst.id)}
+                        className="group w-full min-h-[64px] p-3 rounded-2xl bg-[var(--surface-primary)]/75 hover:bg-blue-500/8 border border-[var(--border-color)] hover:border-blue-500/40 flex items-center gap-3 text-left transition-all cursor-pointer"
+                      >
+                        <CircularDriveAvatar
+                          src={inst.photoUrl}
+                          name={inst.name}
+                          variant="instructor"
+                          sizePx={240}
+                          sizeClass="w-11 h-11"
+                          textSizeClass="text-xs"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <h4 className="text-sm font-bold text-[var(--text-heading)] truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                            {inst.name}
+                          </h4>
+                          <p className="text-xs text-[var(--text-secondary)] truncate">
+                            {inst.designation}
+                          </p>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-blue-500 group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </AnimatedView>
+            );
+          }
+
+          const legacyInstName = (selectedCourse.instructorName || selectedCourse.instructor?.name || '').trim();
+          if (!legacyInstName) {
+            return null;
+          }
           const instTitle = (selectedCourse.instructor?.title || '').trim();
           const instAvatar = selectedCourse.instructor?.avatarUrl;
 
@@ -558,7 +644,7 @@ export const CourseDetailsView: React.FC = () => {
               {instAvatar ? (
                 <img
                   src={instAvatar}
-                  alt={displayInstName}
+                  alt={legacyInstName}
                   className="w-12 h-12 rounded-2xl object-cover ring-2 ring-[var(--brand-primary)]/40 flex-shrink-0 bg-[var(--surface-secondary)]"
                   referrerPolicy="no-referrer"
                 />
@@ -572,7 +658,7 @@ export const CourseDetailsView: React.FC = () => {
                   {t('instructor')}
                 </span>
                 <h4 className="text-sm sm:text-base font-semibold text-[var(--text-heading)] truncate leading-snug">
-                  {displayInstName}
+                  {legacyInstName}
                 </h4>
                 {instTitle ? (
                   <p className="text-xs text-[var(--text-secondary)] truncate font-normal">

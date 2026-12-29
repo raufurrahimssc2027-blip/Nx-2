@@ -47,6 +47,8 @@ const loadAccountView = () => import('./views/AccountView').then((m) => ({ defau
 const loadEbookDetailsView = () => import('./views/EbookDetailsView').then((m) => ({ default: m.EbookDetailsView }));
 const loadCourseDetailsView = () => import('./views/CourseDetailsView').then((m) => ({ default: m.CourseDetailsView }));
 const loadComboDetailsView = () => import('./views/ComboDetailsView').then((m) => ({ default: m.ComboDetailsView }));
+const loadPlatformDetailsView = () => import('./views/PlatformDetailsView').then((m) => ({ default: m.PlatformDetailsView }));
+const loadInstructorProfileView = () => import('./views/InstructorProfileView').then((m) => ({ default: m.InstructorProfileView }));
 const loadClassView = () => import('./views/ClassView').then((m) => ({ default: m.ClassView }));
 const loadSlideView = () => import('./views/SlideView').then((m) => ({ default: m.SlideView }));
 const loadLiveClassesView = () => import('./views/LiveClassesView').then((m) => ({ default: m.LiveClassesView }));
@@ -62,6 +64,7 @@ const loadWithdrawalRequestView = () => import('./views/WithdrawalRequestView').
 const loadDailyStreakDetailView = () => import('./views/DailyStreakDetailView').then((m) => ({ default: m.DailyStreakDetailView }));
 const loadProfileView = () => import('./views/ProfileView').then((m) => ({ default: m.ProfileView }));
 const loadLearnCourseView = () => import('./views/LearnCourseView').then((m) => ({ default: m.LearnCourseView }));
+const loadCourseExamsView = () => import('./views/CourseExamsView').then((m) => ({ default: m.CourseExamsView }));
 const loadLearnSubjectView = () => import('./views/LearnSubjectView').then((m) => ({ default: m.LearnSubjectView }));
 const loadLearnChapterView = () => import('./views/LearnChapterView').then((m) => ({ default: m.LearnChapterView }));
 const loadQuizCourseView = () => import('./views/QuizCourseView').then((m) => ({ default: m.QuizCourseView }));
@@ -87,10 +90,13 @@ export function preloadMainTabChunks() {
 const PRIMARY_SECONDARY_LOADERS: Array<() => Promise<unknown>> = [
   loadCourseDetailsView,
   loadLearnCourseView,
+  loadCourseExamsView,
   loadLearnSubjectView,
   loadLearnChapterView,
   loadQuizCourseView,
   loadComboDetailsView,
+  loadPlatformDetailsView,
+  loadInstructorProfileView,
   loadNotificationsView,
   loadSearchView,
   loadProfileView,
@@ -192,6 +198,8 @@ const EbooksView = lazy(loadEbooksView);
 const EbookDetailsView = lazy(loadEbookDetailsView);
 const CourseDetailsView = lazy(loadCourseDetailsView);
 const ComboDetailsView = lazy(loadComboDetailsView);
+const PlatformDetailsView = lazy(loadPlatformDetailsView);
+const InstructorProfileView = lazy(loadInstructorProfileView);
 const LearnView = lazy(loadLearnView);
 const QuizView = lazy(loadQuizView);
 const ClassView = lazy(loadClassView);
@@ -210,6 +218,7 @@ const WithdrawalRequestView = lazy(loadWithdrawalRequestView);
 const DailyStreakDetailView = lazy(loadDailyStreakDetailView);
 const ProfileView = lazy(loadProfileView);
 const LearnCourseView = lazy(loadLearnCourseView);
+const CourseExamsView = lazy(loadCourseExamsView);
 const LearnSubjectView = lazy(loadLearnSubjectView);
 const LearnChapterView = lazy(loadLearnChapterView);
 const QuizCourseView = lazy(loadQuizCourseView);
@@ -843,6 +852,12 @@ const AppContent: React.FC = () => {
       case 'combo_details':
         return <div key="combo_details" className="animate-fade-in"><ComboDetailsView /></div>;
 
+      case 'platform_details':
+        return <div key="platform_details" className="animate-fade-in"><PlatformDetailsView /></div>;
+
+      case 'instructor_profile':
+        return <div key="instructor_profile" className="animate-fade-in"><InstructorProfileView /></div>;
+
       case 'class_player':
         return <div key="class_player" className="animate-fade-in"><ClassView /></div>;
 
@@ -897,6 +912,9 @@ const AppContent: React.FC = () => {
 
       case 'learn_course':
         return <div key="learn_course" className="animate-fade-in"><LearnCourseView /></div>;
+
+      case 'course_exams':
+        return <div key="course_exams" className="animate-fade-in"><CourseExamsView /></div>;
 
       case 'learn_subject':
         return <div key="learn_subject" className="animate-fade-in"><LearnSubjectView /></div>;

@@ -14,6 +14,7 @@ interface ThumbnailImageProps {
   width?: number;
   height?: number;
   tintRgb?: string;
+  showWatermark?: boolean;
 }
 
 /**
@@ -31,6 +32,7 @@ export const ThumbnailImage: React.FC<ThumbnailImageProps> = React.memo(({
   width,
   height,
   tintRgb,
+  showWatermark = true,
 }) => {
   const initialResolvedSrc = failedThumbnailUrlCache.has(src) ? fallbackSrc : src;
   const [effectiveSrc, setEffectiveSrc] = useState<string>(initialResolvedSrc);
@@ -74,7 +76,7 @@ export const ThumbnailImage: React.FC<ThumbnailImageProps> = React.memo(({
   };
 
   return (
-    <>
+    <div className="relative w-full h-full overflow-hidden">
       {!isLoaded && (
         <div
           aria-hidden="true"
@@ -104,6 +106,17 @@ export const ThumbnailImage: React.FC<ThumbnailImageProps> = React.memo(({
         onError={handleError}
         className={`${className} ${isLoaded ? 'opacity-100' : 'opacity-0 transition-opacity duration-150'}`}
       />
-    </>
+      {showWatermark && (
+        <div className="absolute top-2 right-2 z-20 pointer-events-none px-1.5 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-xs border border-white/20 flex items-center gap-1 shadow-md opacity-95">
+          <img
+            src="/nexora-mark-dark.png"
+            alt="Nexora"
+            draggable={false}
+            className="w-3 h-3 object-contain shrink-0"
+          />
+          <span className="text-[9px] font-black tracking-wider text-white font-inter">NEXORA</span>
+        </div>
+      )}
+    </div>
   );
 });

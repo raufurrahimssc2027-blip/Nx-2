@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext';
 import { StackedFeaturedCourseSlider } from '../components/home/StackedFeaturedCourseSlider';
 import { AnimatedView } from '../components/common/AnimatedView';
 import { ClassWiseSectionGrid } from '../components/home/ClassWiseSectionGrid';
+import { PlatformsSection } from '../components/home/PlatformsSection';
 import { PopularCoursesSection } from '../components/home/PopularCoursesSection';
 import { LearningFeaturesSection } from '../components/home/LearningFeaturesSection';
 import { TestimonialsSection } from '../components/home/TestimonialsSection';
@@ -90,6 +91,7 @@ export const HomeView: React.FC = React.memo(() => {
   const showFeatured = isSectionVisible('featured_slider') && featuredCourses.length > 0;
   const showCourseOpenDemo = isSectionVisible('course_open_demo');
   const showClassCategories = isSectionVisible('course_categories');
+  const showPlatformsSection = isSectionVisible('platforms_section');
   const showPopularCourses = isSectionVisible('popular_courses');
   const showLiveFeature = isSectionVisible('live_recorded_classes');
   const showPracticeFeature = isSectionVisible('practice_sheets');
@@ -124,6 +126,11 @@ export const HomeView: React.FC = React.memo(() => {
       {/* 06. DYNAMIC CATEGORY SECTION GRID */}
       {showClassCategories && (
         <ClassWiseSectionGrid courses={courses} categories={categories} />
+      )}
+
+      {/* 06B. INDEPENDENT PLATFORMS SECTION */}
+      {showPlatformsSection && (
+        <PlatformsSection title={getSectionTitle('platforms_section')} />
       )}
 
       {/* 07. MOST POPULAR COURSES (+ Single Browse All Courses Button directly below) */}

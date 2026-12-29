@@ -65,15 +65,19 @@ export function validateQuizQuestion(question: Partial<QuizQuestion>): QuizQuest
   if (question.options.some((opt) => typeof opt !== 'string' || !opt.trim())) {
     return { isValid: false, error: 'All quiz question options must be non-empty strings.' };
   }
+  const isDraftMissingAnswer =
+    question.correctAnswer === null &&
+    (question.status === 'inactive' || question.isActive === false || question.answerMissing === true);
   if (
-    typeof question.correctAnswer !== 'number' ||
-    question.correctAnswer < 0 ||
-    question.correctAnswer >= question.options.length
+    !isDraftMissingAnswer &&
+    (typeof question.correctAnswer !== 'number' ||
+      question.correctAnswer < 0 ||
+      question.correctAnswer >= question.options.length)
   ) {
-    return { isValid: false, error: 'Correct answer must be a valid option index.' };
+    return { isValid: false, error: 'Correct answer must be a valid option index (A-D) for active questions.' };
   }
-  if (!question.explanation || typeof question.explanation !== 'string' || !question.explanation.trim()) {
-    return { isValid: false, error: 'Explanation / solution is mandatory.' };
+  if (question.explanation !== undefined && typeof question.explanation !== 'string') {
+    return { isValid: false, error: 'Explanation must be a string.' };
   }
 
   return { isValid: true };
@@ -81,7 +85,7 @@ export function validateQuizQuestion(question: Partial<QuizQuestion>): QuizQuest
 
 /**
  * Helper to normalize any raw Firestore quiz question document into a valid QuizQuestion.
- * Robust across camelCase, snake_case, legacy lecture-level MCQs, and alternative field names.
+ * Robust across camelCase, snake_case, legacy lecture-level MCQs, and nullable answers.
  */
 export function normalizeQuizQuestionDoc(raw: any, docId: string): QuizQuestion | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -101,15 +105,27 @@ export function normalizeQuizQuestionDoc(raw: any, docId: string): QuizQuestion 
   if (Array.isArray(raw.options)) {
     options = raw.options.map((o: any) => String(o || '').trim());
   } else if (raw.options && typeof raw.options === 'object') {
-    options = Object.values(raw.options).map((o: any) => String(o || '').trim());
+    const oObj = raw.options as Record<string, any>;
+    if ('A' in oObj || 'a' in oObj) {
+      options = [
+        String(oObj.A ?? oObj.a ?? '').trim(),
+        String(oObj.B ?? oObj.b ?? '').trim(),
+        String(oObj.C ?? oObj.c ?? '').trim(),
+        String(oObj.D ?? oObj.d ?? '').trim(),
+      ];
+    } else {
+      options = Object.values(oObj).map((o: any) => String(o || '').trim());
+    }
   }
 
-  let correctAnswer = 0;
-  if (typeof raw.correctAnswer === 'number') {
+  let correctAnswer: number | null = null;
+  if (raw.correctAnswer === null || raw.answerMissing === true) {
+    correctAnswer = null;
+  } else if (typeof raw.correctAnswer === 'number' && raw.correctAnswer >= 0 && raw.correctAnswer <= 3) {
     correctAnswer = raw.correctAnswer;
-  } else if (typeof raw.correctAnswer === 'string') {
+  } else if (typeof raw.correctAnswer === 'string' && raw.correctAnswer.trim()) {
     const parsed = parseInt(raw.correctAnswer, 10);
-    if (!isNaN(parsed)) {
+    if (!isNaN(parsed) && parsed >= 0 && parsed <= 3) {
       correctAnswer = parsed;
     } else {
       const letterIdx = ['a', 'b', 'c', 'd'].indexOf(raw.correctAnswer.toLowerCase().trim());
@@ -117,14 +133,18 @@ export function normalizeQuizQuestionDoc(raw: any, docId: string): QuizQuestion 
     }
   }
 
-  const explanation = String(raw.explanation || raw.solution || raw.explanationBn || 'সঠিক উত্তর চিহ্নিত করা হয়েছে।').trim();
-  const status: 'active' | 'inactive' = raw.status === 'inactive' || raw.isActive === false ? 'inactive' : 'active';
+  const rawExp = raw.explanation ?? raw.solution ?? raw.explanationBn ?? '';
+  const explanation = typeof rawExp === 'string' ? rawExp.trim() : '';
+  const answerMissing = correctAnswer === null;
+  const status: 'active' | 'inactive' =
+    answerMissing || raw.status === 'inactive' || raw.isActive === false ? 'inactive' : 'active';
   const isActive = status === 'active';
 
   return {
     ...raw,
     id,
     questionId: raw.questionId ? String(raw.questionId).trim() : id,
+    externalQuestionId: raw.externalQuestionId ? String(raw.externalQuestionId).trim() : undefined,
     courseId: rawCourseId,
     subjectId: rawSubjectId,
     chapterId: rawChapterId,
@@ -132,6 +152,7 @@ export function normalizeQuizQuestionDoc(raw: any, docId: string): QuizQuestion 
     question: questionText,
     options,
     correctAnswer,
+    answerMissing,
     explanation,
     status,
     isActive,
@@ -599,14 +620,9 @@ export async function getQuizQuestionsByLecture(
     const snapshot = await getDocs(q);
 
     snapshot.forEach((docSnap) => {
-      const data = docSnap.data() as QuizQuestion;
-      if (data && data.lectureId && data.lectureId.trim() === trimmedLecId) {
-        const id = docSnap.id || data.id || data.questionId;
-        questionMap.set(id, {
-          ...data,
-          id,
-          questionId: data.questionId || id,
-        });
+      const normalized = normalizeQuizQuestionDoc(docSnap.data(), docSnap.id);
+      if (normalized && normalized.lectureId && normalized.lectureId.trim() === trimmedLecId) {
+        questionMap.set(normalized.id, normalized);
       }
     });
     const result = Array.from(questionMap.values());
@@ -840,10 +856,17 @@ export async function getAuthorizedChapterQuizQuestions(params: {
       diagnosisResult = diag;
     });
 
-    // Only serve active questions to students; admins see all
+    // Only serve active, answered questions to students; admins see all
     const activeQuestions = isAdmin
       ? existing
-      : existing.filter((q) => q.status !== 'inactive' && q.isActive !== false);
+      : existing.filter(
+          (q) =>
+            q.status !== 'inactive' &&
+            q.isActive !== false &&
+            typeof q.correctAnswer === 'number' &&
+            q.correctAnswer >= 0 &&
+            q.correctAnswer <= 3
+        );
 
     // Apply optional student Board / Year filters
     const validQuestions = filterQuizQuestionsByMetadata(activeQuestions, {
@@ -975,12 +998,20 @@ export async function getAuthorizedLectureQuizQuestions(params: {
     }
 
     const existing = await getQuizQuestionsByLecture(courseId, subjectId, lectureId);
-    const shuffled = [...existing].sort(() => 0.5 - Math.random());
+    const activeExisting = existing.filter(
+      (q) =>
+        q.status !== 'inactive' &&
+        q.isActive !== false &&
+        typeof q.correctAnswer === 'number' &&
+        q.correctAnswer >= 0 &&
+        q.correctAnswer <= 3
+    );
+    const shuffled = [...activeExisting].sort(() => 0.5 - Math.random());
     return {
       success: true,
       authorized: true,
       questions: shuffled.slice(0, count),
-      totalAvailable: existing.length,
+      totalAvailable: activeExisting.length,
     };
   } catch (dbErr: any) {
     return {
@@ -1043,21 +1074,31 @@ export async function addQuizQuestion(
     const docRef = doc(collection(db, QUIZ_QUESTIONS_COLLECTION));
     const newId = questionData.id || docRef.id;
 
+    const isMissingAnswer = questionData.correctAnswer === null;
+    const resolvedStatus: 'active' | 'inactive' = isMissingAnswer
+      ? 'inactive'
+      : questionData.status || (questionData.isActive === false ? 'inactive' : 'active');
+
     const payload: QuizQuestion = {
       id: newId,
       questionId: newId,
+      externalQuestionId: questionData.externalQuestionId
+        ? String(questionData.externalQuestionId).trim()
+        : undefined,
       courseId: questionData.courseId.trim(),
       subjectId: questionData.subjectId.trim(),
       chapterId: questionData.chapterId.trim(),
       lectureId: questionData.lectureId ? questionData.lectureId.trim() : '',
       question: questionData.question.trim(),
       options: questionData.options.map((opt) => opt.trim()),
-      correctAnswer: questionData.correctAnswer,
-      explanation: questionData.explanation.trim(),
+      correctAnswer: isMissingAnswer ? null : questionData.correctAnswer,
+      answerMissing: isMissingAnswer,
+      explanation: typeof questionData.explanation === 'string' ? questionData.explanation.trim() : '',
       slideUrl: questionData.slideUrl ? String(questionData.slideUrl).trim() : undefined,
       contentHash: questionData.contentHash ? String(questionData.contentHash).trim() : undefined,
-      status: questionData.status || (questionData.isActive === false ? 'inactive' : 'active'),
-      isActive: questionData.isActive !== false && questionData.status !== 'inactive',
+      source: questionData.source || 'manual',
+      status: resolvedStatus,
+      isActive: resolvedStatus === 'active',
       createdAt: questionData.createdAt || new Date().toISOString(),
       createdBy: questionData.createdBy || '',
     };
@@ -1092,15 +1133,16 @@ export async function addQuizQuestion(
  */
 export async function importBatchQuizQuestions(
   questions: Omit<QuizQuestion, 'id' | 'createdAt' | 'questionId'>[]
-): Promise<{ success: boolean; importedCount: number; failedCount: number; error?: string }> {
+): Promise<{ success: boolean; importedCount: number; failedCount: number; importedIds?: string[]; error?: string }> {
   if (!questions || questions.length === 0) {
-    return { success: true, importedCount: 0, failedCount: 0 };
+    return { success: true, importedCount: 0, failedCount: 0, importedIds: [] };
   }
 
   const chunkSize = 400; // Firestore batch limit is 500
   let totalImported = 0;
   let totalFailed = 0;
   const createdPayloads: QuizQuestion[] = [];
+  const importedIds: string[] = [];
 
   for (let i = 0; i < questions.length; i += chunkSize) {
     const chunk = questions.slice(i, i + chunkSize);
@@ -1109,26 +1151,35 @@ export async function importBatchQuizQuestions(
     chunk.forEach((qData) => {
       const docRef = doc(collection(db, QUIZ_QUESTIONS_COLLECTION));
       const docId = docRef.id;
+      const isMissingAnswer = qData.correctAnswer === null || qData.answerMissing === true;
+      const resolvedStatus: 'active' | 'inactive' = isMissingAnswer
+        ? 'inactive'
+        : qData.status || (qData.isActive === false ? 'inactive' : 'active');
 
       const payload: QuizQuestion = {
         id: docId,
         questionId: docId,
+        externalQuestionId: qData.externalQuestionId
+          ? String(qData.externalQuestionId).trim()
+          : undefined,
         courseId: qData.courseId.trim(),
         subjectId: qData.subjectId.trim(),
         chapterId: qData.chapterId ? qData.chapterId.trim() : '',
         lectureId: qData.lectureId ? qData.lectureId.trim() : '',
         question: qData.question.trim(),
         options: qData.options.map((opt) => opt.trim()),
-        correctAnswer: qData.correctAnswer,
-        explanation: qData.explanation ? qData.explanation.trim() : 'সঠিক উত্তর চিহ্নিত করা হয়েছে।',
-        status: qData.status || (qData.isActive === false ? 'inactive' : 'active'),
-        isActive: qData.isActive !== false && qData.status !== 'inactive',
+        correctAnswer: isMissingAnswer ? null : qData.correctAnswer,
+        answerMissing: isMissingAnswer,
+        explanation: typeof qData.explanation === 'string' ? qData.explanation.trim() : '',
+        status: resolvedStatus,
+        isActive: resolvedStatus === 'active',
         createdAt: new Date().toISOString(),
         createdBy: qData.createdBy || 'Admin JSON Import',
         source: qData.source || 'json_import',
       };
 
       createdPayloads.push(payload);
+      importedIds.push(docId);
       batch.set(docRef, payload);
     });
 
@@ -1160,6 +1211,48 @@ export async function importBatchQuizQuestions(
     success: totalFailed === 0,
     importedCount: totalImported,
     failedCount: totalFailed,
+    importedIds,
+  };
+}
+
+/**
+ * Replace all questions for a specific lecture cleanly without mixing old and new items.
+ */
+export async function replaceLectureQuizQuestions(params: {
+  lectureId: string;
+  questions: Omit<QuizQuestion, 'id' | 'createdAt' | 'questionId'>[];
+}): Promise<{
+  success: boolean;
+  deletedCount: number;
+  importedCount: number;
+  failedCount: number;
+  error?: string;
+}> {
+  const trimmedLectureId = String(params.lectureId || '').trim();
+  if (!trimmedLectureId) {
+    return {
+      success: false,
+      deletedCount: 0,
+      importedCount: 0,
+      failedCount: params.questions.length,
+      error: 'Lecture ID is required for replace mode.',
+    };
+  }
+
+  const deletedRes = await deleteQuizQuestionsByLecture(trimmedLectureId);
+  const importRes = await importBatchQuizQuestions(
+    params.questions.map((q) => ({
+      ...q,
+      lectureId: trimmedLectureId,
+    }))
+  );
+
+  return {
+    success: importRes.success,
+    deletedCount: deletedRes.count,
+    importedCount: importRes.importedCount,
+    failedCount: importRes.failedCount,
+    error: importRes.error,
   };
 }
 
@@ -1200,6 +1293,10 @@ export async function updateQuizQuestion(
       }
     }
 
+    const effectiveCorrectAnswer =
+      updates.correctAnswer !== undefined ? updates.correctAnswer : currentData.correctAnswer;
+    const isMissingAnswer = effectiveCorrectAnswer === null;
+
     // Preserve relationship identifiers strictly
     const safeUpdates: Partial<QuizQuestion> = {
       ...updates,
@@ -1208,8 +1305,18 @@ export async function updateQuizQuestion(
       chapterId: currentData.chapterId || updates.chapterId || '',
       lectureId: currentData.lectureId || updates.lectureId || '',
       questionId: currentData.questionId || questionId,
-      status: updates.status || (updates.isActive === false ? 'inactive' : currentData.status || 'active'),
-      isActive: updates.isActive !== undefined ? updates.isActive : (updates.status ? updates.status !== 'inactive' : currentData.isActive !== false),
+      correctAnswer: effectiveCorrectAnswer,
+      answerMissing: isMissingAnswer,
+      status: isMissingAnswer
+        ? 'inactive'
+        : updates.status || (updates.isActive === false ? 'inactive' : currentData.status || 'active'),
+      isActive: isMissingAnswer
+        ? false
+        : updates.isActive !== undefined
+        ? updates.isActive
+        : updates.status
+        ? updates.status !== 'inactive'
+        : currentData.isActive !== false,
       updatedAt: new Date().toISOString(),
     };
 

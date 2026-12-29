@@ -11,6 +11,7 @@ import {
 import {
   calculateComboPricing,
   getCourseEffectiveUnitPrice,
+  normalizeComboPriceInput,
 } from '../../lib/comboPricing';
 import { getDirectImageUrl, DEFAULT_COURSE_THUMBNAIL } from '../../lib/mediaUtils';
 import {
@@ -61,7 +62,8 @@ export const AdminComboManagerTab: React.FC<AdminComboManagerTabProps> = ({
   const [formThumbnail, setFormThumbnail] = useState('');
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
   const [courseSearchQuery, setCourseSearchQuery] = useState('');
-  const [formSellingPrice, setFormSellingPrice] = useState<string>('0');
+  const [formSellingPrice, setFormSellingPrice] = useState<string>('');
+  const [formIsFree, setFormIsFree] = useState<boolean>(false);
   const [formIsActive, setFormIsActive] = useState<boolean>(true);
   const [formIsFeatured, setFormIsFeatured] = useState<boolean>(false);
   const [formDisplayOrder, setFormDisplayOrder] = useState<number>(0);
@@ -98,9 +100,32 @@ export const AdminComboManagerTab: React.FC<AdminComboManagerTabProps> = ({
     [comboEnrollments]
   );
 
+  const normalizedEnteredSellingPrice = useMemo(
+    () => normalizeComboPriceInput(formSellingPrice),
+    [formSellingPrice]
+  );
+
+  const hasEnteredValidSellingPrice = useMemo(() => {
+    if (formIsFree) return true;
+    if (
+      normalizedEnteredSellingPrice === undefined ||
+      normalizedEnteredSellingPrice === null ||
+      normalizedEnteredSellingPrice === ''
+    ) {
+      return false;
+    }
+    const num = Number(normalizedEnteredSellingPrice);
+    return Number.isFinite(num) && num >= 0;
+  }, [formIsFree, normalizedEnteredSellingPrice]);
+
   const livePricing = useMemo(
-    () => calculateComboPricing(selectedCourseIds, courses, formSellingPrice),
-    [selectedCourseIds, courses, formSellingPrice]
+    () =>
+      calculateComboPricing(
+        selectedCourseIds,
+        courses,
+        formIsFree ? 0 : normalizedEnteredSellingPrice
+      ),
+    [selectedCourseIds, courses, formIsFree, normalizedEnteredSellingPrice]
   );
 
   const filteredCourseChoices = useMemo(() => {
@@ -130,7 +155,8 @@ export const AdminComboManagerTab: React.FC<AdminComboManagerTabProps> = ({
     setFormThumbnail('');
     setSelectedCourseIds([]);
     setCourseSearchQuery('');
-    setFormSellingPrice('0');
+    setFormSellingPrice('');
+    setFormIsFree(false);
     setFormIsActive(true);
     setFormIsFeatured(false);
     setFormDisplayOrder(combos.length + 1);
@@ -145,7 +171,9 @@ export const AdminComboManagerTab: React.FC<AdminComboManagerTabProps> = ({
     setFormThumbnail(combo.thumbnailUrl || '');
     setSelectedCourseIds(combo.courseIds || []);
     setCourseSearchQuery('');
-    setFormSellingPrice(String(combo.sellingPrice ?? 0));
+    const currentSelling = Number(combo.sellingPrice ?? 0);
+    setFormIsFree(currentSelling === 0);
+    setFormSellingPrice(String(currentSelling));
     setFormIsActive(combo.isActive);
     setFormIsFeatured(combo.isFeatured);
     setFormDisplayOrder(combo.displayOrder || 0);
@@ -160,7 +188,9 @@ export const AdminComboManagerTab: React.FC<AdminComboManagerTabProps> = ({
     setFormThumbnail(combo.thumbnailUrl || '');
     setSelectedCourseIds(combo.courseIds || []);
     setCourseSearchQuery('');
-    setFormSellingPrice(String(combo.sellingPrice ?? 0));
+    const currentSelling = Number(combo.sellingPrice ?? 0);
+    setFormIsFree(currentSelling === 0);
+    setFormSellingPrice(String(currentSelling));
     setFormIsActive(false);
     setFormIsFeatured(false);
     setFormDisplayOrder((combo.displayOrder || 0) + 1);
@@ -203,14 +233,32 @@ export const AdminComboManagerTab: React.FC<AdminComboManagerTabProps> = ({
       setFormError(msg);
       return;
     }
-    const parsedSelling = Number(formSellingPrice);
-    if (!Number.isFinite(parsedSelling) || parsedSelling < 0) {
-      const msg =
-        language === 'bn'
-          ? 'কম্বো বিক্রয় মূল্য ০ বা তার বেশি হতে হবে।'
-          : 'Combo selling price cannot be negative.';
-      setFormError(msg);
-      return;
+    let finalSellingPrice = 0;
+    if (!formIsFree) {
+      if (
+        normalizedEnteredSellingPrice === undefined ||
+        normalizedEnteredSellingPrice === null ||
+        normalizedEnteredSellingPrice === ''
+      ) {
+        const msg =
+          language === 'bn'
+            ? 'কম্বোর বিক্রয় মূল্য লিখুন (ফ্রি করতে চাইলে "ফ্রি কম্বো (৳0)" চালু করুন)।'
+            : 'Please enter a combo selling price (or enable Free Combo for ৳0).';
+        setFormError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      const parsedSelling = Number(normalizedEnteredSellingPrice);
+      if (!Number.isFinite(parsedSelling) || parsedSelling < 0) {
+        const msg =
+          language === 'bn'
+            ? 'কম্বো বিক্রয় মূল্য ০ বা তার বেশি একটি সঠিক সংখ্যা হতে হবে।'
+            : 'Combo selling price must be a valid non-negative number.';
+        setFormError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      finalSellingPrice = Math.round(parsedSelling);
     }
 
     setIsSubmitting(true);
@@ -221,7 +269,7 @@ export const AdminComboManagerTab: React.FC<AdminComboManagerTabProps> = ({
         description: formDesc.trim(),
         thumbnailUrl: formThumbnail.trim(),
         courseIds: selectedCourseIds,
-        sellingPrice: Math.round(parsedSelling),
+        sellingPrice: finalSellingPrice,
         isActive: formIsActive,
         isFeatured: formIsFeatured,
         displayOrder: Number(formDisplayOrder) || 0,
@@ -780,36 +828,151 @@ export const AdminComboManagerTab: React.FC<AdminComboManagerTabProps> = ({
                 </div>
               </div>
 
-              {/* Pricing Calculator Summary */}
-              <div className="bg-[var(--brand-soft)] border border-[var(--brand-primary)]/20 rounded-2xl p-4 space-y-3">
-                <div className="flex justify-between text-xs font-semibold text-[var(--brand-primary)] uppercase">
-                  <span>Price Summary & Calculation</span>
-                  <span>{selectedCourseIds.length} Courses</span>
+              {/* Combo Pricing Input & Live Summary */}
+              <div className="bg-[var(--brand-soft)]/60 border border-[var(--brand-primary)]/25 rounded-2xl p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-[var(--brand-primary)] uppercase tracking-wider">
+                      {language === 'bn' ? 'কম্বো মূল্য নির্ধারণ (Combo Pricing)' : 'Combo Pricing & Discount'}
+                    </h4>
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                      {language === 'bn'
+                        ? `${selectedCourseIds.length}টি কোর্স নির্বাচিত • অফার মূল্য দিন`
+                        : `${selectedCourseIds.length} course(s) selected • Set your bundle selling price`}
+                    </p>
+                  </div>
+
+                  <label
+                    htmlFor="combo-is-free-checkbox"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface-primary)] border border-[var(--border-color)] cursor-pointer select-none"
+                  >
+                    <input
+                      id="combo-is-free-checkbox"
+                      type="checkbox"
+                      checked={formIsFree}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFormIsFree(checked);
+                        setFormError(null);
+                        if (checked) {
+                          setFormSellingPrice('0');
+                        } else if (formSellingPrice.trim() === '0') {
+                          setFormSellingPrice('');
+                        }
+                      }}
+                      className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                    />
+                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                      {language === 'bn' ? 'ফ্রি কম্বো (৳0)' : 'Free Combo (৳0)'}
+                    </span>
+                  </label>
                 </div>
-                <div className="grid grid-cols-3 gap-3 text-center">
+
+                {!formIsFree ? (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label
+                        htmlFor="combo-selling-price-input"
+                        className="block text-xs font-semibold text-[var(--text-heading)] mb-1.5"
+                      >
+                        {language === 'bn'
+                          ? 'কম্বো বিক্রয় মূল্য / অফার প্রাইস (৳) *'
+                          : 'Combo Selling Price (৳) *'}
+                      </label>
+                      <div className="relative flex items-center">
+                        <span className="absolute left-3.5 text-sm font-bold text-[var(--brand-primary)] font-inter pointer-events-none select-none">
+                          ৳
+                        </span>
+                        <input
+                          id="combo-selling-price-input"
+                          type="text"
+                          inputMode="decimal"
+                          value={formSellingPrice}
+                          onChange={(e) => {
+                            setFormSellingPrice(e.target.value);
+                            setFormError(null);
+                          }}
+                          placeholder={
+                            livePricing.originalTotalPrice > 0
+                              ? String(Math.round(livePricing.originalTotalPrice * 0.8))
+                              : language === 'bn'
+                                ? 'যেমন: 1999'
+                                : 'e.g. 1999'
+                          }
+                          className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-[var(--surface-primary)] border-2 border-[var(--brand-primary)]/40 focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none text-base font-bold text-[var(--text-heading)] placeholder:text-[var(--text-muted)] placeholder:font-normal font-inter tabular-nums"
+                        />
+                      </div>
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-1">
+                        {language === 'bn'
+                          ? 'ইংরেজি বা বাংলা সংখ্যায় লিখুন (যেমন: 1999 বা ১৯৯৯)।'
+                          : 'Enter the exact amount students will pay for this bundle.'}
+                      </p>
+                    </div>
+
+                    {livePricing.originalTotalPrice > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-[var(--text-muted)] mr-1">
+                          {language === 'bn' ? 'দ্রুত ছাড়:' : 'Quick Discount:'}
+                        </span>
+                        {[10, 20, 30, 50].map((pct) => {
+                          const discountedVal = Math.round(
+                            livePricing.originalTotalPrice * (1 - pct / 100)
+                          );
+                          return (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => {
+                                setFormSellingPrice(String(discountedVal));
+                                setFormError(null);
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--surface-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-[var(--brand-primary)] border border-[var(--brand-primary)]/30 transition cursor-pointer font-inter"
+                            >
+                              {pct}% Off (৳{discountedVal.toLocaleString()})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                    {language === 'bn'
+                      ? 'এই কম্বো প্যাকেজটি ফ্রি (৳0) হিসেবে সংরক্ষিত হবে।'
+                      : 'This combo package will be saved as Free (৳0).'}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-center pt-1">
                   <div className="bg-[var(--surface-primary)] p-2.5 rounded-xl border border-[var(--border-color)]">
-                    <div className="text-[11px] text-[var(--text-muted)] uppercase">Original Total</div>
-                    <div className="text-base font-bold text-[var(--text-heading)] font-inter">
+                    <div className="text-[11px] text-[var(--text-muted)] uppercase">
+                      {language === 'bn' ? 'আসল মোট মূল্য' : 'Original Total'}
+                    </div>
+                    <div className="text-base font-bold text-[var(--text-heading)] font-inter tabular-nums">
                       ৳{livePricing.originalTotalPrice.toLocaleString()}
                     </div>
                   </div>
                   <div className="bg-[var(--surface-primary)] p-2.5 rounded-xl border border-[var(--border-color)]">
-                    <div className="text-[11px] text-[var(--text-muted)] uppercase">Discount</div>
-                    <div className="text-base font-bold text-emerald-600 dark:text-emerald-400 font-inter">
-                      ৳{livePricing.discountAmount.toLocaleString()} ({livePricing.discountPercentage}%)
+                    <div className="text-[11px] text-[var(--text-muted)] uppercase">
+                      {language === 'bn' ? 'কম্বো মূল্য' : 'Combo Price'}
+                    </div>
+                    <div className="text-base font-bold text-[var(--brand-primary)] font-inter tabular-nums">
+                      {formIsFree
+                        ? '৳0 (Free)'
+                        : hasEnteredValidSellingPrice
+                          ? `৳${livePricing.sellingPrice.toLocaleString()}`
+                          : '—'}
                     </div>
                   </div>
-                  <div className="bg-[var(--surface-primary)] p-2.5 rounded-xl border border-[var(--brand-primary)]/40">
-                    <label className="text-[11px] text-[var(--brand-primary)] font-semibold uppercase block">
-                      Selling Price (৳)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={formSellingPrice}
-                      onChange={(e) => setFormSellingPrice(e.target.value)}
-                      className="w-full text-center text-base font-bold text-[var(--brand-primary)] bg-transparent focus:outline-none font-inter"
-                    />
+                  <div className="bg-[var(--surface-primary)] p-2.5 rounded-xl border border-[var(--border-color)]">
+                    <div className="text-[11px] text-[var(--text-muted)] uppercase">
+                      {language === 'bn' ? 'মোট ছাড়' : 'Discount'}
+                    </div>
+                    <div className="text-base font-bold text-emerald-600 dark:text-emerald-400 font-inter tabular-nums">
+                      {hasEnteredValidSellingPrice
+                        ? `৳${livePricing.discountAmount.toLocaleString()} (${livePricing.discountPercentage}%)`
+                        : '—'}
+                    </div>
                   </div>
                 </div>
               </div>

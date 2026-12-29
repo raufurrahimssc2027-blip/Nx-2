@@ -25,6 +25,7 @@ import { runStartupRecoveryAndBackfillIfPossible } from './server/mcqAi/autoMcqO
 import { createSecureCourseAndQuizRouter } from './server/routes/secureCourseQuizRoutes';
 import { createComboRouter } from './server/routes/comboRoutes';
 import { createEbookRouter } from './server/routes/ebookRoutes';
+import { createExamRouter } from './server/routes/examRoutes';
 import { createCorsMiddleware } from './server/auth/corsConfig';
 
 dotenv.config();
@@ -90,6 +91,9 @@ app.use('/api', createComboRouter({ getClientDb: getServerDb }));
 
 // E-Book Management, Google Drive Validation & Authenticated PDF Range Streaming
 app.use('/api', createEbookRouter());
+
+// Chapter & Course Exam System (Authoritative Server Time, 4-Set Grading, Locked Leaderboard)
+app.use('/api/exams', createExamRouter());
 
 // Nexora AI Study Assistant Routes (Authenticated, Firestore ai_config/global + monotonic aiUsage)
 app.get('/api/ai/settings', (req, res) => handleGetAiSettings(getServerDb(), req, res));

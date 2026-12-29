@@ -208,6 +208,23 @@ describe('Combo Pricing & Validation Helpers', () => {
     });
     assert.equal(unknownRes.valid, false);
   });
+
+  it('normalizes Bengali digits and comma-formatted combo selling prices cleanly', () => {
+    const bengaliRes = calculateComboPricing(['phy', 'chem', 'math'], sampleCourses, '১৯৯৯');
+    assert.equal(bengaliRes.sellingPrice, 1999);
+    assert.equal(bengaliRes.discountAmount, 1001);
+
+    const commaRes = validateComboInput({
+      name: 'Comma Price Combo',
+      courseIds: ['phy', 'chem'],
+      sellingPrice: '৳1,450',
+      allCourses: sampleCourses,
+    });
+    assert.equal(commaRes.valid, true);
+    if (commaRes.valid) {
+      assert.equal(commaRes.pricing.sellingPrice, 1450);
+    }
+  });
 });
 
 describe('Combo Routes Authorization, Enrollment & Course Preservation', () => {

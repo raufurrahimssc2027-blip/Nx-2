@@ -339,6 +339,7 @@ export type NormalizedVideoSource =
   | {
       kind: 'google_drive';
       fileId: string;
+      streamUrl: string;
       previewUrl: string;
       originalUrl: string;
       rawUrl: string;
@@ -369,7 +370,7 @@ export type NormalizedVideoSource =
 
 /**
  * Single source-type detection/normalization function:
- * - Google Drive → Google Drive preview stream iframe
+ * - Google Drive → Google Drive direct stream (Nexora video player control) with preview iframe fallback
  * - Vidinfra → Vidinfra hosted web player iframe (preserving all query parameters verbatim)
  * - Bunny / Vimeo → External hosted player iframe
  * - YouTube → YouTube IFrame player (with custom Nexora controls)
@@ -388,6 +389,7 @@ export function detectAndNormalizeVideoSource(
     return {
       kind: 'google_drive',
       fileId: driveFileId,
+      streamUrl: `https://drive.google.com/uc?export=download&id=${driveFileId}`,
       previewUrl: `https://drive.google.com/file/d/${driveFileId}/preview`,
       originalUrl: `https://drive.google.com/file/d/${driveFileId}/view?usp=sharing`,
       rawUrl: trimmed,

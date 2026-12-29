@@ -96,6 +96,20 @@
           "type": "string",
           "description": "Unique student Nexora account ID"
         },
+        "rollNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$",
+          "description": "Auto-assigned 6-digit student Roll Number matching the 6 OMR sheet Roll columns"
+        },
+        "registrationNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$",
+          "description": "Auto-assigned 10-digit student Registration Number matching the 10 OMR sheet Registration columns"
+        },
         "referralCode": {
           "type": "string",
           "description": "Unique student referral code (e.g. RAUF7K2P)"
@@ -333,6 +347,15 @@
             },
             "required": ["categoryId"]
           }
+        },
+        "platformId": {
+          "type": ["string", "null"],
+          "description": "Optional reference to Platform.id"
+        },
+        "instructorIds": {
+          "type": "array",
+          "description": "Ordered unique PlatformInstructor.id references belonging to platformId",
+          "items": { "type": "string" }
         },
         "price": {
           "type": "number",
@@ -1718,6 +1741,108 @@
         "processedAttemptIds",
         "updatedAt"
       ]
+    },
+    "Platform": {
+      "title": "Platform",
+      "description": "Independent educational platform managed by admins",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": ["string", "null"] },
+        "updatedBy": { "type": ["string", "null"] }
+      },
+      "required": ["id", "name", "thumbnailUrl", "isActive", "createdAt", "updatedAt"]
+    },
+    "PlatformInstructor": {
+      "title": "PlatformInstructor",
+      "description": "Reusable instructor profile belonging to a specific Platform",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "platformId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 2048 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": ["string", "null"] },
+        "updatedBy": { "type": ["string", "null"] }
+      },
+      "required": ["id", "platformId", "name", "designation", "photoUrl", "isActive", "createdAt", "updatedAt"]
+    },
+    "SscSubjectCode": {
+      "title": "SscSubjectCode",
+      "description": "Bangladesh SSC Education Board subject code entry manageable by admins",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "subjectName": { "type": "string", "maxLength": 140 },
+        "subjectNameBn": { "type": "string", "maxLength": 140 },
+        "subjectCode": { "type": "string", "maxLength": 20 },
+        "educationLevel": { "type": "string", "maxLength": 40 },
+        "groupName": { "type": "string", "maxLength": 60 },
+        "isOptional": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "isVerifiedDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "subjectName", "subjectCode", "educationLevel", "isOptional", "isActive", "createdAt", "updatedAt"]
+    },
+    "OmrExam": {
+      "title": "OmrExam",
+      "description": "Admin-created OMR and Online Exam with persisted 4-set question shuffling (Set A/B/C/D) and answer mappings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "examName": { "type": "string", "maxLength": 300 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "courseTitle": { "type": "string", "maxLength": 300 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectTitle": { "type": "string", "maxLength": 300 },
+        "subjectCodeId": { "type": ["string", "null"], "maxLength": 128 },
+        "subjectCode": { "type": "string", "maxLength": 60 },
+        "chapterId": { "type": "string", "maxLength": 128 },
+        "chapterTitle": { "type": "string", "maxLength": 300 },
+        "lectureIds": { "type": "array" },
+        "lectureTitles": { "type": "array" },
+        "questionIds": { "type": "array" },
+        "totalQuestions": { "type": "integer", "minimum": 1, "maximum": 40 },
+        "marksPerQuestion": { "type": "number", "minimum": 0.1 },
+        "negativeMarking": { "type": "number", "minimum": 0 },
+        "totalMarks": { "type": "number", "minimum": 0.1 },
+        "durationMinutes": { "type": "integer", "minimum": 1, "maximum": 600 },
+        "startDateTime": { "type": "string", "maxLength": 64 },
+        "endDateTime": { "type": "string", "maxLength": 64 },
+        "onlineExamEnabled": { "type": "boolean" },
+        "omrExamEnabled": { "type": "boolean" },
+        "omrPdfUrl": { "type": ["string", "null"], "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "setsLocked": { "type": "boolean" },
+        "hasStartedStudents": { "type": "boolean" },
+        "setsGeneratedAt": { "type": "string", "maxLength": 64 },
+        "questionSets": { "type": "object" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": [
+        "id", "examName", "courseId", "courseTitle", "subjectId", "subjectTitle",
+        "subjectCode", "chapterId", "chapterTitle", "lectureIds", "lectureTitles",
+        "questionIds", "totalQuestions", "marksPerQuestion", "negativeMarking", "totalMarks",
+        "durationMinutes", "startDateTime", "endDateTime", "onlineExamEnabled", "omrExamEnabled",
+        "status", "setsLocked", "hasStartedStudents", "setsGeneratedAt", "questionSets",
+        "createdAt", "updatedAt", "createdBy"
+      ]
     }
   },
   "firestore": {
@@ -2001,6 +2126,38 @@
         "$ref": "CourseLeaderboardAward"
       },
       "description": "Owner/admin-only deduplication records preventing duplicate leaderboard points per question and attempt"
+    },
+    "/platforms/{platformId}": {
+      "schema": { "$ref": "Platform" },
+      "description": "Independent educational platforms readable publicly and managed by admins"
+    },
+    "/instructors/{instructorId}": {
+      "schema": { "$ref": "PlatformInstructor" },
+      "description": "Instructor profiles tied to platforms readable publicly and managed by admins"
+    },
+    "/sscSubjectCodes/{subjectCodeId}": {
+      "schema": { "$ref": "SscSubjectCode" },
+      "description": "Bangladesh SSC Subject Code Library manageable by admins"
+    },
+    "/omrExams/{examId}": {
+      "schema": { "$ref": "OmrExam" },
+      "description": "Admin-managed OMR & Online Exams with locked 4-set question shuffles and answer mappings"
+    },
+    "/omrExamPublic/{examId}": {
+      "schema": { "$ref": "OmrExamPublic" },
+      "description": "Student-safe published exam projection synced from omrExams without answerMap keys"
+    },
+    "/courseAnnouncements/{announcementId}": {
+      "schema": { "$ref": "CourseAnnouncement" },
+      "description": "Course-isolated announcements managed by admins and readable by signed-in students when published"
+    },
+    "/examAttempts/{attemptId}": {
+      "schema": { "$ref": "ExamAttempt" },
+      "description": "Owner-only online and digital OMR exam attempts enforcing single Official attempt vs unlimited Practice attempts"
+    },
+    "/examLeaderboards/{examId}/entries/{studentUid}": {
+      "schema": { "$ref": "ExamLeaderboardEntry" },
+      "description": "Official-only exam leaderboard entries strictly locked until server request.time reaches exam end time"
     }
   }
 }

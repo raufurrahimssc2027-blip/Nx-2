@@ -16,7 +16,28 @@ import {
   recordLectureWatchHistory,
 } from '../lib/learnLibraryUtils';
 import { getBannerGlowStyle } from '../lib/adaptiveGlow';
-import { ClassItem } from '../types';
+import {
+  listCourseAnnouncements,
+  resolveCourseOfficialChannel,
+  resolveCourseOfficialGroup,
+  isValidSafeExternalUrl,
+} from '../lib/courseSectionsService';
+import {
+  getCachedPublishedCourseExamsSync,
+  getCachedStudentExamAttemptsSync,
+  getStudentExamAttemptsForCourse,
+  listPublishedCourseExams,
+} from '../lib/studentExamService';
+import { groupExamsBySubject } from '../lib/examLogic';
+import { resolveSubjectColorIdentity } from '../lib/subjectColorIdentity';
+import { StudentExamCard } from '../components/exam/StudentExamCard';
+import { ExamRunnerModal, type ExamModalMode } from '../components/exam/ExamRunnerModal';
+import type {
+  ClassItem,
+  CourseAnnouncement,
+  ExamAttemptRecord,
+  StudentExamSummary,
+} from '../types';
 import {
   GraduationCap,
   Play,
@@ -33,6 +54,10 @@ import {
   PlayCircle,
   Users,
   ExternalLink,
+  ClipboardList,
+  Radio,
+  X,
+  Loader2,
 } from 'lucide-react';
 
 const RESOURCE_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -58,6 +83,7 @@ export const LearnCourseView: React.FC = () => {
     currentUser,
     selectedCourse: rawSelectedCourse,
     openLearnSubject,
+    openCourseExams,
     openClassPlayer,
     goBack,
     hasActiveCourseAccess,
@@ -67,16 +93,90 @@ export const LearnCourseView: React.FC = () => {
   const [isRoutineModalOpen, setIsRoutineModalOpen] = useState(false);
   const [isResourcesExpanded, setIsResourcesExpanded] = useState(false);
 
+  // Course Dashboard 4-card state
+  const [activeDashboardSection, setActiveDashboardSection] = useState<
+    'announcements' | 'exams' | 'group' | 'channel' | null
+  >(null);
+  const [announcements, setAnnouncements] = useState<CourseAnnouncement[]>([]);
+  const [isLoadingAnnouncements, setIsLoadingAnnouncements] = useState(false);
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState<CourseAnnouncement | null>(null);
+  const [courseExams, setCourseExams] = useState<StudentExamSummary[]>([]);
+  const [isLoadingCourseExams, setIsLoadingCourseExams] = useState(false);
+  const [serverNowMs, setServerNowMs] = useState<number>(() => Date.now());
+  const [examAttemptsMap, setExamAttemptsMap] = useState<
+    Record<string, { official?: ExamAttemptRecord; latestPractice?: ExamAttemptRecord }>
+  >({});
+  const [activeExamModal, setActiveExamModal] = useState<ExamModalMode | null>(null);
+
   useEffect(() => {
     setIsResourcesExpanded(false);
     setIsRoutineModalOpen(false);
+    setActiveDashboardSection(null);
+    setSelectedAnnouncement(null);
+    setAnnouncements([]);
+    setCourseExams([]);
+    setExamAttemptsMap({});
   }, [selectedCourse?.id]);
+
+  // Lazy-load Announcements or Course Exams when the student opens a Course Dashboard card
+  useEffect(() => {
+    if (!selectedCourse?.id || !activeDashboardSection) return;
+    let cancelled = false;
+
+    if (activeDashboardSection === 'announcements') {
+      setIsLoadingAnnouncements(true);
+      listCourseAnnouncements(selectedCourse.id)
+        .then((items) => {
+          if (!cancelled) setAnnouncements(items);
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingAnnouncements(false);
+        });
+    }
+
+    if (activeDashboardSection === 'exams') {
+      // Synchronous 0ms hydration from cache (mirrors QuizCourseView — NO spinner when cached!)
+      const cachedExams = getCachedPublishedCourseExamsSync(selectedCourse.id);
+      const cachedAttempts = currentUser?.uid
+        ? getCachedStudentExamAttemptsSync(selectedCourse.id, currentUser.uid)
+        : {};
+      if (cachedExams) {
+        setCourseExams(cachedExams);
+        setExamAttemptsMap(cachedAttempts);
+        setIsLoadingCourseExams(false);
+      } else {
+        setExamAttemptsMap(cachedAttempts);
+        setIsLoadingCourseExams(true);
+      }
+
+      Promise.all([
+        listPublishedCourseExams(selectedCourse.id),
+        currentUser?.uid
+          ? getStudentExamAttemptsForCourse(selectedCourse.id, currentUser.uid)
+          : Promise.resolve({}),
+      ])
+        .then(([examRes, attemptsRes]) => {
+          if (cancelled) return;
+          setCourseExams(examRes.exams);
+          setServerNowMs(examRes.serverNowMs);
+          setExamAttemptsMap(attemptsRes);
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingCourseExams(false);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDashboardSection, selectedCourse?.id, currentUser?.uid]);
 
   // Preload Subject and Chapter library chunks for instant drill-down navigation
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
     void import('./LearnSubjectView').catch(() => {});
     void import('./LearnChapterView').catch(() => {});
+    void import('./CourseExamsView').catch(() => {});
   }, []);
 
   const completedClassIdSet = useMemo(
@@ -110,6 +210,28 @@ export const LearnCourseView: React.FC = () => {
   const continueLearningItem = useMemo(
     () => readContinueLearningItem(selectedCourse, currentUser?.uid || 'guest', language),
     [selectedCourse, currentUser?.uid, language]
+  );
+
+  const officialGroup = useMemo(
+    () => resolveCourseOfficialGroup(selectedCourse),
+    [selectedCourse]
+  );
+  const officialChannel = useMemo(
+    () => resolveCourseOfficialChannel(selectedCourse),
+    [selectedCourse]
+  );
+  const subjectOrderIds = useMemo(
+    () => sortedSubjects.map((s) => s.id),
+    [sortedSubjects]
+  );
+  const subjectColorById = useMemo(() => {
+    const map = new Map<string, (typeof sortedSubjects)[number]['colorTheme']>();
+    sortedSubjects.forEach((s) => map.set(s.id, s.colorTheme));
+    return map;
+  }, [sortedSubjects]);
+  const groupedCourseExams = useMemo(
+    () => groupExamsBySubject(courseExams, subjectOrderIds),
+    [courseExams, subjectOrderIds]
   );
 
   const handlePlayLecture = (
@@ -216,6 +338,356 @@ export const LearnCourseView: React.FC = () => {
             </div>
           </section>
         </AnimatedView>
+
+        {/* 4 Main Course Dashboard Cards: Announcements, Exams, Group, Official Channel */}
+        <section aria-label={language === 'bn' ? 'কোর্স ড্যাশবোর্ড' : 'Course dashboard'} className="space-y-3">
+          <div id="course-dashboard-4-cards" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+            {[
+              {
+                key: 'announcements' as const,
+                label: language === 'bn' ? 'ঘোষণাসমূহ' : 'Announcements',
+                icon: Megaphone,
+                accentClass: 'text-amber-600 dark:text-amber-300',
+                softClass: 'bg-amber-500/12 border-amber-500/25',
+                activeBorder: 'border-amber-500/60',
+                sub:
+                  announcements.length > 0
+                    ? `${announcements.length}`
+                    : language === 'bn'
+                    ? 'আপডেট'
+                    : 'Updates',
+              },
+              {
+                key: 'exams' as const,
+                label: language === 'bn' ? 'পরীক্ষাসমূহ' : 'Exams',
+                icon: ClipboardList,
+                accentClass: 'text-sky-600 dark:text-sky-300',
+                softClass: 'bg-sky-500/12 border-sky-500/25',
+                activeBorder: 'border-sky-500/60',
+                sub:
+                  courseExams.length > 0
+                    ? `${courseExams.length}`
+                    : language === 'bn'
+                    ? 'বিষয়ভিত্তিক'
+                    : 'By subject',
+              },
+              {
+                key: 'group' as const,
+                label: language === 'bn' ? 'গ্রুপ' : 'Group',
+                icon: Users,
+                accentClass: 'text-emerald-600 dark:text-emerald-300',
+                softClass: 'bg-emerald-500/12 border-emerald-500/25',
+                activeBorder: 'border-emerald-500/60',
+                sub:
+                  officialGroup && officialGroup.isVisible
+                    ? officialGroup.platform || 'Community'
+                    : language === 'bn'
+                    ? 'যুক্ত হন'
+                    : 'Official',
+              },
+              {
+                key: 'channel' as const,
+                label: language === 'bn' ? 'অফিশিয়াল চ্যানেল' : 'Official Channel',
+                icon: Radio,
+                accentClass: 'text-violet-600 dark:text-violet-300',
+                softClass: 'bg-violet-500/12 border-violet-500/25',
+                activeBorder: 'border-violet-500/60',
+                sub:
+                  officialChannel && officialChannel.isVisible
+                    ? officialChannel.platform || 'Broadcast'
+                    : language === 'bn'
+                    ? 'চ্যানেল'
+                    : 'Broadcast',
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isSelected = activeDashboardSection === item.key;
+              return (
+                <button
+                  key={item.key}
+                  id={`course-dashboard-card-${item.key}`}
+                  type="button"
+                  onClick={() => {
+                    if (item.key === 'exams') {
+                      openCourseExams(selectedCourse.id);
+                      return;
+                    }
+                    setSelectedAnnouncement(null);
+                    setActiveDashboardSection((prev) => (prev === item.key ? null : item.key));
+                  }}
+                  aria-expanded={item.key === 'exams' ? undefined : isSelected}
+                  className={`min-h-[82px] p-3 rounded-2xl glass-panel border text-left flex flex-col justify-between gap-2 transition-[border-color,transform] duration-200 active:scale-[0.98] cursor-pointer ${
+                    isSelected ? item.activeBorder : 'border-[var(--border-color)] hover:border-[var(--brand-primary)]/40'
+                  }`}
+                >
+                  <span
+                    className={`w-8 h-8 rounded-xl border ${item.softClass} ${item.accentClass} flex items-center justify-center shrink-0`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-[13px] font-bold text-[var(--text-heading)] leading-tight truncate">
+                      {item.label}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] tabular-nums truncate mt-0.5">
+                      {item.sub}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Expandable Active Course Section Panel */}
+          {activeDashboardSection && (
+            <div
+              id={`course-dashboard-panel-${activeDashboardSection}`}
+              className="rounded-2xl glass-panel border border-[var(--border-color)] p-4 space-y-3 shadow-card"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+                <h4 className="text-sm font-bold text-[var(--text-heading)]">
+                  {activeDashboardSection === 'announcements'
+                    ? language === 'bn'
+                      ? 'কোর্স ঘোষণাসমূহ'
+                      : 'Course Announcements'
+                    : activeDashboardSection === 'exams'
+                    ? language === 'bn'
+                      ? 'বিষয়ভিত্তিক পরীক্ষাসমূহ'
+                      : 'Course Exams by Subject'
+                    : activeDashboardSection === 'group'
+                    ? language === 'bn'
+                      ? 'অফিশিয়াল স্টুডেন্ট গ্রুপ'
+                      : 'Official Student Group'
+                    : language === 'bn'
+                    ? 'অফিশিয়াল চ্যানেল'
+                    : 'Official Channel'}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveDashboardSection(null);
+                    setSelectedAnnouncement(null);
+                  }}
+                  className="w-8 h-8 rounded-lg bg-[var(--surface-secondary)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-heading)] cursor-pointer"
+                  aria-label="Close section"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* ANNOUNCEMENTS */}
+              {activeDashboardSection === 'announcements' &&
+                (isLoadingAnnouncements ? (
+                  <div className="py-6 flex justify-center">
+                    <Loader2 className="w-5 h-5 animate-spin text-[var(--brand-primary)]" />
+                  </div>
+                ) : selectedAnnouncement ? (
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAnnouncement(null)}
+                      className="text-xs font-semibold text-[var(--brand-primary)] hover:underline cursor-pointer"
+                    >
+                      ← {language === 'bn' ? 'সব ঘোষণা দেখুন' : 'Back to announcements'}
+                    </button>
+                    <h5 className="text-sm font-bold text-[var(--text-heading)]">
+                      {selectedAnnouncement.title}
+                    </h5>
+                    <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                      {new Date(
+                        selectedAnnouncement.publishedAt || selectedAnnouncement.createdAt
+                      ).toLocaleDateString(language === 'bn' ? 'bn-BD' : 'en-GB', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </p>
+                    <p className="text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
+                      {selectedAnnouncement.message}
+                    </p>
+                    {selectedAnnouncement.attachmentUrl &&
+                      isValidSafeExternalUrl(selectedAnnouncement.attachmentUrl) && (
+                        <a
+                          href={selectedAnnouncement.attachmentUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-primary)] text-xs font-semibold"
+                        >
+                          <span>{language === 'bn' ? 'সংযুক্ত লিংক খুলুন' : 'Open attachment'}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                  </div>
+                ) : announcements.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-[var(--text-secondary)]">
+                    {language === 'bn'
+                      ? 'এই কোর্সে এখনো কোনো ঘোষণা প্রকাশিত হয়নি।'
+                      : 'No announcements published for this course yet.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--border-subtle)]">
+                    {announcements.map((ann) => (
+                      <button
+                        key={ann.id}
+                        type="button"
+                        onClick={() => setSelectedAnnouncement(ann)}
+                        className="w-full py-3 first:pt-1 last:pb-1 text-left flex items-start justify-between gap-3 hover:opacity-90 cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="text-xs sm:text-sm font-bold text-[var(--text-heading)] truncate">
+                            {ann.title}
+                          </p>
+                          <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                            {ann.message}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                            {new Date(ann.publishedAt || ann.createdAt).toLocaleDateString(
+                              language === 'bn' ? 'bn-BD' : 'en-GB',
+                              { day: 'numeric', month: 'short', year: 'numeric' }
+                            )}
+                          </p>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0 mt-1" />
+                      </button>
+                    ))}
+                  </div>
+                ))}
+
+              {/* EXAMS (GROUPED BY SUBJECT FROM SINGLE SHARED SYSTEM) */}
+              {activeDashboardSection === 'exams' &&
+                (isLoadingCourseExams ? (
+                  <div className="py-6 flex justify-center">
+                    <Loader2 className="w-5 h-5 animate-spin text-[var(--brand-primary)]" />
+                  </div>
+                ) : groupedCourseExams.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-[var(--text-secondary)]">
+                    {language === 'bn'
+                      ? 'এই কোর্সে এখনো কোনো পরীক্ষা যুক্ত করা হয়নি।'
+                      : 'No exams published for this course yet.'}
+                  </p>
+                ) : (
+                  <div className="space-y-4">
+                    {groupedCourseExams.map((group) => {
+                      const subColor = resolveSubjectColorIdentity(
+                        group.subjectTitle,
+                        subjectColorById.get(group.subjectId)
+                      );
+                      return (
+                        <div key={group.subjectId} className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-xs font-bold ${subColor.textAccentClass}`}>
+                              {group.subjectTitle}
+                            </span>
+                            <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                              {group.exams.length}{' '}
+                              {language === 'bn' ? 'টি পরীক্ষা' : group.exams.length === 1 ? 'exam' : 'exams'}
+                            </span>
+                          </div>
+                          <div className="space-y-2.5">
+                            {group.exams.map((exam) => (
+                              <StudentExamCard
+                                key={exam.id}
+                                exam={exam}
+                                subjectColorKey={subjectColorById.get(group.subjectId)}
+                                serverNowMs={serverNowMs}
+                                officialAttempt={examAttemptsMap[exam.id]?.official}
+                                latestPracticeAttempt={examAttemptsMap[exam.id]?.latestPractice}
+                                onAttendOnline={(targetExam, mode) =>
+                                  setActiveExamModal({
+                                    kind: 'take',
+                                    exam: targetExam,
+                                    mode,
+                                    existingOfficialAttempt: examAttemptsMap[targetExam.id]?.official || null,
+                                    serverNowMsHint: serverNowMs,
+                                  })
+                                }
+                                onViewResult={(targetExam, attempt) =>
+                                  setActiveExamModal({ kind: 'result', exam: targetExam, attempt })
+                                }
+                                onViewLeaderboard={(targetExam) =>
+                                  setActiveExamModal({ kind: 'leaderboard', exam: targetExam })
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+
+              {/* OFFICIAL GROUP */}
+              {activeDashboardSection === 'group' &&
+                (!officialGroup || !officialGroup.isVisible || !isValidSafeExternalUrl(officialGroup.url) ? (
+                  <p className="py-4 text-center text-xs text-[var(--text-secondary)]">
+                    {language === 'bn'
+                      ? 'এই কোর্সের জন্য এখনো কোনো অফিশিয়াল গ্রুপ যুক্ত করা হয়নি।'
+                      : 'No official student group configured for this course yet.'}
+                  </p>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm font-bold text-[var(--text-heading)]">
+                        {officialGroup.name}
+                      </p>
+                      <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
+                        {officialGroup.platform}
+                      </p>
+                      {officialGroup.description && (
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {officialGroup.description}
+                        </p>
+                      )}
+                    </div>
+                    <a
+                      href={officialGroup.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0"
+                    >
+                      <span>{language === 'bn' ? 'গ্রুপে যুক্ত হন' : 'Join Group'}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                ))}
+
+              {/* OFFICIAL CHANNEL */}
+              {activeDashboardSection === 'channel' &&
+                (!officialChannel || !officialChannel.isVisible || !isValidSafeExternalUrl(officialChannel.url) ? (
+                  <p className="py-4 text-center text-xs text-[var(--text-secondary)]">
+                    {language === 'bn'
+                      ? 'এই কোর্সের জন্য এখনো কোনো অফিশিয়াল চ্যানেল যুক্ত করা হয়নি।'
+                      : 'No official channel configured for this course yet.'}
+                  </p>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm font-bold text-[var(--text-heading)]">
+                        {officialChannel.title}
+                      </p>
+                      <p className="text-[11px] font-semibold text-violet-600 dark:text-violet-300">
+                        {officialChannel.platform}
+                      </p>
+                      {officialChannel.description && (
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {officialChannel.description}
+                        </p>
+                      )}
+                    </div>
+                    <a
+                      href={officialChannel.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0"
+                    >
+                      <span>{language === 'bn' ? 'চ্যানেল খুলুন' : 'Open Channel'}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                ))}
+            </div>
+          )}
+        </section>
 
         {/* Continue Learning */}
         {continueLearningItem && (
@@ -488,6 +960,22 @@ export const LearnCourseView: React.FC = () => {
           courseTitle={courseTitle}
         />
       )}
+
+      <ExamRunnerModal
+        state={activeExamModal}
+        onClose={() => setActiveExamModal(null)}
+        onAttemptUpdated={(updatedAttempt) => {
+          setExamAttemptsMap((prev) => ({
+            ...prev,
+            [updatedAttempt.examId]: {
+              ...prev[updatedAttempt.examId],
+              ...(updatedAttempt.attemptType === 'official'
+                ? { official: updatedAttempt }
+                : { latestPractice: updatedAttempt }),
+            },
+          }));
+        }}
+      />
     </div>
   );
 };

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { Course, CourseAccessItem, LiveClassItem, UserProfile, CourseCategory, SaleRecord, AdminRecord } from '../../types';
 import { FirebaseDataHealthCard } from '../../components/admin/FirebaseDataHealthCard';
+import { FirebaseQuotaCard } from '../../components/admin/FirebaseQuotaCard';
 import { AnimatedView } from '../../components/common/AnimatedView';
 import { isAdminProfile, normalizeEmail, SOLE_SUPER_ADMIN_EMAIL } from '../../lib/studentIdentity';
 import { resolveCoursePricing } from '../../lib/coursePricing';
@@ -514,6 +515,19 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
 
   return (
     <div id="admin-analytics-tab-content" className="space-y-6">
+      {/* Firebase Quota Usage & Remaining Units Monitor */}
+      <FirebaseQuotaCard
+        totalDocsAcrossCollections={
+          totalRegisteredUsers +
+          (admins?.length || 0) +
+          totalCourses +
+          accessRecords.length +
+          (validSalesRecords?.length ?? salesRecords?.length ?? 0) +
+          categories.length +
+          liveClasses.length
+        }
+      />
+
       {/* Firebase Production Health & Single Source of Truth Diagnostic Card */}
       {isSuperAdmin && (
         <FirebaseDataHealthCard

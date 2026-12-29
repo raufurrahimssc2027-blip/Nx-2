@@ -28,6 +28,7 @@ export type HomepageSectionType =
   | 'featured_courses'
   | 'learning_hub'
   | 'course_categories'
+  | 'platforms_section'
   | 'mcq_quick_access'
   | 'student_statistics';
 
@@ -113,6 +114,7 @@ export const CANONICAL_HOMEPAGE_SECTION_ORDER: HomepageSectionType[] = [
   'featured_slider',
   'course_open_demo',
   'course_categories',
+  'platforms_section',
   'popular_courses',
   'live_recorded_classes',
   'practice_sheets',
@@ -129,15 +131,16 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSection[] = [
   { id: 'sec_featured_slider', type: 'featured_slider', title: 'Hero Featured Course Card', titleBn: 'ফিচার্ড কোর্স স্লাইডার', isVisible: true, displayOrder: 2 },
   { id: 'sec_course_open_demo', type: 'course_open_demo', title: 'Course Open & Demo Section', titleBn: 'কোর্স ও ডেমো ক্লাস', isVisible: true, displayOrder: 3 },
   { id: 'sec_course_categories', type: 'course_categories', title: 'Class & Batch Categories', titleBn: 'শুরু করো তোমার গতিতে', isVisible: true, displayOrder: 4 },
-  { id: 'sec_popular', type: 'popular_courses', title: 'Most Popular Courses', titleBn: 'জনপ্রিয় কোর্সসমূহ', isVisible: true, displayOrder: 5 },
-  { id: 'sec_live_recorded', type: 'live_recorded_classes', title: 'Learn in Live', titleBn: 'লাইভ ও রেকর্ডেড ক্লাস', isVisible: true, displayOrder: 6 },
-  { id: 'sec_practice', type: 'practice_sheets', title: 'Practice Sheet', titleBn: 'প্র্যাকটিস শীট', isVisible: true, displayOrder: 7 },
-  { id: 'sec_quiz', type: 'regular_exam_quiz', title: 'Quiz Section', titleBn: 'নিয়মিত পরীক্ষা ও কুইজ', isVisible: true, displayOrder: 8 },
-  { id: 'sec_reviews', type: 'student_reviews', title: 'Student Reviews', titleBn: 'শিক্ষার্থীদের প্রতিক্রিয়া', isVisible: true, displayOrder: 9 },
-  { id: 'sec_app_promo', type: 'app_promotion', title: 'App Download Section', titleBn: 'মোবাইল অ্যাপ', isVisible: true, displayOrder: 10 },
-  { id: 'sec_support', type: 'support_contact', title: 'Support & Contact', titleBn: 'সাপোর্ট ও যোগাযোগ', isVisible: true, displayOrder: 11 },
-  { id: 'sec_faq', type: 'faq_section', title: 'FAQ', titleBn: 'সাধারণ প্রশ্নোত্তর (FAQ)', isVisible: true, displayOrder: 12 },
-  { id: 'sec_footer', type: 'footer_section', title: 'Footer', titleBn: 'ফুটার', isVisible: true, displayOrder: 13 },
+  { id: 'sec_platforms', type: 'platforms_section', title: 'Learning Platforms', titleBn: 'প্ল্যাটফর্মসমূহ', isVisible: true, displayOrder: 5 },
+  { id: 'sec_popular', type: 'popular_courses', title: 'Most Popular Courses', titleBn: 'জনপ্রিয় কোর্সসমূহ', isVisible: true, displayOrder: 6 },
+  { id: 'sec_live_recorded', type: 'live_recorded_classes', title: 'Learn in Live', titleBn: 'লাইভ ও রেকর্ডেড ক্লাস', isVisible: true, displayOrder: 7 },
+  { id: 'sec_practice', type: 'practice_sheets', title: 'Practice Sheet', titleBn: 'প্র্যাকটিস শীট', isVisible: true, displayOrder: 8 },
+  { id: 'sec_quiz', type: 'regular_exam_quiz', title: 'Quiz Section', titleBn: 'নিয়মিত পরীক্ষা ও কুইজ', isVisible: true, displayOrder: 9 },
+  { id: 'sec_reviews', type: 'student_reviews', title: 'Student Reviews', titleBn: 'শিক্ষার্থীদের প্রতিক্রিয়া', isVisible: true, displayOrder: 10 },
+  { id: 'sec_app_promo', type: 'app_promotion', title: 'App Download Section', titleBn: 'মোবাইল অ্যাপ', isVisible: true, displayOrder: 11 },
+  { id: 'sec_support', type: 'support_contact', title: 'Support & Contact', titleBn: 'সাপোর্ট ও যোগাযোগ', isVisible: true, displayOrder: 12 },
+  { id: 'sec_faq', type: 'faq_section', title: 'FAQ', titleBn: 'সাধারণ প্রশ্নোত্তর (FAQ)', isVisible: true, displayOrder: 13 },
+  { id: 'sec_footer', type: 'footer_section', title: 'Footer', titleBn: 'ফুটার', isVisible: true, displayOrder: 14 },
 ];
 
 export const DEFAULT_HOMEPAGE_CONFIG: HomepageConfiguration = {

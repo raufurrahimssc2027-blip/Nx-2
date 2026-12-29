@@ -720,6 +720,22 @@ export function buildSafeCourse(course: Partial<Course>): Course {
     isPopular: Boolean(course.isPopular),
     isRecentlyAdded: Boolean(course.isRecentlyAdded),
     isDemo: Boolean(course.isDemo),
+    ...(course.platformId !== undefined
+      ? { platformId: course.platformId ? String(course.platformId).trim() : null }
+      : {}),
+    ...(course.instructorIds !== undefined
+      ? {
+          instructorIds: Array.isArray(course.instructorIds)
+            ? Array.from(
+                new Set(
+                  course.instructorIds
+                    .map((id) => (typeof id === 'string' ? id.trim() : ''))
+                    .filter((id) => id.length > 0)
+                )
+              )
+            : [],
+        }
+      : {}),
     instructorName: cleanInstructorName,
     instructor: {
       id: course.instructor?.id || `inst_${Date.now()}`,

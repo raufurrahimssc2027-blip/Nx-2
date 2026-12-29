@@ -27,8 +27,11 @@ export type ScreenView =
   | 'learn_course'
   | 'learn_subject'
   | 'learn_chapter'
+  | 'course_exams'
   | 'quiz_course'
-  | 'ebook_details';
+  | 'ebook_details'
+  | 'platform_details'
+  | 'instructor_profile';
 
 export type CourseStatus = 'available' | 'enrolled' | 'locked';
 export type AcademicCourseType = 'SSC' | 'HSC';
@@ -161,6 +164,8 @@ export interface UserProfile {
   adminRole?: AdminRole;
   uploaderRecord?: UploaderRecord;
   accountNumber: string; // E.g. 'NX-000001' (Uneditable)
+  rollNumber?: string; // Auto-assigned 6-digit Roll Number matching the 6 OMR Roll columns
+  registrationNumber?: string; // Auto-assigned 10-digit Registration Number matching the 10 OMR Registration columns
   name: string;
   fullName?: string;
   displayName?: string;
@@ -520,6 +525,8 @@ export interface Subject {
   iconName: string;
   order: number;
   sortOrder?: number;
+  /** Optional admin-configurable subject color identity key */
+  colorTheme?: SubjectColorKey;
   /** Optional link to a central Category/Division Library subject (`librarySubjects/{id}`) */
   librarySubjectId?: string;
   /** Non-persisted runtime flag when rendered solely from the central library */
@@ -660,6 +667,8 @@ export interface Course {
   featuredOrder?: number;
   isPopular: boolean;
   isRecentlyAdded: boolean;
+  platformId?: string | null;
+  instructorIds?: string[];
   instructorName?: string;
   instructor: Instructor;
   subjectsCount: number;
@@ -675,6 +684,10 @@ export interface Course {
   telegramGroupLink?: string;
   telegramChannelLink?: string;
   resourceGroupName?: string;
+  /** Course-specific Official Student Group card metadata */
+  officialGroup?: CourseOfficialGroup | null;
+  /** Course-specific Official Channel card metadata */
+  officialChannel?: CourseOfficialChannel | null;
   isDemo?: boolean;
   contentVersion?: number;
   lastEditedBy?: string;
@@ -703,6 +716,30 @@ export interface Course {
   referralDiscountRate?: number;
   referralDiscountAmount?: number;
   referralDiscountEnabled?: boolean;
+}
+
+export interface PlatformRecord {
+  id: string;
+  name: string;
+  thumbnailUrl: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export interface PlatformInstructor {
+  id: string;
+  platformId: string;
+  name: string;
+  designation: string;
+  photoUrl: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+  updatedBy?: string;
 }
 
 export interface LiveClassItem {
@@ -1089,14 +1126,16 @@ export interface StudentWalletSummary {
 export interface QuizQuestion {
   id: string;
   questionId: string; // Unique question ID
+  externalQuestionId?: string; // Optional external JSON ID (e.g., "Q001")
   courseId: string;
   subjectId: string;
   chapterId: string; // Chapter ID to which this quiz question belongs
-  lectureId?: string; // Optional legacy link
+  lectureId?: string; // Optional legacy / lecture-level link
   question: string;
   options: string[];
-  correctAnswer: number; // 0-based index of the correct option
-  explanation: string; // Solution and explanation for the question
+  correctAnswer: number | null; // 0-based index (0..3) or null when source lacks answer key
+  answerMissing?: boolean; // True when correctAnswer is null and awaits admin completion
+  explanation: string; // Solution and explanation for the question (may be empty "")
   board?: string; // Optional Exam Board metadata
   year?: string; // Optional Exam Year metadata
   importance?: string; // Optional Importance level
@@ -1104,7 +1143,7 @@ export interface QuizQuestion {
   globalChapterId?: string; // Linked Central Global Chapter ID
   slideUrl?: string; // Slide URL source
   contentHash?: string; // Content hash of analyzed slide
-  source?: string; // Source metadata (e.g. 'json_import', 'manual', 'Gemini AI')
+  source?: string; // Source metadata (e.g. 'json_import', 'manual', 'ai_question_converter')
   status?: 'active' | 'inactive';
   isActive?: boolean;
   createdAt: string;
@@ -1543,3 +1582,238 @@ export interface ComboEnrollment {
 
 export * from './ebook';
 
+// ---------------- PHASE 1: OMR EXAM ADMIN & SSC SUBJECT CODE LIBRARY ----------------
+
+export type OmrSetCode = 'A' | 'B' | 'C' | 'D';
+
+export interface SscSubjectCode {
+  id: string;
+  subjectName: string;
+  subjectNameBn?: string;
+  subjectCode: string;
+  educationLevel: string;
+  groupName?: string;
+  isOptional: boolean;
+  isActive: boolean;
+  isVerifiedDefault?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export interface OmrQuestionSetAnswerEntry {
+  position: number;
+  questionId: string;
+  externalQuestionId?: string;
+  correctAnswer: OmrSetCode;
+}
+
+export interface OmrQuestionSet {
+  setCode: OmrSetCode;
+  setLabel: string;
+  questionIds: string[];
+  answerMap: Record<string, OmrQuestionSetAnswerEntry>;
+  questionOrderMap: Record<string, number>;
+}
+
+export type OmrExamStatus = 'draft' | 'published';
+
+export interface OmrExam {
+  id: string;
+  examName: string;
+  courseId: string;
+  courseTitle: string;
+  subjectId: string;
+  subjectTitle: string;
+  subjectCodeId?: string | null;
+  subjectCode: string;
+  chapterId: string;
+  chapterTitle: string;
+  lectureIds: string[];
+  lectureTitles: string[];
+  questionIds: string[];
+  totalQuestions: number;
+  marksPerQuestion: number;
+  negativeMarking: number;
+  totalMarks: number;
+  durationMinutes: number;
+  startDateTime: string;
+  endDateTime: string;
+  onlineExamEnabled: boolean;
+  omrExamEnabled: boolean;
+  omrPdfUrl?: string | null;
+  status: OmrExamStatus;
+  setsLocked: boolean;
+  hasStartedStudents: boolean;
+  setsGeneratedAt: string;
+  questionSets: {
+    A: OmrQuestionSet;
+    B: OmrQuestionSet;
+    C: OmrQuestionSet;
+    D: OmrQuestionSet;
+  };
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  updatedBy?: string;
+}
+
+// ---------------- COURSE EXPERIENCE, SUBJECT COLORS & CHAPTER EXAM SYSTEM ----------------
+
+export type SubjectColorKey =
+  | 'physics'
+  | 'chemistry'
+  | 'math'
+  | 'higher-math'
+  | 'biology'
+  | 'english'
+  | 'bangla'
+  | 'ict'
+  | 'amber'
+  | 'teal'
+  | 'violet'
+  | 'blue'
+  | 'emerald'
+  | 'indigo'
+  | 'rose'
+  | 'cyan';
+
+export interface CourseOfficialGroup {
+  name: string;
+  platform: string;
+  url: string;
+  description?: string;
+  isVisible: boolean;
+  updatedAt?: string;
+}
+
+export interface CourseOfficialChannel {
+  title: string;
+  platform: string;
+  url: string;
+  description?: string;
+  isVisible: boolean;
+  updatedAt?: string;
+}
+
+export interface CourseAnnouncement {
+  id: string;
+  courseId: string;
+  title: string;
+  message: string;
+  attachmentUrl?: string | null;
+  publishedAt: string;
+  isPublished: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  updatedBy?: string;
+}
+
+export type ExamAttemptType = 'official' | 'practice';
+export type ExamSubmissionMode = 'online' | 'omr_digital';
+export type ExamAttemptModeCode = 'OMR' | 'ONLINE';
+
+export interface StudentExamSummary {
+  id: string;
+  examName: string;
+  courseId: string;
+  courseTitle: string;
+  subjectId: string;
+  subjectTitle: string;
+  subjectCodeId?: string | null;
+  subjectCode: string;
+  chapterId: string;
+  chapterTitle: string;
+  lectureIds: string[];
+  lectureTitles: string[];
+  totalQuestions: number;
+  marksPerQuestion: number;
+  negativeMarking: number;
+  totalMarks: number;
+  durationMinutes: number;
+  startDateTime: string;
+  endDateTime: string;
+  onlineExamEnabled: boolean;
+  omrExamEnabled: boolean;
+  omrPdfUrl?: string | null;
+  status: OmrExamStatus;
+  setsLocked: boolean;
+  hasStartedStudents: boolean;
+  setsGeneratedAt: string;
+  questionIds?: string[];
+  setLabels?: Record<OmrSetCode, string>;
+  /** Student-safe question snapshots (never includes correctAnswer or explanation) for 0-extra-read rendering */
+  publicQuestions?: Array<{
+    id: string;
+    question: string;
+    options: string[];
+  }>;
+  /** Populated only by server when exam has ended (never leaked early) */
+  questionSets?: OmrExam['questionSets'];
+}
+
+export interface ExamAttemptRecord {
+  id: string;
+  examId: string;
+  courseId: string;
+  subjectId: string;
+  chapterId: string;
+  studentUid: string;
+  studentName: string;
+  studentAccountNumber?: string;
+  studentRegistrationNumber?: string;
+  studentAvatarUrl?: string;
+  attemptType: ExamAttemptType;
+  mode: ExamSubmissionMode;
+  /** Canonical examination mode code: strictly 'OMR' or 'ONLINE' */
+  attemptMode?: ExamAttemptModeCode;
+  isLateSubmission?: boolean;
+  leaderboardEligible?: boolean;
+  setCode: OmrSetCode;
+  status: 'in_progress' | 'submitted';
+  selectedAnswers: Record<string, number | string | null>;
+  correctCount: number;
+  wrongCount: number;
+  skippedCount: number;
+  obtainedMarks: number;
+  negativeDeduction: number;
+  totalMarks: number;
+  totalQuestions: number;
+  percentage: number;
+  timeTakenSeconds: number;
+  startedAt: string;
+  submittedAt?: string | null;
+  deadlineAt?: string | null;
+  updatedAt: string;
+  questionResults?: Array<{
+    questionId: string;
+    position: number;
+    question: string;
+    options: string[];
+    selectedAnswer: number | string | null;
+    correctAnswer: number | string;
+    isCorrect: boolean;
+    isSkipped: boolean;
+    explanation?: string;
+  }>;
+}
+
+export interface ExamLeaderboardEntry {
+  studentUid: string;
+  studentName: string;
+  studentAccountNumber: string;
+  avatarUrl: string;
+  examId: string;
+  courseId: string;
+  obtainedMarks: number;
+  totalMarks: number;
+  correctCount: number;
+  wrongCount: number;
+  skippedCount: number;
+  percentage: number;
+  timeTakenSeconds: number;
+  submittedAt: string;
+  rank?: number;
+}

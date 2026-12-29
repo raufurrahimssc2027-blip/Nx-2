@@ -18,6 +18,8 @@ import { CourseRoutineModal } from '../../components/routine/CourseRoutineModal'
 import { AdminAiQuizModal } from '../../components/admin/AdminAiQuizModal';
 import { AdminQuizManagerModal } from '../../components/admin/AdminQuizManagerModal';
 import { AdminSubjectReorderModal } from '../../components/admin/AdminSubjectReorderModal';
+import { AdminCourseSectionsPanel } from '../../components/admin/AdminCourseSectionsPanel';
+import { AdminChapterExamModal } from '../../components/admin/AdminChapterExamModal';
 import { AdminComboManagerTab } from './AdminComboManagerTab';
 import { CourseFormChapterSelector } from '../../components/admin/CourseFormChapterSelector';
 import { CourseSubjectSelector } from '../../components/admin/CourseSubjectSelector';
@@ -44,6 +46,8 @@ import {
   CourseCategoryDivisionPicker,
   type CourseCategorySelectionItem,
 } from '../../components/admin/CourseCategoryDivisionPicker';
+import { CoursePlatformInstructorSelector } from '../../components/admin/CoursePlatformInstructorSelector';
+import { dedupeValidInstructorIds } from '../../lib/platformService';
 import { CoursePricingAndMetaSection } from '../../components/admin/CoursePricingAndMetaSection';
 import {
   isoToDateTimeLocalValue,
@@ -68,6 +72,7 @@ import {
   Check,
   Edit2,
   Trash2,
+  ClipboardList,
   BookOpen,
   Presentation,
   Folder,
@@ -240,6 +245,8 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
   const {
     currentUser,
     categories,
+    platforms,
+    instructors,
     lastMutationError,
     clearLastMutationError,
     showToast,
@@ -451,6 +458,13 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
     lecture: ClassItem;
   } | null>(null);
 
+  // Chapter Exam Modal Target State (single shared omrExams system)
+  const [chapterExamTarget, setChapterExamTarget] = useState<{
+    subject: Subject;
+    chapter: Chapter;
+    chapterSerial: number;
+  } | null>(null);
+
   // Automatic AI Quiz Generation Statuses for Lectures
   const [lectureQuizStatuses, setLectureQuizStatuses] = useState<Record<string, LectureQuizStatus>>({});
 
@@ -531,6 +545,8 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
     descriptionBn: '',
     shortDescription: '',
     shortDescriptionBn: '',
+    platformId: null as string | null,
+    instructorIds: [] as string[],
     instructorName: '',
     instructorTitle: '',
     instructorAvatar: '',
@@ -1016,6 +1032,12 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
         shortDescription: createCourseForm.shortDescription || createCourseForm.shortDescriptionBn || '',
         shortDescriptionBn: createCourseForm.shortDescriptionBn || createCourseForm.shortDescription || '',
         status: 'available',
+        platformId: createCourseForm.platformId || null,
+        instructorIds: dedupeValidInstructorIds(
+          createCourseForm.instructorIds,
+          createCourseForm.platformId,
+          instructors
+        ),
         instructorName: cleanInstructorName,
         instructor: {
           id: `inst_${Date.now()}`,
@@ -1174,6 +1196,12 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
       descriptionBn: course.descriptionBn || '',
       shortDescription: course.shortDescription || '',
       shortDescriptionBn: course.shortDescriptionBn || '',
+      platformId: course.platformId || null,
+      instructorIds: dedupeValidInstructorIds(
+        course.instructorIds,
+        course.platformId,
+        instructors.length > 0 ? instructors : undefined
+      ),
       instructorName: typeof existingInstName === 'string' ? existingInstName.trim() : '',
       instructorTitle: (course.instructor?.title || '').trim(),
       instructorAvatar: (course.instructor?.avatarUrl || '').trim(),
@@ -1353,6 +1381,12 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
         referrerCommissionValue: Math.max(0, Number(editCourseForm.referrerCommissionValue) || 0),
         referralCommissionEnabled: Boolean(editCourseForm.referralEnabled),
         referralDiscountEnabled: Boolean(editCourseForm.referralEnabled),
+        platformId: editCourseForm.platformId || null,
+        instructorIds: dedupeValidInstructorIds(
+          editCourseForm.instructorIds,
+          editCourseForm.platformId,
+          instructors
+        ),
         instructorName: cleanInstructorName,
         instructor: {
           ...(targetCourse.instructor || {}),
@@ -3537,6 +3571,14 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                 </div>
               )}
 
+              {/* Course Dashboard Sections: Announcements, Official Group, Official Channel */}
+              <AdminCourseSectionsPanel
+                course={selectedCourse}
+                actorEmail={currentUser?.email || 'Admin'}
+                onUpdateCourse={onUpdateCourse}
+                showToast={showToast}
+              />
+
               {/* Hierarchy: Subjects -> Chapters -> Lectures */}
               <div className="space-y-4">
                 <div className="flex items-center justify-between flex-wrap gap-2">
@@ -3740,6 +3782,22 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                                           {t('addLectureBtn')}
                                         </button>
                                         <button
+                                          id={`btn-add-exam-to-${chapter.id}`}
+                                          type="button"
+                                          onClick={() =>
+                                            setChapterExamTarget({
+                                              subject,
+                                              chapter,
+                                              chapterSerial: getChapterSerialNumber(chapter, chapIdx),
+                                            })
+                                          }
+                                          className="px-2 py-0.5 text-[11px] font-semibold bg-sky-500/12 text-sky-600 dark:text-sky-300 hover:bg-sky-500/20 border border-sky-500/30 rounded-md transition-colors flex items-center gap-1 cursor-pointer"
+                                          title="Add or Manage Chapter Exams (Online + 4-Set OMR)"
+                                        >
+                                          <ClipboardList className="w-3 h-3" />
+                                          <span>+ Exam</span>
+                                        </button>
+                                        <button
                                           id={`btn-edit-chapter-${chapter.id}`}
                                           onClick={() => handleOpenEditChapter(subject.id, chapter)}
                                           className="p-1 text-[var(--text-muted)] hover:text-[var(--brand-primary)] hover:bg-[var(--surface-primary)] rounded transition-colors cursor-pointer"
@@ -3833,8 +3891,24 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                                                 </div>
 
                                                 <div className="flex items-center gap-1.5 shrink-0">
-
-
+                                                  {/* Lecture Questions / AI Converter Manager */}
+                                                  <button
+                                                    id={`btn-lecture-quiz-${lec.id}`}
+                                                    onClick={() =>
+                                                      setQuizManagerTarget({
+                                                        subjectId: subject.id,
+                                                        subjectTitle: subject.titleBn || subject.title,
+                                                        chapterId: chapter.id,
+                                                        chapterTitle: chapter.titleBn || chapter.title,
+                                                        lecture: lec,
+                                                      })
+                                                    }
+                                                    className="px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/25"
+                                                    title="Manage Lecture Questions / AI Converter / JSON Import"
+                                                  >
+                                                    <FileText className="w-3 h-3" />
+                                                    <span>MCQ</span>
+                                                  </button>
 
                                                   {/* Quick Live Button */}
                                                   <button
@@ -4236,6 +4310,20 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                 buildCourseCategoriesPayload(createCourseForm.categoryAssignments, categories)
                   .categoryAssignments.length
               )}
+
+              <CoursePlatformInstructorSelector
+                platforms={platforms}
+                instructors={instructors}
+                selectedPlatformId={createCourseForm.platformId}
+                selectedInstructorIds={createCourseForm.instructorIds}
+                onChange={({ platformId, instructorIds }) =>
+                  setCreateCourseForm((prev) => ({
+                    ...prev,
+                    platformId,
+                    instructorIds,
+                  }))
+                }
+              />
 
               {/* Links & Resources Section */}
               <div className="p-3.5 bg-[var(--surface-secondary)] rounded-2xl border border-[var(--border-color)] space-y-4">
@@ -4850,6 +4938,20 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                 buildCourseCategoriesPayload(editCourseForm.categoryAssignments, categories)
                   .categoryAssignments.length
               )}
+
+              <CoursePlatformInstructorSelector
+                platforms={platforms}
+                instructors={instructors}
+                selectedPlatformId={editCourseForm.platformId}
+                selectedInstructorIds={editCourseForm.instructorIds}
+                onChange={({ platformId, instructorIds }) =>
+                  setEditCourseForm((prev) => ({
+                    ...prev,
+                    platformId,
+                    instructorIds,
+                  }))
+                }
+              />
 
               {/* Referral Policy Section */}
               <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--surface-secondary)]/50 space-y-3">
@@ -7212,6 +7314,20 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
           course={selectedCourse}
           onSave={handleSaveSubjectOrder}
           isSaving={isSavingSubjectOrder}
+        />
+      )}
+
+      {/* Admin Chapter Exam Modal (prefilled Course -> Subject -> Chapter) */}
+      {chapterExamTarget && selectedCourse && (
+        <AdminChapterExamModal
+          isOpen={Boolean(chapterExamTarget)}
+          onClose={() => setChapterExamTarget(null)}
+          course={selectedCourse}
+          subject={chapterExamTarget.subject}
+          chapter={chapterExamTarget.chapter}
+          chapterSerial={chapterExamTarget.chapterSerial}
+          actorEmail={currentUser?.email || 'Admin'}
+          showToast={showToast}
         />
       )}
 

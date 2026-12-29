@@ -1,7 +1,7 @@
 import React from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useApp } from '../../context/AppContext';
-import { Phone, Mail, MapPin, FileText, ShieldCheck, Youtube, Facebook, Send } from 'lucide-react';
+import { ShieldCheck, Youtube, Facebook, Send } from 'lucide-react';
 import { NexoraLogo } from '../branding/NexoraLogo';
 
 export const HomepageFooterSection: React.FC = () => {
@@ -54,8 +54,8 @@ export const HomepageFooterSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Navigation Columns matching reference video */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-6 text-xs">
+      {/* Navigation Columns */}
+      <div className="grid grid-cols-2 gap-6 text-xs">
         {/* Study */}
         <div className="space-y-2.5">
           <span className="font-bold tracking-wider uppercase text-[10px] text-[var(--text-muted)] block">
@@ -110,31 +110,6 @@ export const HomepageFooterSection: React.FC = () => {
               <button onClick={() => navigateTo('privacy')} className="hover:text-[var(--text-heading)] transition-colors cursor-pointer">
                 Privacy
               </button>
-            </li>
-          </ul>
-        </div>
-
-        {/* Get in touch */}
-        <div className="col-span-2 sm:col-span-1 space-y-2.5">
-          <span className="font-bold tracking-wider uppercase text-[10px] text-[var(--text-muted)] block">
-            GET IN TOUCH
-          </span>
-          <ul className="space-y-2 text-[11px]">
-            <li className="flex items-center gap-2">
-              <Phone className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-              <span>09617331133</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <Mail className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-              <span className="truncate">support@nexoraeducation.com</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <MapPin className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-              <span>Mirpur DOHS, Dhaka</span>
-            </li>
-            <li className="flex items-center gap-2 text-[10px] text-[var(--text-muted)] pt-1">
-              <FileText className="w-3.5 h-3.5 shrink-0" />
-              <span>Trade licence TRAD/DNCC/044200/2024</span>
             </li>
           </ul>
         </div>

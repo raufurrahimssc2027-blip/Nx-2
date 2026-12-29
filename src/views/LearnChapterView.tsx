@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useApp } from '../context/AppContext';
 import { useEffectiveCourse } from '../hooks/useEffectiveCourse';
@@ -6,6 +6,14 @@ import { TopBar } from '../components/common/TopBar';
 import { EmptyState } from '../components/common/EmptyState';
 import { AnimatedView } from '../components/common/AnimatedView';
 import { LearnGraphicBanner } from '../components/learn/LearnGraphicBanner';
+import { StudentExamCard } from '../components/exam/StudentExamCard';
+import { ExamRunnerModal, type ExamModalMode } from '../components/exam/ExamRunnerModal';
+import {
+  getCachedPublishedChapterExamsSync,
+  getCachedStudentExamAttemptsSync,
+  getStudentExamAttemptsForCourse,
+  listPublishedChapterExams,
+} from '../lib/studentExamService';
 import {
   computeLectureProgress,
   getChapterLectures,
@@ -19,8 +27,8 @@ import {
   sortChapterLectures,
 } from '../lib/learnLibraryUtils';
 import { getBannerGlowStyle } from '../lib/adaptiveGlow';
-import { ClassItem } from '../types';
-import { CheckCircle2, ChevronRight, FileText, Video } from 'lucide-react';
+import type { ClassItem, ExamAttemptRecord, StudentExamSummary } from '../types';
+import { CheckCircle2, ChevronRight, ClipboardList, FileText, Loader2, Video } from 'lucide-react';
 
 function padTwo(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -88,6 +96,65 @@ export const LearnChapterView: React.FC = () => {
     () => computeLectureProgress(orderedLectures, completedClassIdSet),
     [orderedLectures, completedClassIdSet]
   );
+
+  // Chapter Tabs: Lectures | Exams (single shared omrExams system)
+  const [activeChapterTab, setActiveChapterTab] = useState<'lectures' | 'exams'>('lectures');
+  const [chapterExams, setChapterExams] = useState<StudentExamSummary[]>([]);
+  const [isLoadingChapterExams, setIsLoadingChapterExams] = useState(false);
+  const [serverNowMs, setServerNowMs] = useState<number>(() => Date.now());
+  const [examAttemptsMap, setExamAttemptsMap] = useState<
+    Record<string, { official?: ExamAttemptRecord; latestPractice?: ExamAttemptRecord }>
+  >({});
+  const [activeExamModal, setActiveExamModal] = useState<ExamModalMode | null>(null);
+
+  useEffect(() => {
+    setActiveChapterTab('lectures');
+  }, [selectedLearnChapterId]);
+
+  useEffect(() => {
+    if (!selectedCourse?.id || !selectedLearnChapterId) {
+      setChapterExams([]);
+      setExamAttemptsMap({});
+      setIsLoadingChapterExams(false);
+      return;
+    }
+
+    let cancelled = false;
+    // Synchronous 0ms hydration from cache (mirrors QuizCourseView — NO spinner when cached!)
+    const cachedExams = getCachedPublishedChapterExamsSync(selectedCourse.id, selectedLearnChapterId);
+    const cachedAttempts = currentUser?.uid
+      ? getCachedStudentExamAttemptsSync(selectedCourse.id, currentUser.uid)
+      : {};
+
+    if (cachedExams) {
+      setChapterExams(cachedExams);
+      setExamAttemptsMap(cachedAttempts);
+      setIsLoadingChapterExams(false);
+    } else {
+      setChapterExams([]);
+      setExamAttemptsMap(cachedAttempts);
+      setIsLoadingChapterExams(true);
+    }
+
+    Promise.all([
+      listPublishedChapterExams(selectedCourse.id, selectedLearnChapterId),
+      currentUser?.uid
+        ? getStudentExamAttemptsForCourse(selectedCourse.id, currentUser.uid)
+        : Promise.resolve({}),
+    ])
+      .then(([examRes, attemptsRes]) => {
+        if (cancelled) return;
+        setChapterExams(examRes.exams);
+        setServerNowMs(examRes.serverNowMs);
+        setExamAttemptsMap(attemptsRes);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingChapterExams(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCourse?.id, selectedLearnChapterId, currentUser?.uid]);
 
 
 
@@ -471,7 +538,94 @@ export const LearnChapterView: React.FC = () => {
           </section>
         </AnimatedView>
 
-        {orderedLectures.length === 0 ? (
+        {/* Chapter Segmented Tabs: Lectures | Exams */}
+        <div
+          role="tablist"
+          aria-label={language === 'bn' ? 'অধ্যায়ের বিভাগ' : 'Chapter sections'}
+          className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)]"
+        >
+          <button
+            id="chapter-tab-lectures"
+            type="button"
+            role="tab"
+            aria-selected={activeChapterTab === 'lectures'}
+            onClick={() => setActiveChapterTab('lectures')}
+            className={`min-h-[42px] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              activeChapterTab === 'lectures'
+                ? 'bg-[var(--surface-primary)] text-[var(--brand-primary)] shadow-sm border border-[var(--border-color)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-heading)]'
+            }`}
+          >
+            <Video className="w-4 h-4 shrink-0" />
+            <span>{language === 'bn' ? 'লেকচারসমূহ' : 'Lectures'}</span>
+            <span className="text-[11px] opacity-75 tabular-nums">({orderedLectures.length})</span>
+          </button>
+
+          <button
+            id="chapter-tab-exams"
+            type="button"
+            role="tab"
+            aria-selected={activeChapterTab === 'exams'}
+            onClick={() => setActiveChapterTab('exams')}
+            className={`min-h-[42px] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              activeChapterTab === 'exams'
+                ? 'bg-[var(--surface-primary)] text-[var(--brand-primary)] shadow-sm border border-[var(--border-color)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-heading)]'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4 shrink-0" />
+            <span>{language === 'bn' ? 'পরীক্ষাসমূহ' : 'Exams'}</span>
+            <span className="text-[11px] opacity-75 tabular-nums">({chapterExams.length})</span>
+          </button>
+        </div>
+
+        {activeChapterTab === 'exams' ? (
+          <section id="learn-chapter-exams-list" className="space-y-3.5">
+            {isLoadingChapterExams ? (
+              <div className="py-12 flex flex-col items-center justify-center gap-2 text-[var(--text-secondary)]">
+                <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-primary)]" />
+                <span className="text-xs font-medium">
+                  {language === 'bn' ? 'পরীক্ষা লোড হচ্ছে...' : 'Loading exams...'}
+                </span>
+              </div>
+            ) : chapterExams.length === 0 ? (
+              <div className="rounded-2xl glass-panel border border-[var(--border-color)] py-12 px-5 text-center space-y-2">
+                <ClipboardList className="w-9 h-9 mx-auto text-[var(--text-muted)]" />
+                <p className="text-sm font-semibold text-[var(--text-heading)]">
+                  এই চ্যাপ্টারে এখনো কোনো পরীক্ষা যুক্ত করা হয়নি।
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3.5">
+                {chapterExams.map((exam) => (
+                  <StudentExamCard
+                    key={exam.id}
+                    exam={exam}
+                    subjectColorKey={subject.colorTheme}
+                    serverNowMs={serverNowMs}
+                    officialAttempt={examAttemptsMap[exam.id]?.official}
+                    latestPracticeAttempt={examAttemptsMap[exam.id]?.latestPractice}
+                    onOpenExam={(targetExam) =>
+                      setActiveExamModal({
+                        kind: 'entry',
+                        exam: targetExam,
+                        existingOfficialAttempt: examAttemptsMap[targetExam.id]?.official || null,
+                        latestPracticeAttempt: examAttemptsMap[targetExam.id]?.latestPractice || null,
+                        serverNowMsHint: serverNowMs,
+                      })
+                    }
+                    onViewResult={(targetExam, attempt) =>
+                      setActiveExamModal({ kind: 'result', exam: targetExam, attempt })
+                    }
+                    onViewLeaderboard={(targetExam) =>
+                      setActiveExamModal({ kind: 'leaderboard', exam: targetExam })
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        ) : orderedLectures.length === 0 ? (
           <EmptyState
             icon={Video}
             title={
@@ -540,6 +694,22 @@ export const LearnChapterView: React.FC = () => {
           </div>
         )}
       </main>
+
+      <ExamRunnerModal
+        state={activeExamModal}
+        onClose={() => setActiveExamModal(null)}
+        onAttemptUpdated={(updatedAttempt) => {
+          setExamAttemptsMap((prev) => ({
+            ...prev,
+            [updatedAttempt.examId]: {
+              ...prev[updatedAttempt.examId],
+              ...(updatedAttempt.attemptType === 'official'
+                ? { official: updatedAttempt }
+                : { latestPractice: updatedAttempt }),
+            },
+          }));
+        }}
+      />
     </div>
   );
 };

@@ -39,6 +39,36 @@ export function dedupeCourseIds(courseIds: unknown): string[] {
   return result;
 }
 
+const BENGALI_TO_ASCII_DIGITS: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+export function normalizeComboPriceInput(raw: unknown): number | string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (typeof raw === 'number') return raw;
+  if (typeof raw !== 'string') return Number.NaN;
+
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  const normalizedDigits = trimmed.replace(/[০-৯]/g, (d) => BENGALI_TO_ASCII_DIGITS[d] || d);
+  const cleaned = normalizedDigits.replace(/[,৳\s]/g, '').replace(/^(bdt|tk)\.?/i, '').trim();
+  if (!cleaned) return '';
+
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : Number.NaN;
+}
+
 export function calculateComboPricing(
   rawCourseIds: unknown,
   allCourses: Course[],
@@ -69,10 +99,11 @@ export function calculateComboPricing(
     0
   );
 
+  const normalizedSelling = normalizeComboPriceInput(rawSellingPrice);
   const parsedSelling =
-    rawSellingPrice === undefined || rawSellingPrice === null || rawSellingPrice === ''
+    normalizedSelling === undefined || normalizedSelling === null || normalizedSelling === ''
       ? originalTotalPrice
-      : Number(rawSellingPrice);
+      : Number(normalizedSelling);
 
   const sellingPrice =
     Number.isFinite(parsedSelling) && parsedSelling >= 0
@@ -108,7 +139,7 @@ export function validateComboInput(params: {
     return { valid: false, error: 'Combo name must be 160 characters or fewer.' };
   }
 
-  const rawPrice = params.sellingPrice;
+  const rawPrice = normalizeComboPriceInput(params.sellingPrice);
   if (rawPrice !== undefined && rawPrice !== null && rawPrice !== '') {
     const numericPrice = Number(rawPrice);
     if (!Number.isFinite(numericPrice) || numericPrice < 0) {
@@ -116,7 +147,7 @@ export function validateComboInput(params: {
     }
   }
 
-  const pricing = calculateComboPricing(params.courseIds, params.allCourses, params.sellingPrice);
+  const pricing = calculateComboPricing(params.courseIds, params.allCourses, rawPrice);
   if (pricing.courseIds.length === 0) {
     return { valid: false, error: 'A combo course must include at least one valid course.' };
   }

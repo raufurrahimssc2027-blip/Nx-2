@@ -281,6 +281,45 @@ describe('Nexora Firestore Security Rules Comprehensive Audit', () => {
         });
       });
     });
+
+    it('allows student to set missing 6-digit rollNumber and 10-digit registrationNumber once and blocks tampering', async () => {
+      const studentContext = testEnv.authenticatedContext('student_omr', {
+        email_verified: true,
+        email: 'student_omr@nexora.com',
+      });
+      const studentDb = studentContext.firestore();
+
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().collection('users').doc('student_omr').set({
+          uid: 'student_omr',
+          name: 'OMR Student',
+          email: 'student_omr@nexora.com',
+          role: 'student',
+        });
+      });
+
+      // Invalid lengths rejected
+      await assert.rejects(async () => {
+        await studentDb.collection('users').doc('student_omr').update({ rollNumber: '12345' });
+      });
+      await assert.rejects(async () => {
+        await studentDb.collection('users').doc('student_omr').update({ registrationNumber: '123456789' });
+      });
+
+      // Auto-assignment when missing succeeds
+      await studentDb.collection('users').doc('student_omr').update({
+        rollNumber: '240819',
+        registrationNumber: '1920457803',
+      });
+
+      // Tampering once assigned is rejected for student
+      await assert.rejects(async () => {
+        await studentDb.collection('users').doc('student_omr').update({ rollNumber: '999999' });
+      });
+      await assert.rejects(async () => {
+        await studentDb.collection('users').doc('student_omr').update({ registrationNumber: '9999999999' });
+      });
+    });
   });
 
   // 3. COURSE AND CONTENT MANAGEMENT PERMISSIONS

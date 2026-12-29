@@ -28,6 +28,8 @@ import {
   ComboEnrollment,
   CentralLibraryBundle,
   Ebook,
+  PlatformRecord,
+  PlatformInstructor,
 } from '../types';
 import {
   subscribeActiveCombos,
@@ -107,6 +109,18 @@ import {
   type DivisionDeleteResolution,
 } from '../lib/categoryService';
 import {
+  canDeleteInstructor,
+  canDeletePlatform,
+  dedupeValidInstructorIds,
+  generateInstructorId,
+  generatePlatformId,
+  normalizePlatformInstructor,
+  normalizePlatformRecord,
+  validateCoursePlatformSelection,
+  validateInstructorInput,
+  validatePlatformInput,
+} from '../lib/platformService';
+import {
   findClassMetadata,
   findSlideMetadata,
   buildClassProgressDocId,
@@ -133,6 +147,10 @@ import {
 import {
   normalizeEmail,
   generateCanonicalAccountNumber,
+  generateCanonicalRollNumber,
+  generateCanonicalRegistrationNumber,
+  isValidOmrRollNumber,
+  isValidOmrRegistrationNumber,
   isSuperAdminEmail,
 } from '../lib/studentIdentity';
 import {
@@ -209,6 +227,8 @@ interface AppContextType {
   comboCourses: ComboCourse[];
   comboEnrollments: ComboEnrollment[];
   categories: CourseCategory[];
+  platforms: PlatformRecord[];
+  instructors: PlatformInstructor[];
   liveClasses: LiveClassItem[];
   notifications: NotificationItem[];
   activeTab: NavigationTab;
@@ -276,6 +296,14 @@ interface AppContextType {
   invalidateCentralLibrary: (libraryId?: string | null) => void;
   deleteLiveClass?: (liveId: string) => Promise<boolean>;
   seedStarterDataToFirebase?: () => Promise<boolean>;
+  createPlatform: (data: { name: string; thumbnailUrl?: string; isActive?: boolean }) => Promise<PlatformRecord | null>;
+  updatePlatform: (platformId: string, data: { name: string; thumbnailUrl?: string; isActive?: boolean }) => Promise<boolean>;
+  togglePlatformStatus: (platformId: string, isActive: boolean) => Promise<boolean>;
+  deletePlatform: (platformId: string) => Promise<{ ok: boolean; error?: string }>;
+  createInstructor: (data: { platformId: string; name: string; designation: string; photoUrl?: string; isActive?: boolean }) => Promise<PlatformInstructor | null>;
+  updateInstructor: (instructorId: string, data: { platformId?: string; name: string; designation: string; photoUrl?: string; isActive?: boolean }) => Promise<boolean>;
+  toggleInstructorStatus: (instructorId: string, isActive: boolean) => Promise<boolean>;
+  deleteInstructor: (instructorId: string) => Promise<{ ok: boolean; error?: string }>;
   lastMutationError?: string | null;
   clearLastMutationError?: () => void;
 
@@ -288,6 +316,10 @@ interface AppContextType {
   navigateTo: (view: ScreenView, payload?: any) => void;
   goBack: () => void;
   openCourseDetails: (courseId: string) => void;
+  selectedPlatformId: string | null;
+  selectedInstructorId: string | null;
+  openPlatformDetails: (platformId: string) => void;
+  openInstructorProfile: (instructorId: string) => void;
   selectedEbookId: string | null;
   selectedEbookSnapshot: Ebook | null;
   ebookDetailsPreviewMode: boolean;
@@ -297,6 +329,7 @@ interface AppContextType {
   setAccountSubTab: (subTab: 'profile' | 'performance') => void;
   openAccountPerformance: () => void;
   openLearnCourse: (courseId: string) => void;
+  openCourseExams: (courseId: string) => void;
   openLearnSubject: (subjectId: string, courseId?: string) => void;
   openLearnChapter: (chapterId: string, subjectId?: string, courseId?: string) => void;
   openQuizCourse: (courseId: string) => void;
@@ -377,12 +410,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [categories, setCategories] = useState<CourseCategory[]>(
     () => getCachedViewDataSync<CourseCategory[]>('pub:categories') ?? []
   );
+  const [platforms, setPlatforms] = useState<PlatformRecord[]>(
+    () => getCachedViewDataSync<PlatformRecord[]>('pub:platforms') ?? []
+  );
+  const [instructors, setInstructors] = useState<PlatformInstructor[]>(
+    () => getCachedViewDataSync<PlatformInstructor[]>('pub:instructors') ?? []
+  );
   const [liveClasses, setLiveClasses] = useState<LiveClassItem[]>(
     () => getCachedViewDataSync<LiveClassItem[]>('pub:liveClasses') ?? []
   );
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [selectedPlatformId, setSelectedPlatformId] = useState<string | null>(null);
+  const [selectedInstructorId, setSelectedInstructorId] = useState<string | null>(null);
+  const selectedCourseIdRef = useRef<string | null>(null);
+  const selectedPlatformIdRef = useRef<string | null>(null);
+  const selectedInstructorIdRef = useRef<string | null>(null);
+  selectedCourseIdRef.current = selectedCourseId;
+  selectedPlatformIdRef.current = selectedPlatformId;
+  selectedInstructorIdRef.current = selectedInstructorId;
+  const navSnapshotStackRef = useRef<Array<{
+    view: ScreenView;
+    courseId: string | null;
+    platformId: string | null;
+    instructorId: string | null;
+  }>>([{ view: 'splash', courseId: null, platformId: null, instructorId: null }]);
   const [selectedEbookId, setSelectedEbookId] = useState<string | null>(null);
   const [selectedEbookSnapshot, setSelectedEbookSnapshot] = useState<Ebook | null>(null);
   const [ebookDetailsPreviewMode, setEbookDetailsPreviewMode] = useState<boolean>(false);
@@ -854,6 +907,21 @@ const resolveUserAdminStatus = async (
           updateData.accountNumber = resolvedAccountNumber;
         }
 
+        // Auto-assign / heal 6-digit Roll Number matching OMR Sheet (6 boxes)
+        let resolvedRollNumber = typeof rawData.rollNumber === 'string' ? rawData.rollNumber.trim() : '';
+        if (!isValidOmrRollNumber(resolvedRollNumber)) {
+          resolvedRollNumber = generateCanonicalRollNumber(resolvedEmail, fbUser.uid);
+          updateData.rollNumber = resolvedRollNumber;
+        }
+
+        // Auto-assign / heal 10-digit Registration Number matching OMR Sheet (10 boxes)
+        let resolvedRegistrationNumber =
+          typeof rawData.registrationNumber === 'string' ? rawData.registrationNumber.trim() : '';
+        if (!isValidOmrRegistrationNumber(resolvedRegistrationNumber)) {
+          resolvedRegistrationNumber = generateCanonicalRegistrationNumber(resolvedEmail, fbUser.uid);
+          updateData.registrationNumber = resolvedRegistrationNumber;
+        }
+
         // Heal joinedDate if missing
         if (!rawData.joinedDate) {
           updateData.joinedDate = new Date().toLocaleDateString('bn-BD', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -923,6 +991,8 @@ const resolveUserAdminStatus = async (
           role: resolvedRole,
           adminRole: adminStatus.adminRole,
           accountNumber: resolvedAccountNumber,
+          rollNumber: resolvedRollNumber,
+          registrationNumber: resolvedRegistrationNumber,
           name: resolvedName,
           fullName: (rawData.fullName || resolvedName).trim(),
           displayName: (rawData.displayName || resolvedName).trim(),
@@ -960,6 +1030,8 @@ const resolveUserAdminStatus = async (
         const fbDisplay = (fbUser.displayName || '').trim();
         const email = normalizeEmail(fbUser.email);
         const accountNumber = generateCanonicalAccountNumber(email, fbUser.uid);
+        const rollNumber = generateCanonicalRollNumber(email, fbUser.uid);
+        const registrationNumber = generateCanonicalRegistrationNumber(email, fbUser.uid);
         const joinedDate = new Date().toLocaleDateString('bn-BD', { day: 'numeric', month: 'long', year: 'numeric' });
         const emailLocal = email ? email.split('@')[0] : '';
         const name = trimmedCustom || fbDisplay || emailLocal || 'শিক্ষার্থী';
@@ -1023,6 +1095,8 @@ const resolveUserAdminStatus = async (
           avatarUrl: photo,
           avatarSource: photo ? 'google' : undefined,
           accountNumber,
+          rollNumber,
+          registrationNumber,
           referralCode,
           enrolledCourseIds: [],
           completedClassIds: cachedProgress.completedClassIds,
@@ -1059,6 +1133,8 @@ const resolveUserAdminStatus = async (
           role: resolvedRole,
           adminRole: adminStatus.adminRole,
           accountNumber,
+          rollNumber,
+          registrationNumber,
           name,
           fullName: name,
           displayName: name,
@@ -1097,6 +1173,8 @@ const resolveUserAdminStatus = async (
         role: resolvedRole,
         adminRole: adminStatus.adminRole,
         accountNumber: generateCanonicalAccountNumber(fallbackEmail, fbUser.uid),
+        rollNumber: generateCanonicalRollNumber(fallbackEmail, fbUser.uid),
+        registrationNumber: generateCanonicalRegistrationNumber(fallbackEmail, fbUser.uid),
         name: customName?.trim() || fbUser.displayName || (fallbackEmail ? fallbackEmail.split('@')[0] : 'শিক্ষার্থী'),
         email: fallbackEmail,
         photoURL: photo,
@@ -1153,6 +1231,12 @@ const resolveUserAdminStatus = async (
           cachedProfile.name ||
           fbUser.displayName?.trim() ||
           (normEmail ? normEmail.split('@')[0] : 'শিক্ষার্থী'),
+        rollNumber: isValidOmrRollNumber(cachedProfile.rollNumber)
+          ? cachedProfile.rollNumber
+          : generateCanonicalRollNumber(normEmail || cachedProfile.email, fbUser.uid),
+        registrationNumber: isValidOmrRegistrationNumber(cachedProfile.registrationNumber)
+          ? cachedProfile.registrationNumber
+          : generateCanonicalRegistrationNumber(normEmail || cachedProfile.email, fbUser.uid),
         enrolledCourseIds: Array.isArray(cachedProfile.enrolledCourseIds) ? cachedProfile.enrolledCourseIds : [],
         completedClassIds: mergedClasses,
         completedSlideIds: mergedSlides,
@@ -1167,6 +1251,8 @@ const resolveUserAdminStatus = async (
       role: isSuper || isBootstrappedAdmin ? 'admin' : 'student',
       adminRole: isSuper ? 'super_admin' : isBootstrappedAdmin ? 'admin' : undefined,
       accountNumber: generateCanonicalAccountNumber(normEmail, fbUser.uid),
+      rollNumber: generateCanonicalRollNumber(normEmail, fbUser.uid),
+      registrationNumber: generateCanonicalRegistrationNumber(normEmail, fbUser.uid),
       name: customName?.trim() || fbUser.displayName?.trim() || (normEmail ? normEmail.split('@')[0] : 'শিক্ষার্থী'),
       email: normEmail,
       photoURL: fbUser.photoURL || '',
@@ -1461,6 +1547,16 @@ const resolveUserAdminStatus = async (
               createdAt: data.createdAt ? formatTimestamp(data.createdAt) : prev.createdAt,
               updatedAt: data.updatedAt ? formatTimestamp(data.updatedAt) : prev.updatedAt,
               accountNumber: data.accountNumber || prev.accountNumber,
+              rollNumber: isValidOmrRollNumber(data.rollNumber)
+                ? String(data.rollNumber).trim()
+                : isValidOmrRollNumber(prev.rollNumber)
+                ? prev.rollNumber
+                : generateCanonicalRollNumber(snapEmailLower, prev.uid),
+              registrationNumber: isValidOmrRegistrationNumber(data.registrationNumber)
+                ? String(data.registrationNumber).trim()
+                : isValidOmrRegistrationNumber(prev.registrationNumber)
+                ? prev.registrationNumber
+                : generateCanonicalRegistrationNumber(snapEmailLower, prev.uid),
               enrolledCourseIds: prev.enrolledCourseIds || [],
               completedClassIds: Array.isArray(data.completedClassIds)
                 ? Array.from(new Set([...prev.completedClassIds, ...data.completedClassIds]))
@@ -1866,6 +1962,56 @@ const resolveUserAdminStatus = async (
     }
   }, []);
 
+  // Firestore Real-time Listener for Platforms collection
+  useEffect(() => {
+    try {
+      const platformsQuery = query(collection(db, 'platforms'), limit(200));
+      const unsubPlatforms = onSnapshot(
+        platformsQuery,
+        (snapshot) => {
+          const list: PlatformRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            list.push(normalizePlatformRecord({ ...(docSnap.data() as Partial<PlatformRecord>), id: docSnap.id }));
+          });
+          list.sort((a, b) => (Date.parse(a.createdAt || '') || 0) - (Date.parse(b.createdAt || '') || 0));
+          setPlatforms(list);
+          setCachedViewData('pub:platforms', list);
+        },
+        (err) => {
+          console.warn('[Firestore Platforms listener warning]:', err);
+        }
+      );
+      return () => unsubPlatforms();
+    } catch (err) {
+      console.warn('[Firestore setup platforms listener notice]:', err);
+    }
+  }, []);
+
+  // Firestore Real-time Listener for Instructors collection
+  useEffect(() => {
+    try {
+      const instructorsQuery = query(collection(db, 'instructors'), limit(500));
+      const unsubInstructors = onSnapshot(
+        instructorsQuery,
+        (snapshot) => {
+          const list: PlatformInstructor[] = [];
+          snapshot.forEach((docSnap) => {
+            list.push(normalizePlatformInstructor({ ...(docSnap.data() as Partial<PlatformInstructor>), id: docSnap.id }));
+          });
+          list.sort((a, b) => (Date.parse(a.createdAt || '') || 0) - (Date.parse(b.createdAt || '') || 0));
+          setInstructors(list);
+          setCachedViewData('pub:instructors', list);
+        },
+        (err) => {
+          console.warn('[Firestore Instructors listener warning]:', err);
+        }
+      );
+      return () => unsubInstructors();
+    } catch (err) {
+      console.warn('[Firestore setup instructors listener notice]:', err);
+    }
+  }, []);
+
   // Firestore Real-time Listener for ComboCourses (admin sees all; others see active)
   useEffect(() => {
     if (authInitializing) return;
@@ -2190,8 +2336,35 @@ const resolveUserAdminStatus = async (
     emitToast(text, type);
   }, []);
 
-  const navigateTo = useCallback((view: ScreenView, _payload?: any) => {
+  const navigateTo = useCallback((view: ScreenView, payload?: any) => {
     startTransition(() => {
+      const nextCourseId =
+        payload && typeof payload === 'object' && 'courseId' in payload
+          ? (payload.courseId ?? null)
+          : selectedCourseIdRef.current;
+      const nextPlatformId =
+        payload && typeof payload === 'object' && 'platformId' in payload
+          ? (payload.platformId ?? null)
+          : selectedPlatformIdRef.current;
+      const nextInstructorId =
+        payload && typeof payload === 'object' && 'instructorId' in payload
+          ? (payload.instructorId ?? null)
+          : selectedInstructorIdRef.current;
+
+      const cleanedStack =
+        view !== 'splash'
+          ? navSnapshotStackRef.current.filter((item) => item.view !== 'splash')
+          : navSnapshotStackRef.current;
+      navSnapshotStackRef.current = [
+        ...cleanedStack,
+        {
+          view,
+          courseId: nextCourseId,
+          platformId: nextPlatformId,
+          instructorId: nextInstructorId,
+        },
+      ];
+
       setViewHistory((prev) => {
         const cleaned = view !== 'splash' ? prev.filter((v) => v !== 'splash') : prev;
         const next = [...cleaned, view];
@@ -2218,13 +2391,27 @@ const resolveUserAdminStatus = async (
         const nextHistory = [...viewHistory];
         nextHistory.pop(); // remove current
         const prevView = nextHistory[nextHistory.length - 1];
+        if (navSnapshotStackRef.current.length > 1) {
+          navSnapshotStackRef.current = navSnapshotStackRef.current.slice(0, -1);
+          const restored = navSnapshotStackRef.current[navSnapshotStackRef.current.length - 1];
+          if (restored) {
+            selectedCourseIdRef.current = restored.courseId;
+            selectedPlatformIdRef.current = restored.platformId;
+            selectedInstructorIdRef.current = restored.instructorId;
+            setSelectedCourseId(restored.courseId);
+            setSelectedPlatformId(restored.platformId);
+            setSelectedInstructorId(restored.instructorId);
+          }
+        }
         setViewHistory(nextHistory);
         setCurrentView(prevView);
       } else if (currentView !== 'main' && currentView !== 'welcome' && currentView !== 'splash') {
+        navSnapshotStackRef.current = [{ view: 'main', courseId: null, platformId: null, instructorId: null }];
         setCurrentView('main');
         setViewHistory(['main']);
       } else if (activeTab !== 'home') {
         setActiveTabState('home');
+        navSnapshotStackRef.current = [{ view: 'main', courseId: null, platformId: null, instructorId: null }];
         setCurrentView('main');
         setViewHistory(['main']);
       } else {
@@ -3395,12 +3582,27 @@ const resolveUserAdminStatus = async (
       );
       return;
     }
+    selectedCourseIdRef.current = courseId;
     setSelectedCourseId(courseId);
     if (chapterId) {
       setSelectedChapterTargetId(chapterId);
     }
-    navigateTo('course_details');
+    navigateTo('course_details', { courseId });
   }, [courses, navigateTo, showToast]);
+
+  const openPlatformDetails = useCallback((platformId: string) => {
+    if (!platformId) return;
+    selectedPlatformIdRef.current = platformId;
+    setSelectedPlatformId(platformId);
+    navigateTo('platform_details', { platformId });
+  }, [navigateTo]);
+
+  const openInstructorProfile = useCallback((instructorId: string) => {
+    if (!instructorId) return;
+    selectedInstructorIdRef.current = instructorId;
+    setSelectedInstructorId(instructorId);
+    navigateTo('instructor_profile', { instructorId });
+  }, [navigateTo]);
 
   const openLearnCourse = useCallback((courseId: string) => {
     if (!courseId) return;
@@ -3408,6 +3610,12 @@ const resolveUserAdminStatus = async (
     setSelectedLearnSubjectId(null);
     setSelectedLearnChapterId(null);
     navigateTo('learn_course');
+  }, [navigateTo]);
+
+  const openCourseExams = useCallback((courseId: string) => {
+    if (!courseId) return;
+    setSelectedCourseId(courseId);
+    navigateTo('course_exams');
   }, [navigateTo]);
 
   const openLearnSubject = useCallback((subjectId: string, courseId?: string) => {
@@ -4411,12 +4619,34 @@ const resolveUserAdminStatus = async (
 
     try {
       const courseId = (courseData.id || `course_${Date.now()}`).trim();
+      let validatedPlatformId: string | null | undefined = courseData.platformId;
+      let validatedInstructorIds: string[] | undefined = courseData.instructorIds;
+      if (courseData.platformId !== undefined || courseData.instructorIds !== undefined) {
+        const platCheck = validateCoursePlatformSelection({
+          platformId: courseData.platformId,
+          instructorIds: courseData.instructorIds,
+          platforms: platformsRef.current,
+          instructors: instructorsRef.current,
+        });
+        if (!platCheck.ok) {
+          const errBn = (platCheck as { errorBn?: string }).errorBn || 'প্ল্যাটফর্ম বা ইন্সট্রাক্টর নির্বাচন সঠিক নয়।';
+          setLastMutationError(errBn);
+          showToast(errBn, 'error');
+          return false;
+        }
+        validatedPlatformId = platCheck.platformId;
+        validatedInstructorIds = platCheck.instructorIds;
+      }
+
       const autoLibraryId =
         courseData.libraryId !== undefined
           ? courseData.libraryId
           : resolveCourseLibraryId({ ...courseData, id: courseId } as Course, categoriesRef.current);
       const safeCourse = buildSafeCourse({
         ...courseData,
+        ...(courseData.platformId !== undefined || courseData.instructorIds !== undefined
+          ? { platformId: validatedPlatformId, instructorIds: validatedInstructorIds }
+          : {}),
         id: courseId,
         libraryId: autoLibraryId,
       });
@@ -4510,6 +4740,31 @@ const resolveUserAdminStatus = async (
         ...courseData,
         id: courseId,
       };
+      if ('platformId' in courseData || 'instructorIds' in courseData) {
+        const normalizedCandidateInstructors =
+          'platformId' in courseData && !('instructorIds' in courseData)
+            ? dedupeValidInstructorIds(
+                mergedDraft.instructorIds,
+                mergedDraft.platformId,
+                instructorsRef.current
+              )
+            : mergedDraft.instructorIds;
+        const platCheck = validateCoursePlatformSelection({
+          platformId: mergedDraft.platformId,
+          instructorIds: normalizedCandidateInstructors,
+          platforms: platformsRef.current,
+          instructors: instructorsRef.current,
+        });
+        if (!platCheck.ok) {
+          const errBn = (platCheck as { errorBn?: string }).errorBn || 'প্ল্যাটফর্ম বা ইন্সট্রাক্টর নির্বাচন সঠিক নয়।';
+          setLastMutationError(errBn);
+          showToast(errBn, 'error');
+          return false;
+        }
+        mergedDraft.platformId = platCheck.platformId;
+        mergedDraft.instructorIds = platCheck.instructorIds;
+      }
+
       const categoryTouched =
         'categoryId' in courseData ||
         'categoryIds' in courseData ||
@@ -5206,6 +5461,330 @@ const resolveUserAdminStatus = async (
   coursesRef.current = courses;
   const categoriesRef = useRef<CourseCategory[]>(categories);
   categoriesRef.current = categories;
+  const platformsRef = useRef<PlatformRecord[]>(platforms);
+  platformsRef.current = platforms;
+  const instructorsRef = useRef<PlatformInstructor[]>(instructors);
+  instructorsRef.current = instructors;
+
+  // --- ADMIN PLATFORM & INSTRUCTOR CRUD ACTIONS ---
+  const createPlatform = async (data: {
+    name: string;
+    thumbnailUrl?: string;
+    isActive?: boolean;
+  }): Promise<PlatformRecord | null> => {
+    setLastMutationError(null);
+    const adminCheck = await verifyCurrentAdminDetailed();
+    if (!adminCheck.ok) {
+      const msg = adminCheck.error || 'অননুমোদিত: শুধুমাত্র অ্যাডমিন প্ল্যাটফর্ম তৈরি করতে পারবেন।';
+      setLastMutationError(msg);
+      showToast(msg, 'error');
+      return null;
+    }
+
+    const validation = validatePlatformInput({
+      name: data.name,
+      thumbnailUrl: data.thumbnailUrl,
+      existingPlatforms: platformsRef.current,
+    });
+    if (!validation.ok) {
+      const errBn = (validation as { errorBn?: string }).errorBn || 'প্ল্যাটফর্মের তথ্য সঠিক নয়।';
+      setLastMutationError(errBn);
+      showToast(errBn, 'error');
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const id = generatePlatformId(validation.name);
+    const record: PlatformRecord = normalizePlatformRecord({
+      id,
+      name: validation.name,
+      thumbnailUrl: validation.thumbnailUrl,
+      isActive: typeof data.isActive === 'boolean' ? data.isActive : true,
+      createdAt: now,
+      updatedAt: now,
+      ...(currentUser?.uid ? { createdBy: currentUser.uid, updatedBy: currentUser.uid } : {}),
+    });
+
+    try {
+      const platRef = doc(db, 'platforms', id);
+      await setDoc(platRef, sanitizeFirestoreData(record));
+      await confirmFirestoreWrite({ verifyDocRef: platRef, requireServerSnapExists: true });
+      setPlatforms((prev) => [...prev.filter((p) => p.id !== id), record]);
+      showToast('প্ল্যাটফর্ম সফলভাবে তৈরি করা হয়েছে!', 'success');
+      return record;
+    } catch (err: any) {
+      const errMsg = formatFirestoreErrorMessage(err, 'প্ল্যাটফর্ম তৈরি করতে ব্যর্থ হয়েছে');
+      setLastMutationError(errMsg);
+      showToast(errMsg, 'error');
+      return null;
+    }
+  };
+
+  const updatePlatform = async (
+    platformId: string,
+    data: { name: string; thumbnailUrl?: string; isActive?: boolean }
+  ): Promise<boolean> => {
+    setLastMutationError(null);
+    const adminCheck = await verifyCurrentAdminDetailed();
+    if (!adminCheck.ok) {
+      const msg = adminCheck.error || 'অননুমোদিত: শুধুমাত্র অ্যাডমিন প্ল্যাটফর্ম সম্পাদনা করতে পারবেন।';
+      setLastMutationError(msg);
+      showToast(msg, 'error');
+      return false;
+    }
+
+    const existing = platformsRef.current.find((p) => p.id === platformId);
+    if (!existing) {
+      showToast('প্ল্যাটফর্মটি খুঁজে পাওয়া যায়নি।', 'error');
+      return false;
+    }
+
+    const validation = validatePlatformInput({
+      name: data.name,
+      thumbnailUrl: data.thumbnailUrl,
+      existingPlatforms: platformsRef.current,
+      editingPlatformId: platformId,
+    });
+    if (!validation.ok) {
+      const errBn = (validation as { errorBn?: string }).errorBn || 'প্ল্যাটফর্মের তথ্য সঠিক নয়।';
+      setLastMutationError(errBn);
+      showToast(errBn, 'error');
+      return false;
+    }
+
+    const updated = normalizePlatformRecord({
+      ...existing,
+      name: validation.name,
+      thumbnailUrl: validation.thumbnailUrl,
+      isActive: typeof data.isActive === 'boolean' ? data.isActive : existing.isActive,
+      updatedAt: new Date().toISOString(),
+      ...(currentUser?.uid ? { updatedBy: currentUser.uid } : {}),
+    });
+
+    try {
+      const platRef = doc(db, 'platforms', platformId);
+      await setDoc(platRef, sanitizeFirestoreData(updated));
+      await confirmFirestoreWrite({ verifyDocRef: platRef, requireServerSnapExists: true });
+      setPlatforms((prev) => prev.map((p) => (p.id === platformId ? updated : p)));
+      showToast('প্ল্যাটফর্ম সফলভাবে আপডেট করা হয়েছে!', 'success');
+      return true;
+    } catch (err: any) {
+      const errMsg = formatFirestoreErrorMessage(err, 'প্ল্যাটফর্ম আপডেট করতে ব্যর্থ হয়েছে');
+      setLastMutationError(errMsg);
+      showToast(errMsg, 'error');
+      return false;
+    }
+  };
+
+  const togglePlatformStatus = async (platformId: string, isActive: boolean): Promise<boolean> => {
+    const existing = platformsRef.current.find((p) => p.id === platformId);
+    if (!existing) return false;
+    return updatePlatform(platformId, {
+      name: existing.name,
+      thumbnailUrl: existing.thumbnailUrl,
+      isActive,
+    });
+  };
+
+  const deletePlatform = async (platformId: string): Promise<{ ok: boolean; error?: string }> => {
+    setLastMutationError(null);
+    const adminCheck = await verifyCurrentAdminDetailed();
+    if (!adminCheck.ok) {
+      const msg = adminCheck.error || 'অননুমোদিত: শুধুমাত্র অ্যাডমিন প্ল্যাটফর্ম মুছতে পারবেন।';
+      setLastMutationError(msg);
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+
+    const guard = canDeletePlatform(platformId, instructorsRef.current, coursesRef.current);
+    if (!guard.allowed) {
+      setLastMutationError(guard.reasonBn);
+      showToast(guard.reasonBn, 'warning');
+      return { ok: false, error: guard.reasonBn };
+    }
+
+    try {
+      await deleteDoc(doc(db, 'platforms', platformId));
+      await confirmFirestoreWrite();
+      setPlatforms((prev) => prev.filter((p) => p.id !== platformId));
+      showToast('প্ল্যাটফর্ম সফলভাবে মুছে ফেলা হয়েছে।', 'success');
+      return { ok: true };
+    } catch (err: any) {
+      const errMsg = formatFirestoreErrorMessage(err, 'প্ল্যাটফর্ম মুছতে ব্যর্থ হয়েছে');
+      setLastMutationError(errMsg);
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
+  };
+
+  const createInstructor = async (data: {
+    platformId: string;
+    name: string;
+    designation: string;
+    photoUrl?: string;
+    isActive?: boolean;
+  }): Promise<PlatformInstructor | null> => {
+    setLastMutationError(null);
+    const adminCheck = await verifyCurrentAdminDetailed();
+    if (!adminCheck.ok) {
+      const msg = adminCheck.error || 'অননুমোদিত: শুধুমাত্র অ্যাডমিন ইন্সট্রাক্টর যোগ করতে পারবেন।';
+      setLastMutationError(msg);
+      showToast(msg, 'error');
+      return null;
+    }
+
+    const validation = validateInstructorInput({
+      platformId: data.platformId,
+      name: data.name,
+      designation: data.designation,
+      photoUrl: data.photoUrl,
+      existingPlatforms: platformsRef.current,
+    });
+    if (!validation.ok) {
+      const errBn = (validation as { errorBn?: string }).errorBn || 'ইন্সট্রাক্টরের তথ্য সঠিক নয়।';
+      setLastMutationError(errBn);
+      showToast(errBn, 'error');
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const id = generateInstructorId(validation.name);
+    const record = normalizePlatformInstructor({
+      id,
+      platformId: validation.platformId,
+      name: validation.name,
+      designation: validation.designation,
+      photoUrl: validation.photoUrl,
+      isActive: typeof data.isActive === 'boolean' ? data.isActive : true,
+      createdAt: now,
+      updatedAt: now,
+      ...(currentUser?.uid ? { createdBy: currentUser.uid, updatedBy: currentUser.uid } : {}),
+    });
+
+    try {
+      const instRef = doc(db, 'instructors', id);
+      await setDoc(instRef, sanitizeFirestoreData(record));
+      await confirmFirestoreWrite({ verifyDocRef: instRef, requireServerSnapExists: true });
+      setInstructors((prev) => [...prev.filter((i) => i.id !== id), record]);
+      showToast('ইন্সট্রাক্টর প্রোফাইল সফলভাবে তৈরি হয়েছে!', 'success');
+      return record;
+    } catch (err: any) {
+      const errMsg = formatFirestoreErrorMessage(err, 'ইন্সট্রাক্টর যোগ করতে ব্যর্থ হয়েছে');
+      setLastMutationError(errMsg);
+      showToast(errMsg, 'error');
+      return null;
+    }
+  };
+
+  const updateInstructor = async (
+    instructorId: string,
+    data: {
+      platformId?: string;
+      name: string;
+      designation: string;
+      photoUrl?: string;
+      isActive?: boolean;
+    }
+  ): Promise<boolean> => {
+    setLastMutationError(null);
+    const adminCheck = await verifyCurrentAdminDetailed();
+    if (!adminCheck.ok) {
+      const msg = adminCheck.error || 'অননুমোদিত: শুধুমাত্র অ্যাডমিন ইন্সট্রাক্টর সম্পাদনা করতে পারবেন।';
+      setLastMutationError(msg);
+      showToast(msg, 'error');
+      return false;
+    }
+
+    const existing = instructorsRef.current.find((i) => i.id === instructorId);
+    if (!existing) {
+      showToast('ইন্সট্রাক্টর প্রোফাইল খুঁজে পাওয়া যায়নি।', 'error');
+      return false;
+    }
+
+    const targetPlatformId = data.platformId || existing.platformId;
+    const validation = validateInstructorInput({
+      platformId: targetPlatformId,
+      name: data.name,
+      designation: data.designation,
+      photoUrl: data.photoUrl,
+      existingPlatforms: platformsRef.current,
+    });
+    if (!validation.ok) {
+      const errBn = (validation as { errorBn?: string }).errorBn || 'ইন্সট্রাক্টরের তথ্য সঠিক নয়।';
+      setLastMutationError(errBn);
+      showToast(errBn, 'error');
+      return false;
+    }
+
+    const updated = normalizePlatformInstructor({
+      ...existing,
+      platformId: validation.platformId,
+      name: validation.name,
+      designation: validation.designation,
+      photoUrl: validation.photoUrl,
+      isActive: typeof data.isActive === 'boolean' ? data.isActive : existing.isActive,
+      updatedAt: new Date().toISOString(),
+      ...(currentUser?.uid ? { updatedBy: currentUser.uid } : {}),
+    });
+
+    try {
+      const instRef = doc(db, 'instructors', instructorId);
+      await setDoc(instRef, sanitizeFirestoreData(updated));
+      await confirmFirestoreWrite({ verifyDocRef: instRef, requireServerSnapExists: true });
+      setInstructors((prev) => prev.map((i) => (i.id === instructorId ? updated : i)));
+      showToast('ইন্সট্রাক্টর প্রোফাইল আপডেট করা হয়েছে!', 'success');
+      return true;
+    } catch (err: any) {
+      const errMsg = formatFirestoreErrorMessage(err, 'ইন্সট্রাক্টর আপডেট করতে ব্যর্থ হয়েছে');
+      setLastMutationError(errMsg);
+      showToast(errMsg, 'error');
+      return false;
+    }
+  };
+
+  const toggleInstructorStatus = async (instructorId: string, isActive: boolean): Promise<boolean> => {
+    const existing = instructorsRef.current.find((i) => i.id === instructorId);
+    if (!existing) return false;
+    return updateInstructor(instructorId, {
+      platformId: existing.platformId,
+      name: existing.name,
+      designation: existing.designation,
+      photoUrl: existing.photoUrl,
+      isActive,
+    });
+  };
+
+  const deleteInstructor = async (instructorId: string): Promise<{ ok: boolean; error?: string }> => {
+    setLastMutationError(null);
+    const adminCheck = await verifyCurrentAdminDetailed();
+    if (!adminCheck.ok) {
+      const msg = adminCheck.error || 'অননুমোদিত: শুধুমাত্র অ্যাডমিন ইন্সট্রাক্টর মুছতে পারবেন।';
+      setLastMutationError(msg);
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+
+    const guard = canDeleteInstructor(instructorId, coursesRef.current);
+    if (!guard.allowed) {
+      setLastMutationError(guard.reasonBn);
+      showToast(guard.reasonBn, 'warning');
+      return { ok: false, error: guard.reasonBn };
+    }
+
+    try {
+      await deleteDoc(doc(db, 'instructors', instructorId));
+      await confirmFirestoreWrite();
+      setInstructors((prev) => prev.filter((i) => i.id !== instructorId));
+      showToast('ইন্সট্রাক্টর প্রোফাইল মুছে ফেলা হয়েছে।', 'success');
+      return { ok: true };
+    } catch (err: any) {
+      const errMsg = formatFirestoreErrorMessage(err, 'ইন্সট্রাক্টর মুছতে ব্যর্থ হয়েছে');
+      setLastMutationError(errMsg);
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
+  };
+
   const autoAlignInFlightRef = useRef<boolean>(false);
   const lastAutoAlignFingerprintRef = useRef<string>('');
 
@@ -5644,6 +6223,8 @@ const resolveUserAdminStatus = async (
       comboCourses,
       comboEnrollments,
       categories,
+      platforms,
+      instructors,
       liveClasses,
       notifications,
       activeTab,
@@ -5691,6 +6272,14 @@ const resolveUserAdminStatus = async (
       alignAllCoursesChaptersWithLibrary,
       deleteLiveClass,
       seedStarterDataToFirebase,
+      createPlatform,
+      updatePlatform,
+      togglePlatformStatus,
+      deletePlatform,
+      createInstructor,
+      updateInstructor,
+      toggleInstructorStatus,
+      deleteInstructor,
       lastMutationError,
       clearLastMutationError,
       showToast,
@@ -5701,6 +6290,10 @@ const resolveUserAdminStatus = async (
       navigateTo,
       goBack,
       openCourseDetails,
+      selectedPlatformId,
+      selectedInstructorId,
+      openPlatformDetails,
+      openInstructorProfile,
       selectedEbookId,
       selectedEbookSnapshot,
       ebookDetailsPreviewMode,
@@ -5710,6 +6303,7 @@ const resolveUserAdminStatus = async (
       setAccountSubTab,
       openAccountPerformance,
       openLearnCourse,
+      openCourseExams,
       openLearnSubject,
       openLearnChapter,
       openQuizCourse,
@@ -5761,6 +6355,8 @@ const resolveUserAdminStatus = async (
       comboCourses,
       comboEnrollments,
       categories,
+      platforms,
+      instructors,
       centralLibrariesById,
       centralLibraryLoadingIds,
       loadCentralLibraryForCourse,
@@ -5807,6 +6403,10 @@ const resolveUserAdminStatus = async (
       navigateTo,
       goBack,
       openCourseDetails,
+      selectedPlatformId,
+      selectedInstructorId,
+      openPlatformDetails,
+      openInstructorProfile,
       selectedEbookId,
       selectedEbookSnapshot,
       ebookDetailsPreviewMode,
@@ -5816,6 +6416,7 @@ const resolveUserAdminStatus = async (
       setAccountSubTab,
       openAccountPerformance,
       openLearnCourse,
+      openCourseExams,
       openLearnSubject,
       openLearnChapter,
       openQuizCourse,

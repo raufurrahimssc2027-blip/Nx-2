@@ -14,6 +14,7 @@ const loadAdminAnalyticsTab = () => import('./AdminAnalyticsTab').then((m) => ({
 const loadAdminStudentAccessTab = () => import('./AdminStudentAccessTab').then((m) => ({ default: m.AdminStudentAccessTab }));
 const loadAdminCourseManagerTab = () => import('./AdminCourseManagerTab').then((m) => ({ default: m.AdminCourseManagerTab }));
 const loadAdminCategoryManagerTab = () => import('./AdminCategoryManagerTab').then((m) => ({ default: m.AdminCategoryManagerTab }));
+const loadAdminPlatformManagerTab = () => import('./AdminPlatformManagerTab').then((m) => ({ default: m.AdminPlatformManagerTab }));
 const loadAdminLiveClassTab = () => import('./AdminLiveClassTab').then((m) => ({ default: m.AdminLiveClassTab }));
 const loadAdminAccessLogsTab = () => import('./AdminAccessLogsTab').then((m) => ({ default: m.AdminAccessLogsTab }));
 const loadAdminManagementTab = () => import('./AdminManagementTab').then((m) => ({ default: m.AdminManagementTab }));
@@ -47,6 +48,7 @@ const AdminAnalyticsTab = lazy(loadAdminAnalyticsTab);
 const AdminStudentAccessTab = lazy(loadAdminStudentAccessTab);
 const AdminCourseManagerTab = lazy(loadAdminCourseManagerTab);
 const AdminCategoryManagerTab = lazy(loadAdminCategoryManagerTab);
+const AdminPlatformManagerTab = lazy(loadAdminPlatformManagerTab);
 const AdminLiveClassTab = lazy(loadAdminLiveClassTab);
 const AdminAccessLogsTab = lazy(loadAdminAccessLogsTab);
 const AdminManagementTab = lazy(loadAdminManagementTab);
@@ -114,9 +116,10 @@ import {
   Layers,
   LayoutDashboard,
   FolderTree,
+  Building2,
 } from 'lucide-react';
 
-type AdminTab = 'analytics' | 'sales' | 'students' | 'enrollment_requests' | 'admins' | 'uploaders' | 'combos' | 'ebooks' | 'coupons' | 'referrals' | 'categories' | 'courses' | 'quizzes' | 'central_mcq_bank' | 'ai_mcq_generator' | 'ai_mcq_library' | 'ai' | 'app_update' | 'live' | 'logs' | 'settings' | 'homepage';
+type AdminTab = 'analytics' | 'sales' | 'students' | 'enrollment_requests' | 'admins' | 'uploaders' | 'combos' | 'ebooks' | 'coupons' | 'referrals' | 'categories' | 'platforms' | 'courses' | 'quizzes' | 'central_mcq_bank' | 'ai_mcq_generator' | 'ai_mcq_library' | 'ai' | 'app_update' | 'live' | 'logs' | 'settings' | 'homepage';
 
 export const AdminDashboardView: React.FC = () => {
   const { language, t } = useLanguage();
@@ -1307,6 +1310,19 @@ export const AdminDashboardView: React.FC = () => {
           </button>
 
           <button
+            id="tab-btn-platforms"
+            onClick={() => setActiveTab('platforms')}
+            className={`flex-1 min-w-[165px] py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer button-text ${
+              activeTab === 'platforms'
+                ? 'bg-[var(--brand-primary)] text-white glow-tab-inline'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+            <span>{language === 'bn' ? 'প্ল্যাটফর্ম ও ইন্সট্রাক্টর' : 'Platform Manager'}</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('courses')}
             className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer button-text ${
               activeTab === 'courses'
@@ -1589,6 +1605,14 @@ export const AdminDashboardView: React.FC = () => {
             <div className={activeTab === 'categories' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'categories' || undefined}>
               <Suspense fallback={null}>
                 <AdminCategoryManagerTab onOpenCourses={() => setActiveTab('courses')} />
+              </Suspense>
+            </div>
+          )}
+
+          {(visitedTabs.includes('platforms') || activeTab === 'platforms') && (
+            <div className={activeTab === 'platforms' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'platforms' || undefined}>
+              <Suspense fallback={null}>
+                <AdminPlatformManagerTab />
               </Suspense>
             </div>
           )}

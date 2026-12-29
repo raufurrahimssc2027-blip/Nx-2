@@ -153,8 +153,12 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
     hasSubmittedRef.current = false;
     inFlightSaveQuestionIdsRef.current.clear();
 
-    // Filter questions strictly matching selected chapterId/lectureId & hierarchy
+    // Filter questions strictly matching selected chapterId/lectureId, hierarchy, and valid answer key
     const strictMatching = allLectureQuestions.filter((q) => {
+      if (q.status === 'inactive' || q.isActive === false) return false;
+      if (typeof q.correctAnswer !== 'number' || q.correctAnswer < 0 || q.correctAnswer > 3) {
+        return false;
+      }
       if (config.courseId && q.courseId && q.courseId.trim() !== config.courseId.trim()) return false;
       if (config.subjectId && q.subjectId && q.subjectId.trim() !== config.subjectId.trim()) return false;
       if (config.lectureId) {

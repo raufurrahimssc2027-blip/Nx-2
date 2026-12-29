@@ -360,7 +360,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [videoUrl, sourceType]);
 
   const isGoogleDrive = normalizedSource.kind === 'google_drive';
-  const googleDriveUrl = isGoogleDrive ? normalizedSource.previewUrl : null;
+  const googleDriveStreamUrl = isGoogleDrive ? normalizedSource.streamUrl : '';
+  const googleDrivePreviewUrl = isGoogleDrive ? normalizedSource.previewUrl : '';
+  const googleDriveUrl = googleDrivePreviewUrl;
 
   const isHostedPlayer = normalizedSource.kind === 'hosted_player';
   const isIframe = normalizedSource.kind === 'iframe';
@@ -1750,11 +1752,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               className="w-full h-full border-0 pointer-events-auto select-none"
             />
           </div>
-        ) : isDirectVideo && !directVideoFailed ? (
-          /* Direct HTML5 video source (Gemini Storage, Google Cloud, Firebase Storage, direct MP4 / HLS) */
+        ) : (isDirectVideo || isGoogleDrive) && !directVideoFailed ? (
+          /* Direct HTML5 video source (Gemini Storage, Google Cloud, Firebase Storage, direct MP4 / HLS, or Google Drive stream) */
           <video
             ref={videoRef}
-            src={isHls && Hls.isSupported() ? undefined : videoUrl}
+            src={isHls && Hls.isSupported() ? undefined : (isGoogleDrive ? googleDriveStreamUrl : videoUrl)}
             playsInline
             controls={false}
             disablePictureInPicture
@@ -1841,12 +1843,31 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               if (isHls && Hls.isSupported()) {
                 return;
               }
-              // Gracefully switch to iframe embed fallback if direct HTML5 video fails (e.g. CORS or proxy stream)
-              console.warn('Direct HTML5 playback failed, switching to universal stream player fallback');
+              // Gracefully switch to iframe preview fallback if direct HTML5 video / Google Drive stream fails
+              console.warn('Direct HTML5 / Google Drive stream playback failed, switching to preview iframe fallback');
               setDirectVideoFailed(true);
             }}
             className="w-full h-full object-contain pointer-events-none select-none"
           />
+        ) : isGoogleDrive && directVideoFailed ? (
+          /* Google Drive Iframe Preview Fallback */
+          <div className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden">
+            <iframe
+              src={googleDrivePreviewUrl}
+              title={title || 'Google Drive Video'}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+              allowFullScreen
+              onLoad={() => {
+                setIsLoading(false);
+                setHasError(false);
+              }}
+              onError={() => {
+                setHasError(true);
+                setIsLoading(false);
+              }}
+              className="w-full h-full border-0 pointer-events-auto select-none"
+            />
+          </div>
         ) : isYouTube && ytData?.videoId ? (
           /* YouTube Stream: Scale slightly and shield from native controls/watermark overlays */
           <div className="relative w-full h-full select-none overflow-hidden flex items-center justify-center">

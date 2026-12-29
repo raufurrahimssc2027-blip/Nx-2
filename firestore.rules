@@ -115,7 +115,17 @@ service cloud.firestore {
               'email' in request.auth.token &&
               data.email.lower() == request.auth.token.email.lower()
             )
-          )
+          ) &&
+          (!('rollNumber' in changed) || (
+            data.rollNumber is string &&
+            data.rollNumber.matches('^[0-9]{6}$') &&
+            (!('rollNumber' in existing) || !(existing.rollNumber is string) || !existing.rollNumber.matches('^[0-9]{6}$'))
+          )) &&
+          (!('registrationNumber' in changed) || (
+            data.registrationNumber is string &&
+            data.registrationNumber.matches('^[0-9]{10}$') &&
+            (!('registrationNumber' in existing) || !(existing.registrationNumber is string) || !existing.registrationNumber.matches('^[0-9]{10}$'))
+          ))
         );
       }
 
@@ -134,7 +144,9 @@ service cloud.firestore {
           (!('totalEarnings' in request.resource.data) || request.resource.data.totalEarnings == 0) &&
           (!('pendingEarnings' in request.resource.data) || request.resource.data.pendingEarnings == 0) &&
           (!('withdrawnEarnings' in request.resource.data) || request.resource.data.withdrawnEarnings == 0) &&
-          (!('referredBy' in request.resource.data) || request.resource.data.referredBy != userId)
+          (!('referredBy' in request.resource.data) || request.resource.data.referredBy != userId) &&
+          (!('rollNumber' in request.resource.data) || (request.resource.data.rollNumber is string && request.resource.data.rollNumber.matches('^[0-9]{6}$'))) &&
+          (!('registrationNumber' in request.resource.data) || (request.resource.data.registrationNumber is string && request.resource.data.registrationNumber.matches('^[0-9]{10}$')))
         )
       );
       allow update: if isSignedIn() && (
@@ -159,7 +171,7 @@ service cloud.firestore {
             'streak', 'currentStreak', 'longestStreak', 'updatedAt', 'fcmToken', 'fcmTokens', 'lastNotificationTokenUpdate',
             'notificationsEnabled', 'streakNotifEnabled', 'streakReminderTime', 'timezone', 'notificationsLastReadAt',
             'phone', 'phoneNumber', 'institution', 'academicLevel', 'bio',
-            'referralCode', 'accountNumber',
+            'referralCode', 'accountNumber', 'rollNumber', 'registrationNumber',
             'joinedDate', 'createdAt', 'lastLoginAt', 'lastActiveDate',
             'pendingReferralCode', 'pendingReferralCourseId', 'pendingReferralStatus',
             'pendingReferralDiscountRate', 'pendingReferralDiscountType', 'pendingReferralDiscountAmount',
@@ -1733,6 +1745,233 @@ service cloud.firestore {
         )
       );
       allow delete: if isAdmin() && isValidId(courseId) && isValidId(studentId);
+    }
+
+    // --- PLATFORMS & INSTRUCTOR MANAGEMENT ---
+    match /platforms/{platformId} {
+      function isValidPlatform(data) {
+        return isValidId(platformId) &&
+          data.keys().hasAll(['id', 'name', 'thumbnailUrl', 'isActive', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'name', 'thumbnailUrl', 'isActive', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+          data.id == platformId &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+          data.thumbnailUrl is string && data.thumbnailUrl.size() <= 2048 &&
+          (data.thumbnailUrl == '' || data.thumbnailUrl.matches('^[hH][tT][tT][pP][sS]?://.*')) &&
+          data.isActive is bool &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+          clOptStr(data, 'createdBy', 160) &&
+          clOptStr(data, 'updatedBy', 160);
+      }
+
+      allow read: if true;
+      allow create: if isSignedIn() && isAdmin() && isValidPlatform(request.resource.data);
+      allow update: if isSignedIn() && isAdmin() && isValidPlatform(request.resource.data) &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(platformId);
+    }
+
+    match /instructors/{instructorId} {
+      function isValidPlatformInstructor(data) {
+        return isValidId(instructorId) &&
+          data.keys().hasAll(['id', 'platformId', 'name', 'designation', 'photoUrl', 'isActive', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'platformId', 'name', 'designation', 'photoUrl', 'isActive', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+          data.id == instructorId &&
+          isValidId(data.platformId) &&
+          exists(/databases/$(database)/documents/platforms/$(data.platformId)) &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+          data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 120 &&
+          data.photoUrl is string && data.photoUrl.size() <= 2048 &&
+          (data.photoUrl == '' || data.photoUrl.matches('^[hH][tT][tT][pP][sS]?://.*')) &&
+          data.isActive is bool &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+          clOptStr(data, 'createdBy', 160) &&
+          clOptStr(data, 'updatedBy', 160);
+      }
+
+      allow read: if true;
+      allow create: if isSignedIn() && isAdmin() && isValidPlatformInstructor(request.resource.data);
+      allow update: if isSignedIn() && isAdmin() && isValidPlatformInstructor(request.resource.data) &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(instructorId);
+    }
+
+    // --- PHASE 1: BANGLADESH SSC SUBJECT CODE LIBRARY ---
+    match /sscSubjectCodes/{subjectCodeId} {
+      function isValidSscSubjectCode(data) {
+        return isValidId(subjectCodeId) &&
+          data.keys().hasAll([
+            'id', 'subjectName', 'subjectCode', 'educationLevel',
+            'isOptional', 'isActive', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'subjectName', 'subjectNameBn', 'subjectCode', 'educationLevel',
+            'groupName', 'isOptional', 'isActive', 'isVerifiedDefault',
+            'createdAt', 'updatedAt', 'createdBy', 'updatedBy'
+          ]) &&
+          data.id == subjectCodeId &&
+          data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 140 &&
+          clOptStr(data, 'subjectNameBn', 140) &&
+          data.subjectCode is string && data.subjectCode.size() >= 1 && data.subjectCode.size() <= 20 &&
+          data.educationLevel is string && data.educationLevel.size() >= 1 && data.educationLevel.size() <= 40 &&
+          clOptStr(data, 'groupName', 60) &&
+          data.isOptional is bool &&
+          data.isActive is bool &&
+          (!('isVerifiedDefault' in data) || data.isVerifiedDefault is bool) &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+          clOptStr(data, 'createdBy', 160) &&
+          clOptStr(data, 'updatedBy', 160);
+      }
+
+      allow get: if isSignedIn() && isValidId(subjectCodeId);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.isActive == true);
+      allow create: if isSignedIn() && isAdmin() && isValidSscSubjectCode(request.resource.data);
+      allow update: if isSignedIn() && isAdmin() && isValidSscSubjectCode(request.resource.data) &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(subjectCodeId);
+    }
+
+    // --- PHASE 1: OMR EXAM ADMIN SYSTEM (WITH 4-SET IMMUTABILITY LOCK) ---
+    match /omrExams/{examId} {
+      allow get, list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(examId) &&
+        request.resource.data.id == examId &&
+        request.resource.data.status is string &&
+        request.resource.data.status in ['draft', 'published'] &&
+        request.resource.data.questionIds is list &&
+        request.resource.data.questionIds.size() >= 1 &&
+        request.resource.data.questionIds.size() <= 40 &&
+        clOptSafeUrl(request.resource.data, 'omrPdfUrl') &&
+        request.resource.data.questionSets is map &&
+        request.resource.data.questionSets.keys().hasAll(['A', 'B', 'C', 'D']);
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(examId) &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
+        clOptSafeUrl(request.resource.data, 'omrPdfUrl') &&
+        (
+          !(resource.data.setsLocked == true || resource.data.hasStartedStudents == true || resource.data.status == 'published') ||
+          (
+            request.resource.data.questionSets == resource.data.questionSets &&
+            request.resource.data.questionIds == resource.data.questionIds &&
+            request.resource.data.setsGeneratedAt == resource.data.setsGeneratedAt
+          )
+        );
+      allow delete: if isSignedIn() && isAdmin() && isValidId(examId) && resource.data.hasStartedStudents != true;
+    }
+
+    match /omrExamPublic/{examId} {
+      function isValidOmrExamPublic(data) {
+        return isValidId(examId) &&
+          data.keys().hasAll([
+            'id', 'examName', 'courseId', 'courseTitle', 'subjectId', 'subjectTitle',
+            'subjectCode', 'chapterId', 'chapterTitle', 'totalQuestions',
+            'marksPerQuestion', 'negativeMarking', 'totalMarks', 'durationMinutes',
+            'startDateTime', 'endDateTime', 'onlineExamEnabled', 'omrExamEnabled',
+            'status', 'setsLocked', 'hasStartedStudents', 'setsGeneratedAt', 'updatedAt'
+          ]) &&
+          !('questionSets' in data) &&
+          !('answerMap' in data) &&
+          data.id == examId &&
+          data.examName is string && data.examName.size() >= 1 && data.examName.size() <= 300 &&
+          data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+          data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+          data.chapterId is string && data.chapterId.size() >= 1 && data.chapterId.size() <= 128 &&
+          clOptSafeUrl(data, 'omrPdfUrl') &&
+          data.status is string && data.status in ['draft', 'published'];
+      }
+
+      allow get: if isSignedIn() && isValidId(examId) && (isAdmin() || resource.data.status == 'published');
+      allow list: if isSignedIn() && (isAdmin() || resource.data.status == 'published');
+      allow create, update: if isSignedIn() && isAdmin() && isValidOmrExamPublic(request.resource.data);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(examId);
+    }
+
+    match /courseAnnouncements/{announcementId} {
+      function isValidCourseAnnouncement(data) {
+        return isValidId(announcementId) &&
+          data.keys().hasAll([
+            'id', 'courseId', 'title', 'message', 'publishedAt',
+            'isPublished', 'createdAt', 'updatedAt', 'createdBy'
+          ]) &&
+          data.id == announcementId &&
+          data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+          data.message is string && data.message.size() >= 1 && data.message.size() <= 4000 &&
+          data.publishedAt is string && data.publishedAt.size() > 0 && data.publishedAt.size() <= 64 &&
+          data.isPublished is bool &&
+          data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+          data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 160 &&
+          clOptStr(data, 'updatedBy', 160) &&
+          clOptStr(data, 'attachmentUrl', 1024);
+      }
+
+      allow get: if isSignedIn() && isValidId(announcementId) && (isAdmin() || resource.data.isPublished == true);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.isPublished == true);
+      allow create, update: if isSignedIn() && isAdmin() && isValidCourseAnnouncement(request.resource.data);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(announcementId);
+    }
+
+    match /examAttempts/{attemptId} {
+      function isValidExamAttempt(data) {
+        return isValidId(attemptId) &&
+          data.keys().hasAll([
+            'id', 'examId', 'courseId', 'subjectId', 'chapterId',
+            'studentUid', 'attemptType', 'mode', 'setCode', 'status',
+            'selectedAnswers', 'startedAt', 'updatedAt'
+          ]) &&
+          data.id == attemptId &&
+          data.studentUid == request.auth.uid &&
+          data.attemptType is string && data.attemptType in ['official', 'practice'] &&
+          data.mode is string && data.mode in ['online', 'omr_digital'] &&
+          data.setCode is string && data.setCode in ['A', 'B', 'C', 'D'] &&
+          data.status is string && data.status in ['in_progress', 'submitted'] &&
+          data.selectedAnswers is map;
+      }
+
+      allow get: if isSignedIn() && isValidId(attemptId) && (isAdmin() || resource.data.studentUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.studentUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidExamAttempt(request.resource.data) &&
+        (request.resource.data.attemptType != 'official' || attemptId == request.resource.data.examId + '_' + request.auth.uid + '_official');
+      allow update: if isSignedIn() && isValidExamAttempt(request.resource.data) &&
+        resource.data.studentUid == request.auth.uid &&
+        resource.data.status != 'submitted' &&
+        request.resource.data.attemptType == resource.data.attemptType &&
+        request.resource.data.examId == resource.data.examId;
+      allow delete: if isSignedIn() && isAdmin() && isValidId(attemptId);
+    }
+
+    match /examLeaderboards/{examId}/entries/{studentUid} {
+      function isValidExamLeaderboardEntry(data) {
+        return isValidId(examId) && isValidId(studentUid) &&
+          data.keys().hasAll([
+            'studentUid', 'studentName', 'examId', 'courseId',
+            'obtainedMarks', 'totalMarks', 'correctCount', 'wrongCount',
+            'skippedCount', 'percentage', 'timeTakenSeconds', 'submittedAt', 'unlocksAtMs'
+          ]) &&
+          data.studentUid == studentUid &&
+          data.examId == examId &&
+          data.obtainedMarks is number && data.obtainedMarks >= 0 &&
+          data.totalMarks is number && data.totalMarks > 0 &&
+          data.timeTakenSeconds is number && data.timeTakenSeconds >= 0 &&
+          data.unlocksAtMs is number;
+      }
+
+      // Strictly lock reads until server request.time reaches exam end time (admins bypass for audit)
+      allow get: if isSignedIn() && isValidId(examId) && isValidId(studentUid) &&
+        (isAdmin() || request.time.toMillis() >= resource.data.unlocksAtMs);
+      allow list: if isSignedIn() &&
+        (isAdmin() || request.time.toMillis() >= resource.data.unlocksAtMs);
+      // Owner creates exactly once for their own official attempt; never overwrite existing leaderboard entry
+      allow create: if isSignedIn() && request.auth.uid == studentUid &&
+        isValidExamLeaderboardEntry(request.resource.data) &&
+        !exists(/databases/$(database)/documents/examLeaderboards/$(examId)/entries/$(studentUid));
+      allow update, delete: if isSignedIn() && isAdmin() && isValidId(examId) && isValidId(studentUid);
     }
   }
 }

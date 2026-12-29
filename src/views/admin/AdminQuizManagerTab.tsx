@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { Course, Subject, Chapter, QuizQuestion, ChapterQuizSettings } from '../../types';
+import { Course, Subject, Chapter, ClassItem, QuizQuestion, ChapterQuizSettings } from '../../types';
 import {
   getQuizQuestionsByChapter,
   addQuizQuestion,
@@ -12,6 +12,8 @@ import {
   updateChapterQuizSettings,
 } from '../../lib/quizService';
 import { AdminImportMcqModal } from '../../components/admin/AdminImportMcqModal';
+import { AdminOmrExamManager } from '../../components/admin/AdminOmrExamManager';
+import { AdminSscSubjectCodeManager } from '../../components/admin/AdminSscSubjectCodeManager';
 import { AnimatedView } from '../../components/common/AnimatedView';
 import { getChapterSerialNumber, sortChaptersByOrder } from '../../lib/chapterOrderUtils';
 import {
@@ -41,21 +43,29 @@ import {
   Filter,
   ToggleLeft,
   ToggleRight,
+  ClipboardList,
+  BookMarked,
+  Sparkles,
+  Video,
 } from 'lucide-react';
 
 export const AdminQuizManagerTab: React.FC = () => {
   const { language } = useLanguage();
   const { courses, showToast, currentUser } = useApp();
 
-  // Selection Hierarchy State: Course -> Subject -> Chapter -> Quiz Workspace
+  // Integrated Workspace Section (Question Bank & Converter | OMR Exam Manager | SSC Subject Codes)
+  const [workspaceSection, setWorkspaceSection] = useState<'questions' | 'omr_exams' | 'subject_codes'>('questions');
+
+  // Selection Hierarchy State: Course -> Subject -> Chapter -> Lecture -> Quiz Workspace
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
   const [selectedChapterId, setSelectedChapterId] = useState<string>('');
+  const [selectedLectureId, setSelectedLectureId] = useState<string>('');
 
   // Search & Filter
   const [courseSearch, setCourseSearch] = useState<string>('');
   const [questionSearch, setQuestionSearch] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'missing_answer'>('all');
 
   // Selected Objects
   const selectedCourse = useMemo(() => courses.find((c) => c.id === selectedCourseId) || null, [courses, selectedCourseId]);
@@ -67,6 +77,23 @@ export const AdminQuizManagerTab: React.FC = () => {
     () => selectedSubject?.chapters?.find((ch) => ch.id === selectedChapterId) || null,
     [selectedSubject, selectedChapterId]
   );
+  const chapterLectures: ClassItem[] = useMemo(() => {
+    if (!selectedChapter) return [];
+    return Array.isArray(selectedChapter.lectures) && selectedChapter.lectures.length > 0
+      ? selectedChapter.lectures
+      : selectedChapter.classes || [];
+  }, [selectedChapter]);
+  const selectedLecture = useMemo(
+    () => chapterLectures.find((l) => l.id === selectedLectureId) || null,
+    [chapterLectures, selectedLectureId]
+  );
+  const lectureTitleMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    chapterLectures.forEach((l, idx) => {
+      map[l.id] = l.titleBn || l.title || `Lecture ${idx + 1}`;
+    });
+    return map;
+  }, [chapterLectures]);
 
   // Questions & Chapter Quiz Settings State
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
@@ -74,7 +101,7 @@ export const AdminQuizManagerTab: React.FC = () => {
   const [chapterSettings, setChapterSettings] = useState<ChapterQuizSettings | null>(null);
   const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
 
-  // Import JSON Modal
+  // Import JSON / AI Converter Modal
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
 
   // Form State for Add / Edit MCQ
@@ -83,8 +110,9 @@ export const AdminQuizManagerTab: React.FC = () => {
 
   const [formQuestion, setFormQuestion] = useState<string>('');
   const [formOptions, setFormOptions] = useState<[string, string, string, string]>(['', '', '', '']);
-  const [formCorrectAnswer, setFormCorrectAnswer] = useState<number>(0);
+  const [formCorrectAnswer, setFormCorrectAnswer] = useState<number | null>(0);
   const [formExplanation, setFormExplanation] = useState<string>('');
+  const [formLectureId, setFormLectureId] = useState<string>('');
   const [formStatus, setFormStatus] = useState<'active' | 'inactive'>('active');
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
@@ -99,6 +127,7 @@ export const AdminQuizManagerTab: React.FC = () => {
 
   // Load questions and settings whenever chapter changes
   useEffect(() => {
+    setSelectedLectureId('');
     if (selectedCourseId && selectedSubjectId && selectedChapterId) {
       loadChapterData();
     } else {
@@ -185,9 +214,13 @@ export const AdminQuizManagerTab: React.FC = () => {
   // Filtered Questions
   const filteredQuestions = useMemo(() => {
     return questions.filter((q) => {
+      // Lecture filter
+      if (selectedLectureId && (q.lectureId || '').trim() !== selectedLectureId.trim()) return false;
+
       // Status filter
-      if (statusFilter === 'active' && q.status === 'inactive') return false;
+      if (statusFilter === 'active' && (q.status === 'inactive' || q.correctAnswer === null)) return false;
       if (statusFilter === 'inactive' && q.status !== 'inactive') return false;
+      if (statusFilter === 'missing_answer' && q.correctAnswer !== null && !q.answerMissing) return false;
 
       // Text search
       if (!questionSearch.trim()) return true;
@@ -195,9 +228,10 @@ export const AdminQuizManagerTab: React.FC = () => {
       const matchText = q.question.toLowerCase().includes(qLower);
       const matchOptions = q.options?.some((opt) => opt.toLowerCase().includes(qLower));
       const matchExp = q.explanation?.toLowerCase().includes(qLower);
-      return matchText || matchOptions || matchExp;
+      const matchExtId = q.externalQuestionId?.toLowerCase().includes(qLower);
+      return matchText || matchOptions || matchExp || matchExtId;
     });
-  }, [questions, statusFilter, questionSearch]);
+  }, [questions, selectedLectureId, statusFilter, questionSearch]);
 
   // Bulk Selection
   const isAllSelected = filteredQuestions.length > 0 && selectedQuestionIds.length === filteredQuestions.length;
@@ -223,6 +257,7 @@ export const AdminQuizManagerTab: React.FC = () => {
     setFormOptions(['', '', '', '']);
     setFormCorrectAnswer(0);
     setFormExplanation('');
+    setFormLectureId(selectedLectureId || '');
     setFormStatus('active');
     setEditingQuestion(null);
     setIsAddModalOpen(false);
@@ -230,6 +265,7 @@ export const AdminQuizManagerTab: React.FC = () => {
 
   const openAddModal = () => {
     resetForm();
+    setFormLectureId(selectedLectureId || '');
     setIsAddModalOpen(true);
   };
 
@@ -242,13 +278,14 @@ export const AdminQuizManagerTab: React.FC = () => {
       q.options[2] || '',
       q.options[3] || '',
     ] as [string, string, string, string]);
-    setFormCorrectAnswer(q.correctAnswer ?? 0);
+    setFormCorrectAnswer(q.correctAnswer === null || q.correctAnswer === undefined ? null : q.correctAnswer);
     setFormExplanation(q.explanation || '');
-    setFormStatus(q.status === 'inactive' ? 'inactive' : 'active');
+    setFormLectureId(q.lectureId || '');
+    setFormStatus(q.correctAnswer === null || q.status === 'inactive' ? 'inactive' : 'active');
     setIsAddModalOpen(true);
   };
 
-  // Submit Add / Edit MCQ (Strictly Chapter-wise with courseId, subjectId, chapterId)
+  // Submit Add / Edit MCQ (Supports Chapter-level and Lecture-level binding + Optional Explanation + Nullable Answer Draft)
   const handleSaveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCourseId || !selectedSubjectId || !selectedChapterId) {
@@ -266,22 +303,21 @@ export const AdminQuizManagerTab: React.FC = () => {
       return;
     }
 
-    if (!formExplanation.trim()) {
-      showToast('ব্যাখ্যা/সমাধান টাইপ করুন।', 'warning');
-      return;
-    }
+    const answerMissing = formCorrectAnswer === null;
+    const effectiveStatus: 'active' | 'inactive' = answerMissing ? 'inactive' : formStatus;
 
     setIsSaving(true);
     try {
       if (editingQuestion) {
-        // Update existing question
         const res = await updateQuizQuestion(editingQuestion.id, {
           question: formQuestion.trim(),
           options: formOptions.map((o) => o.trim()),
           correctAnswer: formCorrectAnswer,
+          answerMissing,
           explanation: formExplanation.trim(),
-          status: formStatus,
-          isActive: formStatus === 'active',
+          lectureId: formLectureId.trim(),
+          status: effectiveStatus,
+          isActive: effectiveStatus === 'active',
         });
 
         if (res.success) {
@@ -292,36 +328,28 @@ export const AdminQuizManagerTab: React.FC = () => {
           showToast(res.error || 'আপডেট করতে সমস্যা হয়েছে।', 'error');
         }
       } else {
-        // Add new Chapter-wise MCQ
         const cleanCourseId = selectedCourseId.trim();
         const cleanSubjectId = selectedSubjectId.trim();
         const cleanChapterId = selectedChapterId.trim();
-
-        console.log('[AdminQuizManagerTab] Saving MCQ with exact identifiers:', {
-          courseId: cleanCourseId,
-          courseTitle: selectedCourse?.title,
-          subjectId: cleanSubjectId,
-          subjectTitle: selectedSubject?.title,
-          chapterId: cleanChapterId,
-          chapterTitle: selectedChapter?.title,
-        });
 
         const res = await addQuizQuestion({
           courseId: cleanCourseId,
           subjectId: cleanSubjectId,
           chapterId: cleanChapterId,
+          lectureId: formLectureId.trim(),
           question: formQuestion.trim(),
           options: formOptions.map((o) => o.trim()),
           correctAnswer: formCorrectAnswer,
+          answerMissing,
           explanation: formExplanation.trim(),
-          status: formStatus,
-          isActive: formStatus === 'active',
+          status: effectiveStatus,
+          isActive: effectiveStatus === 'active',
           createdBy: currentUser?.email || 'Admin',
           source: 'manual',
         } as any);
 
         if (res.success) {
-          showToast('নতুন চ্যাপ্টার MCQ সফলভাবে যোগ করা হয়েছে!', 'success');
+          showToast('নতুন MCQ সফলভাবে যোগ করা হয়েছে!', 'success');
           resetForm();
           await loadChapterData();
         } else {
@@ -449,10 +477,11 @@ export const AdminQuizManagerTab: React.FC = () => {
               </div>
             </div>
 
-            {selectedChapter && (
+            {workspaceSection === 'questions' && selectedChapter && (
               <button
                 onClick={() => {
                   setSelectedChapterId('');
+                  setSelectedLectureId('');
                 }}
                 className="px-3.5 py-2 rounded-xl bg-[var(--surface-primary)] hover:bg-[var(--surface-secondary)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2 transition-all cursor-pointer shadow-xs"
               >
@@ -461,11 +490,65 @@ export const AdminQuizManagerTab: React.FC = () => {
               </button>
             )}
           </div>
+
+          {/* Segmented Integrated Navigation Bar */}
+          <div className="flex flex-wrap items-center gap-2 pt-4 mt-4 border-t border-[var(--border-color)]">
+            <button
+              onClick={() => setWorkspaceSection('questions')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                workspaceSection === 'questions'
+                  ? 'bg-[var(--brand-primary)] text-white shadow-sm'
+                  : 'bg-[var(--surface-primary)] text-[var(--text-secondary)] border border-[var(--border-color)] hover:text-[var(--text-heading)]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Question Bank &amp; AI Converter</span>
+            </button>
+
+            <button
+              onClick={() => setWorkspaceSection('omr_exams')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                workspaceSection === 'omr_exams'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'bg-[var(--surface-primary)] text-[var(--text-secondary)] border border-[var(--border-color)] hover:text-[var(--text-heading)]'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>OMR Exam Manager (4-Set)</span>
+            </button>
+
+            <button
+              onClick={() => setWorkspaceSection('subject_codes')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                workspaceSection === 'subject_codes'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-[var(--surface-primary)] text-[var(--text-secondary)] border border-[var(--border-color)] hover:text-[var(--text-heading)]'
+              }`}
+            >
+              <BookMarked className="w-3.5 h-3.5" />
+              <span>SSC Subject Code Library</span>
+            </button>
+          </div>
         </div>
       </AnimatedView>
 
+      {workspaceSection === 'omr_exams' && (
+        <AdminOmrExamManager
+          courses={courses}
+          actorEmail={currentUser?.email || 'Admin'}
+          showToast={showToast}
+        />
+      )}
+
+      {workspaceSection === 'subject_codes' && (
+        <AdminSscSubjectCodeManager
+          actorEmail={currentUser?.email || 'Admin'}
+          showToast={showToast}
+        />
+      )}
+
       {/* 3-STEP HIERARCHY SELECTOR (Shown if chapter is not selected yet) */}
-      {!selectedChapter && (
+      {workspaceSection === 'questions' && !selectedChapter && (
         <div className="space-y-6">
           {/* Step Progress Indicator (Course -> Subject -> Chapter) */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -710,7 +793,7 @@ export const AdminQuizManagerTab: React.FC = () => {
       )}
 
       {/* CHAPTER QUIZ MANAGEMENT WORKSPACE (Active when Course + Subject + Chapter are selected) */}
-      {selectedCourse && selectedSubject && selectedChapter && (
+      {workspaceSection === 'questions' && selectedCourse && selectedSubject && selectedChapter && (
         <div className="space-y-6">
           {/* Breadcrumb Navigation Bar */}
           <AnimatedView>
@@ -815,13 +898,49 @@ export const AdminQuizManagerTab: React.FC = () => {
                 <button
                   onClick={() => setIsImportModalOpen(true)}
                   className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition-all cursor-pointer active:scale-95"
-                  title="JSON ফাইল আপলোড করে এক ক্লিকে MCQ প্রশ্ন ইমপোর্ট করুন"
+                  title="AI Question Converter প্রম্পট ও JSON ইমপোর্ট ওয়ার্কফ্লো খুলুন"
                 >
-                  <Upload className="w-4 h-4" />
-                  <span>Import MCQ JSON</span>
+                  <Sparkles className="w-4 h-4" />
+                  <span>AI Converter / Import JSON</span>
                 </button>
               </div>
             </div>
+
+            {/* Lecture Filter & Lecture-Level Question Selector */}
+            {chapterLectures.length > 0 && (
+              <div className="p-3.5 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                <div className="flex items-center gap-2 font-bold text-[var(--text-heading)]">
+                  <Video className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+                  <span>Lecture Filter / Assignment ({chapterLectures.length} Lectures):</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={selectedLectureId}
+                    onChange={(e) => setSelectedLectureId(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-heading)] cursor-pointer"
+                  >
+                    <option value="">All Questions in Chapter ({questions.length})</option>
+                    {chapterLectures.map((lec, idx) => {
+                      const lecCount = questions.filter((q) => (q.lectureId || '').trim() === lec.id).length;
+                      return (
+                        <option key={lec.id} value={lec.id}>
+                          L{idx + 1}: {lec.titleBn || lec.title} ({lecCount} MCQs)
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {selectedLecture && (
+                    <button
+                      type="button"
+                      onClick={() => setIsImportModalOpen(true)}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/25 font-bold hover:bg-indigo-600/25 cursor-pointer"
+                    >
+                      Upload to This Lecture
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Question Bank Statistics Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -914,6 +1033,9 @@ export const AdminQuizManagerTab: React.FC = () => {
                   <option value="all">সব প্রশ্ন ({questions.length})</option>
                   <option value="active">সক্রিয় ({activeCount})</option>
                   <option value="inactive">নিষ্ক্রিয় ({inactiveCount})</option>
+                  <option value="missing_answer">
+                    উত্তর নেই / Draft ({questions.filter((q) => q.correctAnswer === null || q.answerMissing).length})
+                  </option>
                 </select>
 
                 {/* Bulk delete action */}
@@ -1023,8 +1145,26 @@ export const AdminQuizManagerTab: React.FC = () => {
                               </button>
 
                               <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                                {q.source === 'json_import' ? 'JSON Import' : 'Manual MCQ'}
+                                {q.source === 'json_import' ? 'JSON / AI Converter' : 'Manual MCQ'}
                               </span>
+
+                              {q.externalQuestionId && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                                  {q.externalQuestionId}
+                                </span>
+                              )}
+
+                              {(q.correctAnswer === null || q.answerMissing) && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25">
+                                  Missing Answer (Draft)
+                                </span>
+                              )}
+
+                              {q.lectureId && lectureTitleMap[q.lectureId] && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border-color)]">
+                                  Lecture: {lectureTitleMap[q.lectureId]}
+                                </span>
+                              )}
 
                               {q.createdBy && (
                                 <span className="text-[11px] text-[var(--text-muted)]">
@@ -1173,12 +1313,33 @@ export const AdminQuizManagerTab: React.FC = () => {
                 ))}
               </div>
 
+              {/* Optional Lecture Binding */}
+              {chapterLectures.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="font-bold text-[var(--text-heading)]">
+                    লেকচার নির্বাচন করুন (Optional Lecture Assignment)
+                  </label>
+                  <select
+                    value={formLectureId}
+                    onChange={(e) => setFormLectureId(e.target.value)}
+                    className="w-full p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-primary)]"
+                  >
+                    <option value="">-- Chapter-level only (No specific Lecture) --</option>
+                    {chapterLectures.map((lec, idx) => (
+                      <option key={lec.id} value={lec.id}>
+                        L{idx + 1}: {lec.titleBn || lec.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Correct Answer Selection */}
               <div className="space-y-1.5">
                 <label className="font-bold text-[var(--text-heading)]">
-                  সঠিক উত্তর নির্বাচন করুন (Correct Answer) <span className="text-rose-500">*</span>
+                  সঠিক উত্তর নির্বাচন করুন (Correct Answer)
                 </label>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-5 gap-2">
                   {(['A', 'B', 'C', 'D'] as const).map((label, idx) => (
                     <button
                       key={idx}
@@ -1193,6 +1354,20 @@ export const AdminQuizManagerTab: React.FC = () => {
                       Option {label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormCorrectAnswer(null);
+                      setFormStatus('inactive');
+                    }}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      formCorrectAnswer === null
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : 'bg-[var(--bg-main)] border-[var(--border-color)] text-[var(--text-secondary)] hover:border-amber-500'
+                    }`}
+                  >
+                    Null (Draft)
+                  </button>
                 </div>
               </div>
 
@@ -1204,9 +1379,10 @@ export const AdminQuizManagerTab: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
+                    disabled={formCorrectAnswer === null}
                     onClick={() => setFormStatus('active')}
-                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                      formStatus === 'active'
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer disabled:opacity-45 ${
+                      formStatus === 'active' && formCorrectAnswer !== null
                         ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
                         : 'bg-[var(--bg-main)] border-[var(--border-color)] text-[var(--text-secondary)]'
                     }`}
@@ -1217,7 +1393,7 @@ export const AdminQuizManagerTab: React.FC = () => {
                     type="button"
                     onClick={() => setFormStatus('inactive')}
                     className={`p-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                      formStatus === 'inactive'
+                      formStatus === 'inactive' || formCorrectAnswer === null
                         ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
                         : 'bg-[var(--bg-main)] border-[var(--border-color)] text-[var(--text-secondary)]'
                     }`}
@@ -1230,12 +1406,11 @@ export const AdminQuizManagerTab: React.FC = () => {
               {/* Explanation / Solution */}
               <div className="space-y-1.5">
                 <label className="font-bold text-[var(--text-heading)]">
-                  ব্যাখ্যা ও সমাধান (Explanation / Solution) <span className="text-rose-500">*</span>
+                  ব্যাখ্যা ও সমাধান (Explanation / Solution — Optional)
                 </label>
                 <textarea
                   rows={2}
-                  required
-                  placeholder="শিক্ষার্থীদের বিস্তারিত বোঝানোর জন্য স্টেপ-বাই-স্টেপ সমাধান লিখুন..."
+                  placeholder="শিক্ষার্থীদের বিস্তারিত বোঝানোর জন্য সমাধান লিখুন (ঐচ্ছিক)..."
                   value={formExplanation}
                   onChange={(e) => setFormExplanation(e.target.value)}
                   className="w-full p-3 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/30"
@@ -1332,7 +1507,7 @@ export const AdminQuizManagerTab: React.FC = () => {
         </div>
       )}
 
-      {/* IMPORT MCQ JSON MODAL */}
+      {/* IMPORT MCQ JSON / AI QUESTION CONVERTER MODAL */}
       {isImportModalOpen && selectedCourse && selectedSubject && selectedChapter && (
         <AdminImportMcqModal
           isOpen={isImportModalOpen}
@@ -1340,6 +1515,7 @@ export const AdminQuizManagerTab: React.FC = () => {
           course={selectedCourse}
           subject={selectedSubject}
           chapter={selectedChapter}
+          lecture={selectedLecture}
           currentUserEmail={currentUser?.email || 'Admin'}
           onImportSuccess={() => {
             loadChapterData();

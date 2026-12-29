@@ -955,6 +955,24 @@ export const ProfileView: React.FC = () => {
 
               <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                 <dt className="text-[var(--text-secondary)] font-medium">
+                  {language === 'bn' ? 'রোল নম্বর (৬ ডিজিট)' : 'Roll Number (6 digits)'}
+                </dt>
+                <dd className="font-mono font-bold text-[var(--text-primary)]">
+                  {currentUser?.rollNumber || '—'}
+                </dd>
+              </div>
+
+              <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <dt className="text-[var(--text-secondary)] font-medium">
+                  {language === 'bn' ? 'রেজিস্ট্রেশন নম্বর (১০ ডিজিট)' : 'Registration Number (10 digits)'}
+                </dt>
+                <dd className="font-mono font-bold text-[var(--text-primary)]">
+                  {currentUser?.registrationNumber || '—'}
+                </dd>
+              </div>
+
+              <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <dt className="text-[var(--text-secondary)] font-medium">
                   {t('accountCreatedLabel')}
                 </dt>
                 <dd className="font-semibold text-[var(--text-primary)]">

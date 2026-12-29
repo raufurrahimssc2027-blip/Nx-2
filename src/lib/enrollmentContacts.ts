@@ -7,7 +7,7 @@ export const DEFAULT_ENROLLMENT_CONTACTS: EnrollmentContactSettings = {
   telegramDisplayName: '@RaufurRahim',
   whatsappNumber: '+8801306556832',
   whatsappDisplayName: 'Nexora Education',
-  appDownloadDriveUrl: '',
+  appDownloadDriveUrl: 'https://drive.google.com/file/d/1soeNzRHWTfd571O67LfQPO43B9y3smP4/view?usp=drivesdk',
 };
 
 /**
@@ -161,13 +161,16 @@ export function subscribeEnrollmentContactSettings(
       (snap) => {
         if (snap.exists()) {
           const data = snap.data();
+          const rawDriveUrl = typeof data.appDownloadDriveUrl === 'string' ? data.appDownloadDriveUrl.trim() : '';
+          const resolvedDriveUrl =
+            rawDriveUrl || (data.appDownloadCleared === true ? '' : DEFAULT_ENROLLMENT_CONTACTS.appDownloadDriveUrl || '');
           onChange({
             id: snap.id,
             telegramUsername: data.telegramUsername || DEFAULT_ENROLLMENT_CONTACTS.telegramUsername,
             telegramDisplayName: data.telegramDisplayName || DEFAULT_ENROLLMENT_CONTACTS.telegramDisplayName,
             whatsappNumber: data.whatsappNumber || DEFAULT_ENROLLMENT_CONTACTS.whatsappNumber,
             whatsappDisplayName: data.whatsappDisplayName || DEFAULT_ENROLLMENT_CONTACTS.whatsappDisplayName,
-            appDownloadDriveUrl: typeof data.appDownloadDriveUrl === 'string' ? data.appDownloadDriveUrl.trim() : '',
+            appDownloadDriveUrl: resolvedDriveUrl,
             appDownloadUpdatedAt: typeof data.appDownloadUpdatedAt === 'string' ? data.appDownloadUpdatedAt : undefined,
             appDownloadUpdatedBy: typeof data.appDownloadUpdatedBy === 'string' ? data.appDownloadUpdatedBy : undefined,
             updatedAt: data.updatedAt,
@@ -245,6 +248,7 @@ export async function saveAppDownloadDriveUrl(
     docRef,
     {
       appDownloadDriveUrl: trimmed,
+      appDownloadCleared: trimmed.length === 0,
       appDownloadUpdatedAt: new Date().toISOString(),
       appDownloadUpdatedBy: adminEmail || 'Admin',
       serverTimestamp: serverTimestamp(),

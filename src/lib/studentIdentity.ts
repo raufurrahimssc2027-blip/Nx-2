@@ -32,6 +32,17 @@ export function isSuperAdminProfile(user?: Partial<UserProfile> | null): boolean
   return false;
 }
 
+export const OMR_ROLL_DIGIT_COUNT = 6;
+export const OMR_REGISTRATION_DIGIT_COUNT = 10;
+
+export function isValidOmrRollNumber(value?: string | null): boolean {
+  return /^\d{6}$/.test(String(value || '').trim());
+}
+
+export function isValidOmrRegistrationNumber(value?: string | null): boolean {
+  return /^\d{10}$/.test(String(value || '').trim());
+}
+
 /**
  * Generates a deterministic Nexora student ID (`NX-XXXXXX`) seeded by normalized email
  * so the exact same Gmail receives the exact same student ID regardless of provider or UID.
@@ -48,6 +59,55 @@ export function generateCanonicalAccountNumber(
     hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   }
   return `NX-${100000 + (hash % 900000)}`;
+}
+
+function hashSeed32(seed: string, initial: number, multiplier: number): number {
+  let h = initial >>> 0;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, multiplier) >>> 0;
+  }
+  // Avalanche mix
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/**
+ * Generates a deterministic 6-digit Roll Number matching the 6 columns on the official Nexora OMR Sheet.
+ */
+export function generateCanonicalRollNumber(
+  email?: string | null,
+  uid?: string | null
+): string {
+  const normEmail = normalizeEmail(email);
+  const seed = normEmail || (uid || '').trim();
+  if (!seed) return '100001';
+  const h = hashSeed32(`roll:${seed}`, 0x811c9dc5, 0x01000193);
+  return String(100000 + (h % 900000)).padStart(OMR_ROLL_DIGIT_COUNT, '0');
+}
+
+/**
+ * Generates a deterministic 10-digit Registration Number matching the 10 columns on the official Nexora OMR Sheet.
+ */
+export function generateCanonicalRegistrationNumber(
+  email?: string | null,
+  uid?: string | null
+): string {
+  const normEmail = normalizeEmail(email);
+  const seed = normEmail || (uid || '').trim();
+  if (!seed) return '1000000001';
+  const hi = hashSeed32(`regA:${seed}`, 0x9e3779b9, 0x85ebca6b);
+  const lo = hashSeed32(`regB:${seed}`, 0x243f6a88, 0x9e3779b1);
+  // Combine into safe 53-bit integer (< 2^53) over a 9,000,000,000 space for uniform 10-digit codes
+  const combined = ((hi & 0x1fffff) * 4294967296) + lo;
+  return String(1000000000 + (combined % 9000000000)).padStart(
+    OMR_REGISTRATION_DIGIT_COUNT,
+    '0'
+  );
 }
 
 export function isAdminProfile(
@@ -301,6 +361,16 @@ export function reconcileCanonicalStudents({
         primary.phone && primary.phone !== '+880 1700-000000'
           ? primary.phone
           : secondary.phone || primary.phone,
+      rollNumber: isValidOmrRollNumber(primary.rollNumber)
+        ? primary.rollNumber
+        : isValidOmrRollNumber(secondary.rollNumber)
+        ? secondary.rollNumber
+        : generateCanonicalRollNumber(email, primaryUid || secondaryUid),
+      registrationNumber: isValidOmrRegistrationNumber(primary.registrationNumber)
+        ? primary.registrationNumber
+        : isValidOmrRegistrationNumber(secondary.registrationNumber)
+        ? secondary.registrationNumber
+        : generateCanonicalRegistrationNumber(email, primaryUid || secondaryUid),
       referralCode: primary.referralCode || secondary.referralCode || '',
       referredBy: primary.referredBy || secondary.referredBy,
       referredByCode: primary.referredByCode || secondary.referredByCode,
@@ -363,6 +433,12 @@ export function reconcileCanonicalStudents({
       userMap.set(uid, {
         ...u,
         email,
+        rollNumber: isValidOmrRollNumber(u.rollNumber)
+          ? u.rollNumber
+          : generateCanonicalRollNumber(email, uid),
+        registrationNumber: isValidOmrRegistrationNumber(u.registrationNumber)
+          ? u.registrationNumber
+          : generateCanonicalRegistrationNumber(email, uid),
         aliasUids: Array.isArray(u.aliasUids) && u.aliasUids.length > 0 ? u.aliasUids : [uid],
         enrolledCourseIds: [],
       });
@@ -435,6 +511,8 @@ export function reconcileCanonicalStudents({
         aliasUids: [rawStudentUid],
         role: 'student',
         accountNumber: accNum,
+        rollNumber: generateCanonicalRollNumber(studentEmail, rawStudentUid),
+        registrationNumber: generateCanonicalRegistrationNumber(studentEmail, rawStudentUid),
         name: rec.studentName || (studentEmail ? studentEmail.split('@')[0] : 'শিক্ষার্থী'),
         email: studentEmail,
         photoURL:
@@ -530,6 +608,8 @@ export function reconcileCanonicalStudents({
         aliasUids: [rawStudentUid],
         role: 'student',
         accountNumber: accNum,
+        rollNumber: generateCanonicalRollNumber(studentEmail, rawStudentUid),
+        registrationNumber: generateCanonicalRegistrationNumber(studentEmail, rawStudentUid),
         name:
           sale.studentName && sale.studentName !== 'Student'
             ? sale.studentName

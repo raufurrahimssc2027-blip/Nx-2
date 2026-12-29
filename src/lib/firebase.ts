@@ -40,6 +40,7 @@ import {
   registerFirebaseIsolationDriver,
   runWithFirebaseNetworkEnabled,
 } from './firebaseReadingIsolation';
+import { recordFirestoreRead, recordFirestoreWrite } from './firebaseQuotaTracker';
 
 // Wipe any cached client state from a previous Firebase project when switching projects
 if (typeof window !== 'undefined' && window.localStorage) {
@@ -296,7 +297,11 @@ export function formatFirestoreErrorMessage(err: unknown, fallbackBn: string): s
   const rawMessage = err instanceof Error ? err.message : String(err || '');
 
   if (code === 'permission-denied') {
-    return 'অনুমতি নেই (permission-denied): শুধুমাত্র ভেরিফাইড অ্যাডমিন Firebase-এ এই ডেটা সংরক্ষণ করতে পারবেন।';
+    const email = auth.currentUser?.email ? ` (${auth.currentUser.email})` : '';
+    const isVerified = Boolean(auth.currentUser?.emailVerified);
+    return isVerified
+      ? `অনুমতি প্রত্যাখ্যাত হয়েছে (permission-denied)${email}: আপনার অ্যাকাউন্ট ভেরিফাইড, তবে Firebase Security Rule বা ডেটা ফরম্যাট/সেশন টোকেন যাচাইয়ে অনুরোধটি আটকে গেছে। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।`
+      : `অনুমতি নেই (permission-denied)${email}: Firebase-এ এই ডেটা সংরক্ষণ করতে ভেরিফাইড অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করুন।`;
   }
   if (code === 'unauthenticated') {
     return 'সেশন মেয়াদোত্তীর্ণ বা লগইন নেই (unauthenticated): পুনরায় লগইন করে চেষ্টা করুন।';
@@ -380,6 +385,7 @@ export async function confirmFirestoreWrite(options?: {
     }
 
     await raceWithTimeout(waitForPendingWrites(db), 'pending-writes');
+    recordFirestoreWrite();
     return undefined;
   });
 }

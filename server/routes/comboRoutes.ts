@@ -21,7 +21,7 @@ import {
   mcqFsSetDoc,
   mcqFsUpdateDoc,
 } from '../mcqAi/mcqFirestoreBridge';
-import { calculateComboPricing, dedupeCourseIds } from '../../src/lib/comboPricing';
+import { calculateComboPricing, dedupeCourseIds, normalizeComboPriceInput } from '../../src/lib/comboPricing';
 import type { ComboCourse, ComboEnrollment, Course, EnrollmentRequest } from '../../src/types';
 
 export interface ComboStoreAdapter {
@@ -487,7 +487,7 @@ export function createComboRouter(deps: ComboRouterDeps = {}): Router {
         return res.status(400).json({ ok: false, error: 'Combo description cannot exceed 2000 characters.' });
       }
 
-      const rawSelling = body.sellingPrice;
+      const rawSelling = normalizeComboPriceInput(body.sellingPrice);
       if (rawSelling !== undefined && rawSelling !== null && rawSelling !== '') {
         const num = Number(rawSelling);
         if (!Number.isFinite(num) || num < 0) {
