@@ -7,8 +7,8 @@ import { EmptyState } from '../components/common/EmptyState';
 import { AnimatedView } from '../components/common/AnimatedView';
 import { StudentExamCard } from '../components/exam/StudentExamCard';
 import { ExamRunnerModal, type ExamModalMode } from '../components/exam/ExamRunnerModal';
+import { useServerClock } from '../hooks/useServerClock';
 import {
-  fetchAuthoritativeServerTimeMs,
   getCachedPublishedCourseExamsSync,
   getCachedStudentExamAttemptsSync,
   getStudentExamAttemptsForCourse,
@@ -51,7 +51,7 @@ export const CourseExamsView: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(() =>
     courseId ? !getCachedPublishedCourseExamsSync(courseId) : false
   );
-  const [serverNowMs, setServerNowMs] = useState<number>(() => Date.now());
+  const { serverNowMs, syncFromServerMs } = useServerClock(exams);
   const [activeCategory, setActiveCategory] = useState<ExamFilterCategory>('all');
   const [activeExamModal, setActiveExamModal] = useState<ExamModalMode | null>(null);
 
@@ -73,11 +73,6 @@ export const CourseExamsView: React.FC = () => {
       setIsLoading(true);
     }
 
-    // Sync trusted server time so status tabs & eligibility cannot be bypassed via device clock
-    fetchAuthoritativeServerTimeMs().then((ms) => {
-      if (!cancelled) setServerNowMs(ms);
-    });
-
     Promise.all([
       listPublishedCourseExams(courseId),
       currentUser?.uid
@@ -87,7 +82,7 @@ export const CourseExamsView: React.FC = () => {
       .then(([examRes, attemptsRes]) => {
         if (cancelled) return;
         setExams(examRes.exams);
-        setServerNowMs(examRes.serverNowMs);
+        syncFromServerMs(examRes.serverNowMs);
         setAttemptsMap(attemptsRes);
       })
       .finally(() => {
@@ -97,7 +92,7 @@ export const CourseExamsView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [courseId, currentUser?.uid]);
+  }, [courseId, currentUser?.uid, syncFromServerMs]);
 
   const sortedSubjects = useMemo(() => getSortedSubjects(selectedCourse), [selectedCourse]);
   const subjectOrderIds = useMemo(() => sortedSubjects.map((s) => s.id), [sortedSubjects]);
@@ -433,8 +428,24 @@ export const CourseExamsView: React.FC = () => {
                             serverNowMsHint: serverNowMs,
                           })
                         }
+                        onRetake={(targetExam) =>
+                          setActiveExamModal({
+                            kind: 'entry',
+                            exam: targetExam,
+                            existingOfficialAttempt: attemptsMap[targetExam.id]?.official || null,
+                            latestPracticeAttempt: attemptsMap[targetExam.id]?.latestPractice || null,
+                            serverNowMsHint: serverNowMs,
+                          })
+                        }
                         onViewResult={(targetExam, attempt) =>
                           setActiveExamModal({ kind: 'result', exam: targetExam, attempt })
+                        }
+                        onViewUnavailableResult={(targetExam, reason, attempt) =>
+                          setActiveExamModal(
+                            reason === 'locked_no_answers'
+                              ? { kind: 'omr_locked_no_answers', exam: targetExam, attempt }
+                              : { kind: 'no_result', exam: targetExam }
+                          )
                         }
                         onViewLeaderboard={(targetExam) =>
                           setActiveExamModal({ kind: 'leaderboard', exam: targetExam })

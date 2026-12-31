@@ -1133,6 +1133,11 @@ export interface QuizQuestion {
   lectureId?: string; // Optional legacy / lecture-level link
   question: string;
   options: string[];
+  /** Optional image attached to the question stem */
+  imageUrl?: string;
+  questionImageUrl?: string;
+  /** Optional images aligned to each option index */
+  optionImages?: Array<string | null>;
   correctAnswer: number | null; // 0-based index (0..3) or null when source lacks answer key
   answerMissing?: boolean; // True when correctAnswer is null and awaits admin completion
   explanation: string; // Solution and explanation for the question (may be empty "")
@@ -1749,6 +1754,8 @@ export interface StudentExamSummary {
     id: string;
     question: string;
     options: string[];
+    imageUrl?: string;
+    optionImages?: Array<string | null>;
   }>;
   /** Populated only by server when exam has ended (never leaked early) */
   questionSets?: OmrExam['questionSets'];
@@ -1787,6 +1794,16 @@ export interface ExamAttemptRecord {
   submittedAt?: string | null;
   deadlineAt?: string | null;
   updatedAt: string;
+  /** Optional idempotency token preventing duplicate practice docs on retries */
+  clientSubmissionId?: string;
+  /** OMR one-time-entry lock metadata (enforced server-side & in Firestore rules) */
+  omrEnteredAt?: string;
+  omrExitedAt?: string | null;
+  omrLocked?: boolean;
+  omrHasSavedAnswers?: boolean;
+  omrExitReason?: 'submitted' | 'exit_with_answers' | 'exit_no_answers' | 'reentry_blocked';
+  /** Raw marks obtained before negative marking deduction */
+  rawObtainedMarks?: number;
   questionResults?: Array<{
     questionId: string;
     position: number;

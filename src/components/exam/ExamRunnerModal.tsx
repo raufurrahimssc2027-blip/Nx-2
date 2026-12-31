@@ -2,11 +2,24 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import { useApp } from '../../context/AppContext';
+import { App as CapacitorApp } from '@capacitor/app';
 import { pushBackHandler } from '../../lib/backHandler';
 import { NexoraLogo } from '../branding/NexoraLogo';
 import { ExamThumbnailBanner } from './StudentExamCard';
+import { OnlineExamStartScreen } from './OnlineExamStartScreen';
+import { OnlineExamPaper } from './OnlineExamPaper';
+import { MathFormattedText } from '../ai/MathFormattedText';
 import { resolveSubjectColorIdentity } from '../../lib/subjectColorIdentity';
-import { getExamSchedulePhase, isLeaderboardUnlocked, toAttemptModeCode } from '../../lib/examLogic';
+import {
+  computeAuthoritativeRemainingSeconds,
+  computeRawObtainedMarks,
+  getExamSchedulePhase,
+  isLeaderboardUnlocked,
+  OMR_NO_ANSWER_REENTRY_MESSAGE_BN,
+  OMR_WAITING_MESSAGE_BN,
+  shouldShowWaitingScreen,
+  toAttemptModeCode,
+} from '../../lib/examLogic';
 import { normalizeSafeOmrPdfUrl } from '../../lib/omrExamService';
 import {
   NEXORA_ORIGINAL_OMR_CALIBRATION,
@@ -23,11 +36,15 @@ import {
   generateCanonicalRollNumber,
 } from '../../lib/studentIdentity';
 import {
+  evaluateLockedOmrAttempt,
+  fetchAuthoritativeServerTimeMs,
   fetchExamLeaderboard,
   fetchExamQuestionsForStudent,
   getActiveLocalExamAttemptSync,
   persistActiveExamDraft,
-  prepareInstantExamSessionSync,
+  readLocalExamDraftRecovered,
+  revalidateActiveAttemptStatus,
+  saveAndLockOmrOnExit,
   startOrResumeExamAttempt,
   submitStudentExamAttempt,
   type StudentExamQuestion,
@@ -43,6 +60,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Calendar,
   Camera,
   Check,
@@ -89,12 +107,26 @@ export type ExamModalMode =
       serverNowMsHint?: number;
     }
   | {
+      kind: 'online_start';
+      exam: StudentExamSummary;
+      existingOfficialAttempt?: ExamAttemptRecord | null;
+      latestPracticeAttempt?: ExamAttemptRecord | null;
+      serverNowMsHint?: number;
+    }
+  | {
       kind: 'take';
       exam: StudentExamSummary;
       mode: ExamSubmissionMode;
       existingOfficialAttempt?: ExamAttemptRecord | null;
       serverNowMsHint?: number;
+      /** Pre-validated attempt from OnlineExamStartScreen so we never start twice */
+      startedAttempt?: ExamAttemptRecord | null;
+      startedQuestions?: StudentExamQuestion[];
+      startedAnswers?: Record<string, number | string | null>;
+      startedExpired?: boolean;
     }
+  | { kind: 'omr_locked_no_answers'; exam: StudentExamSummary; attempt?: ExamAttemptRecord | null }
+  | { kind: 'no_result'; exam: StudentExamSummary }
   | { kind: 'result'; exam: StudentExamSummary; attempt: ExamAttemptRecord }
   | { kind: 'leaderboard'; exam: StudentExamSummary };
 
@@ -166,6 +198,16 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number | string | null>>({});
   const [timeLeftSecs, setTimeLeftSecs] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isAutoSubmitting, setIsAutoSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [timeExpired, setTimeExpired] = useState(false);
+  const [isStartingOnline, setIsStartingOnline] = useState(false);
+  const [startOnlineError, setStartOnlineError] = useState<string | null>(null);
+  const [isStartingOmr, setIsStartingOmr] = useState(false);
+  const [startOmrError, setStartOmrError] = useState<string | null>(null);
+  const [isSavingOmrExit, setIsSavingOmrExit] = useState(false);
+  const [isEvaluatingLockedOmr, setIsEvaluatingLockedOmr] = useState(false);
+  const [lockedEvalError, setLockedEvalError] = useState<string | null>(null);
   const [isSubmitConfirmOpen, setIsSubmitConfirmOpen] = useState(false);
   const [isExitConfirmOpen, setIsExitConfirmOpen] = useState(false);
   const [resultViewAttempt, setResultViewAttempt] = useState<ExamAttemptRecord | null>(null);
@@ -195,10 +237,27 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  // Guards against duplicate submission & timer drift on backgrounding
+  // Guards against duplicate submission, stale closure answers & timer drift on backgrounding
   const autoSubmitDoneRef = useRef(false);
   const submitInFlightRef = useRef(false);
+  const evalLockedInFlightRef = useRef(false);
   const clockOffsetMsRef = useRef(0);
+  const submissionIdempotencyKeyRef = useRef<string>('');
+  const latestSelectedAnswersRef = useRef<Record<string, number | string | null>>({});
+  const latestAttemptRef = useRef<ExamAttemptRecord | null>(null);
+  const latestQuestionsRef = useRef<StudentExamQuestion[]>([]);
+
+  useEffect(() => {
+    latestSelectedAnswersRef.current = selectedAnswers;
+  }, [selectedAnswers]);
+
+  useEffect(() => {
+    latestAttemptRef.current = attempt;
+  }, [attempt]);
+
+  useEffect(() => {
+    latestQuestionsRef.current = questions;
+  }, [questions]);
 
   // Clean up object URLs on unmount or replacement
   useEffect(() => {
@@ -234,11 +293,12 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
         return true;
       }
       if (
-        (active.kind === 'leaderboard' || active.kind === 'result') &&
+        (active.kind === 'leaderboard' || active.kind === 'result' || active.kind === 'online_start') &&
         state?.kind === 'entry'
       ) {
         setInternalMode(state);
         setResultViewAttempt(null);
+        setStartOnlineError(null);
         return true;
       }
       onClose();
@@ -257,12 +317,27 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
     setResultViewAttempt(null);
     setIsSubmitConfirmOpen(false);
     setIsExitConfirmOpen(false);
+    setSubmissionError(null);
+    setIsAutoSubmitting(false);
+    setTimeExpired(false);
+    setStartOnlineError(null);
+    setStartOmrError(null);
+    setLockedEvalError(null);
     autoSubmitDoneRef.current = false;
     submitInFlightRef.current = false;
+    evalLockedInFlightRef.current = false;
 
     let cancelled = false;
 
-    if (active.kind === 'entry') {
+    if (
+      active.kind === 'entry' ||
+      active.kind === 'online_start' ||
+      active.kind === 'omr_locked_no_answers' ||
+      active.kind === 'no_result'
+    ) {
+      if (active.kind === 'entry' && typeof active.serverNowMsHint === 'number' && Number.isFinite(active.serverNowMsHint)) {
+        clockOffsetMsRef.current = active.serverNowMsHint - Date.now();
+      }
       setIsLoading(false);
       setHasHydrated(true);
       setAttempt(null);
@@ -319,23 +394,19 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
         : Date.now();
     clockOffsetMsRef.current = serverHint - Date.now();
 
-    // Try 0ms synchronous bootstrap first
-    const instant = prepareInstantExamSessionSync({
-      exam: active.exam,
-      mode: active.mode,
-      studentName: currentUser?.name || currentUser?.displayName || 'Student',
-      studentAccountNumber: currentUser?.accountNumber,
-      studentRegistrationNumber: currentUser?.registrationNumber,
-      studentAvatarUrl: currentUser?.avatarUrl || currentUser?.photoURL,
-      existingOfficialAttempt: active.existingOfficialAttempt,
-      serverNowMsHint: serverHint,
-    });
-
-    if (instant) {
-      setAttempt(instant.attempt);
-      setQuestions(instant.questions);
-      setSelectedAnswers(instant.selectedAnswers);
-      setTimeLeftSecs(instant.timeLeftSecs);
+    // Pre-validated authoritative session started via OnlineExamStartScreen or OMR one-time-entry /start
+    if (active.startedAttempt && Array.isArray(active.startedQuestions)) {
+      const started = active.startedAttempt;
+      submissionIdempotencyKeyRef.current = `sub_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const remaining = active.startedExpired
+        ? 0
+        : computeAuthoritativeRemainingSeconds(started.deadlineAt, serverHint);
+      setAttempt(started);
+      setQuestions(active.startedQuestions);
+      setSelectedAnswers(active.startedAnswers || {});
+      latestSelectedAnswersRef.current = active.startedAnswers || {};
+      setTimeLeftSecs(remaining);
+      setTimeExpired(Boolean(active.startedExpired || remaining <= 0));
       setIsLoading(false);
       setHasHydrated(true);
       return () => {
@@ -365,6 +436,25 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
         if (cancelled) return;
 
         clockOffsetMsRef.current = startRes.serverNowMs - Date.now();
+        submissionIdempotencyKeyRef.current = `sub_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+        // Enforce strict OMR one-time-entry outcomes on deep links too
+        if (active.mode === 'omr_digital') {
+          if (startRes.omrEntryState === 'locked_no_answers') {
+            onAttemptUpdated(startRes.attempt);
+            setInternalMode({
+              kind: 'omr_locked_no_answers',
+              exam: active.exam,
+              attempt: startRes.attempt,
+            });
+            return;
+          }
+          if (startRes.omrEntryState === 'locked_with_saved' || startRes.omrEntryState === 'submitted') {
+            onAttemptUpdated(startRes.attempt);
+            setResultViewAttempt(startRes.attempt);
+            return;
+          }
+        }
 
         const qRes = await fetchExamQuestionsForStudent({
           exam: active.exam,
@@ -372,31 +462,33 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
         });
         if (cancelled) return;
 
-        let initialAnswers: Record<string, number | string | null> = {
-          ...(startRes.attempt.selectedAnswers || {}),
-        };
-        try {
-          const localKey = `nexora_exam_draft_${startRes.attempt.studentUid}_${startRes.attempt.id}`;
-          const raw = window.localStorage.getItem(localKey);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed?.selectedAnswers && typeof parsed.selectedAnswers === 'object') {
-              initialAnswers = { ...initialAnswers, ...parsed.selectedAnswers };
-            }
-          }
-        } catch {
-          // ignore
-        }
+        const recoveredDraft =
+          active.mode === 'omr_digital'
+            ? {}
+            : await readLocalExamDraftRecovered(
+                startRes.attempt.studentUid,
+                startRes.attempt.id
+              );
+        if (cancelled) return;
 
-        const deadlineMs = startRes.attempt.deadlineAt
-          ? new Date(startRes.attempt.deadlineAt).getTime()
-          : startRes.serverNowMs + active.exam.durationMinutes * 60 * 1000;
-        const remaining = Math.max(0, Math.round((deadlineMs - startRes.serverNowMs) / 1000));
+        const initialAnswers: Record<string, number | string | null> = {
+          ...(startRes.attempt.selectedAnswers || {}),
+          ...recoveredDraft,
+        };
+
+        const remaining = startRes.expired
+          ? 0
+          : computeAuthoritativeRemainingSeconds(
+              startRes.attempt.deadlineAt,
+              startRes.serverNowMs
+            );
 
         setAttempt(startRes.attempt);
         setQuestions(qRes.questions);
         setSelectedAnswers(initialAnswers);
+        latestSelectedAnswersRef.current = initialAnswers;
         setTimeLeftSecs(remaining);
+        setTimeExpired(Boolean(startRes.expired || remaining <= 0));
       } catch (err: any) {
         if (!cancelled) setLoadError(err?.message || 'Unable to start exam.');
       } finally {
@@ -412,34 +504,102 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
     };
   }, [active]);
 
-  // Countdown timer driven by real deadline timestamp delta (resilient to tab switching / backgrounding)
+  // Countdown timer driven by authoritative deadline timestamp delta
+  // Resilient to tab switching, page refresh, device clock changes & Android backgrounding
   useEffect(() => {
     if (!active || active.kind !== 'take' || !attempt || resultViewAttempt || isLoading) return;
 
-    const deadlineMs = attempt.deadlineAt
-      ? new Date(attempt.deadlineAt).getTime()
-      : Date.now() + clockOffsetMsRef.current + active.exam.durationMinutes * 60 * 1000;
-
     const tick = () => {
       const approxServerNow = Date.now() + clockOffsetMsRef.current;
-      const remaining = Math.max(0, Math.ceil((deadlineMs - approxServerNow) / 1000));
+      const remaining = computeAuthoritativeRemainingSeconds(attempt.deadlineAt, approxServerNow);
       setTimeLeftSecs(remaining);
-      if (remaining <= 0 && !autoSubmitDoneRef.current && !submitInFlightRef.current) {
-        autoSubmitDoneRef.current = true;
-        void handleSubmit();
+      if (remaining <= 0) {
+        setTimeExpired(true);
+        if (!autoSubmitDoneRef.current && !submitInFlightRef.current) {
+          autoSubmitDoneRef.current = true;
+          void handleSubmit(true);
+        }
+      }
+    };
+
+    const flushAndRevalidate = () => {
+      const currentAttempt = latestAttemptRef.current;
+      if (currentAttempt && !resultViewAttempt) {
+        persistActiveExamDraft(currentAttempt, latestSelectedAnswersRef.current);
+      }
+      if (currentAttempt && currentAttempt.mode === 'online' && !resultViewAttempt) {
+        void revalidateActiveAttemptStatus({ exam: active.exam, attempt: currentAttempt }).then((rev) => {
+          clockOffsetMsRef.current = rev.serverNowMs - Date.now();
+          if (rev.status === 'submitted' && rev.officialAttempt) {
+            setResultViewAttempt(rev.officialAttempt);
+            onAttemptUpdated(rev.officialAttempt);
+            return;
+          }
+          if (rev.status === 'expired') {
+            setTimeLeftSecs(0);
+            setTimeExpired(true);
+            if (!autoSubmitDoneRef.current && !submitInFlightRef.current) {
+              autoSubmitDoneRef.current = true;
+              void handleSubmit(true);
+            }
+            return;
+          }
+          setTimeLeftSecs(rev.remainingSecs);
+        });
+      } else {
+        tick();
       }
     };
 
     tick();
     const timer = window.setInterval(tick, 1000);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') tick();
+      if (document.visibilityState === 'hidden') {
+        const currentAttempt = latestAttemptRef.current;
+        if (currentAttempt) persistActiveExamDraft(currentAttempt, latestSelectedAnswersRef.current);
+      } else if (document.visibilityState === 'visible') {
+        flushAndRevalidate();
+      }
     };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const currentAttempt = latestAttemptRef.current;
+      if (currentAttempt) persistActiveExamDraft(currentAttempt, latestSelectedAnswersRef.current);
+      if (currentAttempt?.mode === 'online' && !resultViewAttempt) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    let capHandle: { remove: () => Promise<void> } | null = null;
+    try {
+      void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (!isActive) {
+          const currentAttempt = latestAttemptRef.current;
+          if (currentAttempt) persistActiveExamDraft(currentAttempt, latestSelectedAnswersRef.current);
+        } else {
+          flushAndRevalidate();
+        }
+      })
+        .then((h) => {
+          capHandle = h;
+        })
+        .catch(() => {
+          // Non-Capacitor web environments ignore safely
+        });
+    } catch {
+      // ignore outside native runtime
+    }
 
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      if (capHandle) {
+        void capHandle.remove().catch(() => {});
+      }
     };
   }, [active, attempt, resultViewAttempt, isLoading]);
 
@@ -480,6 +640,86 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
     language,
   ]);
 
+  // Sync server clock while on Waiting Screen / Result View & auto-evaluate locked OMR at end time
+  useEffect(() => {
+    if (!resultViewAttempt) return;
+    let activeFlag = true;
+    const syncTime = () => {
+      void fetchAuthoritativeServerTimeMs().then((srv) => {
+        if (!activeFlag) return;
+        clockOffsetMsRef.current = srv - Date.now();
+        setNowMsLive(Date.now());
+      });
+    };
+    syncTime();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncTime();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    let capHandle: { remove: () => Promise<void> } | null = null;
+    try {
+      void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) syncTime();
+      })
+        .then((h) => {
+          capHandle = h;
+        })
+        .catch(() => {});
+    } catch {
+      // ignore outside native runtime
+    }
+    return () => {
+      activeFlag = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (capHandle) void capHandle.remove().catch(() => {});
+    };
+  }, [resultViewAttempt?.id]);
+
+  // Auto-trigger evaluation once server clock reaches Exam End Time for a saved-exit locked OMR attempt
+  useEffect(() => {
+    if (!active || !resultViewAttempt) return;
+    const targetEndMs = active.exam?.endDateTime ? new Date(active.exam.endDateTime).getTime() : 0;
+    const serverNow = nowMsLive + clockOffsetMsRef.current;
+    const shouldEval =
+      resultViewAttempt.status === 'in_progress' &&
+      Boolean(resultViewAttempt.omrLocked && resultViewAttempt.omrHasSavedAnswers) &&
+      Number.isFinite(targetEndMs) &&
+      serverNow >= targetEndMs;
+    if (!shouldEval || evalLockedInFlightRef.current || isEvaluatingLockedOmr) return;
+
+    evalLockedInFlightRef.current = true;
+    setIsEvaluatingLockedOmr(true);
+    setLockedEvalError(null);
+    void evaluateLockedOmrAttempt({ exam: active.exam, attempt: resultViewAttempt })
+      .then((res) => {
+        clockOffsetMsRef.current = res.serverNowMs - Date.now();
+        setResultViewAttempt(res.attempt);
+        onAttemptUpdated(res.attempt);
+      })
+      .catch((err: any) => {
+        evalLockedInFlightRef.current = false;
+        const msg = String(err?.message || '');
+        if (msg === 'exam_not_ended') {
+          void fetchAuthoritativeServerTimeMs().then((srv) => {
+            clockOffsetMsRef.current = srv - Date.now();
+            setNowMsLive(Date.now());
+          });
+          return;
+        }
+        setLockedEvalError(
+          language === 'bn'
+            ? 'ফলাফল লোড করা যায়নি। পুনরায় চেষ্টা করুন।'
+            : 'Could not load final result. Please retry.'
+        );
+      })
+      .finally(() => {
+        setIsEvaluatingLockedOmr(false);
+      });
+  }, [active, resultViewAttempt, nowMsLive, isEvaluatingLockedOmr, language, onAttemptUpdated]);
+
   if (!active) return null;
 
   const exam = active.exam;
@@ -488,13 +728,32 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
   const totalCount = questions.length || exam.totalQuestions || 0;
   const unansweredCount = Math.max(0, totalCount - answeredCount);
   const isLowTime = timeLeftSecs > 0 && timeLeftSecs <= 60;
+  const isWarningTime = timeLeftSecs > 60 && timeLeftSecs <= 300;
+  const isOnlineLocked =
+    !isOmrMode && (isSubmitting || isAutoSubmitting || timeExpired || timeLeftSecs <= 0);
   const subjectCodeDisplay = (exam.subjectCode || '').trim();
+  const progressPercent = totalCount > 0 ? Math.min(100, Math.round((answeredCount / totalCount) * 100)) : 0;
 
   const handleSelectOption = (key: string, value: number | string) => {
+    if (!isOmrMode && isOnlineLocked) return;
     setSelectedAnswers((prev) => {
       const next = { ...prev, [key]: value };
+      latestSelectedAnswersRef.current = next;
       if (attempt) {
-        // Strictly local React state + synchronous localStorage — ZERO Firestore writes per tap
+        // Strictly local React state + synchronous localStorage + IndexedDB mirror — ZERO Firestore writes per tap
+        persistActiveExamDraft(attempt, next);
+      }
+      return next;
+    });
+  };
+
+  const handleClearOnlineOption = (questionId: string) => {
+    if (isOnlineLocked) return;
+    setSelectedAnswers((prev) => {
+      const next = { ...prev };
+      delete next[questionId];
+      latestSelectedAnswersRef.current = next;
+      if (attempt) {
         persistActiveExamDraft(attempt, next);
       }
       return next;
@@ -597,21 +856,29 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
     }
   };
 
-  const handleSubmit = async () => {
-    if (!attempt || submitInFlightRef.current || isSubmitting || resultViewAttempt) return;
+  const handleSubmit = async (isAuto = false) => {
+    const activeAttempt = latestAttemptRef.current || attempt;
+    const activeQuestions = latestQuestionsRef.current.length > 0 ? latestQuestionsRef.current : questions;
+    const activeAnswers = latestSelectedAnswersRef.current || selectedAnswers;
+
+    if (!activeAttempt || submitInFlightRef.current || isSubmitting || resultViewAttempt) return;
     submitInFlightRef.current = true;
     setIsSubmitConfirmOpen(false);
+    setSubmissionError(null);
     setIsSubmitting(true);
+    if (isAuto) setIsAutoSubmitting(true);
+
     try {
       const finalized = await submitStudentExamAttempt({
         exam,
-        attempt,
-        questions,
-        selectedAnswers,
+        attempt: activeAttempt,
+        questions: activeQuestions,
+        selectedAnswers: activeAnswers,
         studentName: currentUser?.name || currentUser?.displayName || 'Student',
         studentAccountNumber: studentIdDisplay || currentUser?.accountNumber,
         studentRegistrationNumber: studentRegDisplay || currentUser?.registrationNumber,
         studentAvatarUrl: currentUser?.avatarUrl || currentUser?.photoURL,
+        idempotencyKey: submissionIdempotencyKeyRef.current || undefined,
       });
       setResultViewAttempt(finalized);
       onAttemptUpdated(finalized);
@@ -631,14 +898,15 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
       );
     } catch (err: any) {
       submitInFlightRef.current = false;
-      showToast(
+      const errMsg =
         language === 'bn'
-          ? `${err?.message || 'নেটওয়ার্ক সমস্যার কারণে জমা দেওয়া যায়নি।'} আপনার যাচাই করা উত্তরগুলো সংরক্ষিত আছে — আবার চেষ্টা করুন।`
-          : `${err?.message || 'Failed to submit exam.'} Your reviewed answers are preserved — please retry.`,
-        'error'
-      );
+          ? `${err?.message || 'নেটওয়ার্ক সমস্যার কারণে জমা দেওয়া যায়নি।'} আপনার উত্তরগুলো সুরক্ষিতভাবে সংরক্ষিত আছে — আবার চেষ্টা করুন।`
+          : `${err?.message || 'Failed to submit exam.'} Your answers are safely preserved — please retry.`;
+      setSubmissionError(errMsg);
+      showToast(errMsg, 'error');
     } finally {
       setIsSubmitting(false);
+      setIsAutoSubmitting(false);
     }
   };
 
@@ -647,31 +915,208 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
       setIsExitConfirmOpen(true);
       return;
     }
-    if ((active.kind === 'leaderboard' || active.kind === 'result') && state?.kind === 'entry') {
+    if (
+      (active.kind === 'leaderboard' ||
+        active.kind === 'result' ||
+        active.kind === 'online_start' ||
+        active.kind === 'omr_locked_no_answers') &&
+      state?.kind === 'entry'
+    ) {
       setInternalMode(state);
       setResultViewAttempt(null);
+      setStartOnlineError(null);
+      setStartOmrError(null);
       return;
     }
     onClose();
   };
 
+  const handleConfirmExitActiveExam = async () => {
+    const activeAttempt = latestAttemptRef.current || attempt;
+    if (activeAttempt && (activeAttempt.attemptMode || toAttemptModeCode(activeAttempt.mode)) === 'OMR' && !resultViewAttempt) {
+      if (isSavingOmrExit) return;
+      setIsSavingOmrExit(true);
+      try {
+        const res = await saveAndLockOmrOnExit({
+          exam,
+          attempt: activeAttempt,
+          selectedAnswers: latestSelectedAnswersRef.current || selectedAnswers,
+        });
+        clockOffsetMsRef.current = res.serverNowMs - Date.now();
+        onAttemptUpdated(res.attempt);
+        setIsExitConfirmOpen(false);
+        if (res.omrEntryState === 'locked_no_answers') {
+          setInternalMode({ kind: 'omr_locked_no_answers', exam, attempt: res.attempt });
+        } else {
+          setResultViewAttempt(res.attempt);
+        }
+        return;
+      } catch (err: any) {
+        const msg =
+          err?.message ||
+          (language === 'bn'
+            ? 'উত্তর সংরক্ষণ ও লক করা যায়নি। পুনরায় চেষ্টা করুন।'
+            : 'Could not save and lock your OMR answers. Please retry.');
+        showToast(msg, 'error');
+        return;
+      } finally {
+        setIsSavingOmrExit(false);
+      }
+    }
+    setIsExitConfirmOpen(false);
+    onClose();
+  };
+
+  const handleStartOmrFlow = async (
+    existingOfficial: ExamAttemptRecord | null,
+    serverHint?: number
+  ) => {
+    if (isStartingOmr) return;
+    setIsStartingOmr(true);
+    setStartOmrError(null);
+
+    try {
+      const startRes = await startOrResumeExamAttempt({
+        exam,
+        mode: 'omr_digital',
+        studentName: currentUser?.name || currentUser?.displayName || 'Student',
+        studentAccountNumber: studentIdDisplay || currentUser?.accountNumber,
+        studentRegistrationNumber: studentRegDisplay || currentUser?.registrationNumber,
+        studentAvatarUrl: currentUser?.avatarUrl || currentUser?.photoURL,
+        existingOfficialAttempt: existingOfficial,
+        serverNowMsHint: serverHint,
+      });
+
+      clockOffsetMsRef.current = startRes.serverNowMs - Date.now();
+
+      if (startRes.omrEntryState === 'locked_no_answers') {
+        onAttemptUpdated(startRes.attempt);
+        setInternalMode({
+          kind: 'omr_locked_no_answers',
+          exam,
+          attempt: startRes.attempt,
+        });
+        return;
+      }
+
+      if (startRes.omrEntryState === 'locked_with_saved' || startRes.omrEntryState === 'submitted') {
+        onAttemptUpdated(startRes.attempt);
+        setResultViewAttempt(startRes.attempt);
+        return;
+      }
+
+      const qRes = await fetchExamQuestionsForStudent({
+        exam,
+        setCode: startRes.attempt.setCode,
+      });
+
+      setInternalMode({
+        kind: 'take',
+        exam,
+        mode: 'omr_digital',
+        existingOfficialAttempt: existingOfficial,
+        serverNowMsHint: startRes.serverNowMs,
+        startedAttempt: startRes.attempt,
+        startedQuestions: qRes.questions,
+        startedAnswers: {},
+        startedExpired: Boolean(startRes.expired),
+      });
+    } catch (err: any) {
+      const msg =
+        err?.message ||
+        (language === 'bn'
+          ? 'OMR পরীক্ষা শুরু করা যায়নি। পুনরায় চেষ্টা করুন।'
+          : 'Unable to start OMR exam. Please try again.');
+      setStartOmrError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsStartingOmr(false);
+    }
+  };
+
   const handleLaunchMode = (mode: ExamSubmissionMode) => {
     const existingOfficial =
-      active.kind === 'entry'
-        ? active.existingOfficialAttempt || null
-        : active.kind === 'take'
+      active.kind === 'entry' || active.kind === 'online_start' || active.kind === 'take'
         ? active.existingOfficialAttempt || null
         : null;
+    const latestPractice =
+      active.kind === 'entry' || active.kind === 'online_start'
+        ? active.latestPracticeAttempt || null
+        : null;
     const serverHint =
-      active.kind === 'entry' || active.kind === 'take' ? active.serverNowMsHint : undefined;
+      active.kind === 'entry' || active.kind === 'online_start' || active.kind === 'take'
+        ? active.serverNowMsHint
+        : undefined;
 
-    setInternalMode({
-      kind: 'take',
-      exam,
-      mode,
-      existingOfficialAttempt: existingOfficial,
-      serverNowMsHint: serverHint,
-    });
+    if (mode === 'online') {
+      // Dedicated Online Exam Start / Instruction Screen — NO attempt created yet!
+      setStartOnlineError(null);
+      setInternalMode({
+        kind: 'online_start',
+        exam,
+        existingOfficialAttempt: existingOfficial,
+        latestPracticeAttempt: latestPractice,
+        serverNowMsHint: serverHint,
+      });
+      return;
+    }
+
+    // Strict OMR one-time-entry: always validate & create/lock attempt on backend FIRST
+    void handleStartOmrFlow(existingOfficial, serverHint);
+  };
+
+  const handleConfirmStartOnlineExam = async () => {
+    if (isStartingOnline || active.kind !== 'online_start') return;
+    setIsStartingOnline(true);
+    setStartOnlineError(null);
+
+    try {
+      const startRes = await startOrResumeExamAttempt({
+        exam: active.exam,
+        mode: 'online',
+        studentName: currentUser?.name || currentUser?.displayName || 'Student',
+        studentAccountNumber: studentIdDisplay || currentUser?.accountNumber,
+        studentRegistrationNumber: studentRegDisplay || currentUser?.registrationNumber,
+        studentAvatarUrl: currentUser?.avatarUrl || currentUser?.photoURL,
+        existingOfficialAttempt: active.existingOfficialAttempt,
+        serverNowMsHint: active.serverNowMsHint,
+      });
+
+      const qRes = await fetchExamQuestionsForStudent({
+        exam: active.exam,
+        setCode: startRes.attempt.setCode,
+      });
+
+      const recoveredDraft = await readLocalExamDraftRecovered(
+        startRes.attempt.studentUid,
+        startRes.attempt.id
+      );
+      const mergedAnswers: Record<string, number | string | null> = {
+        ...(startRes.attempt.selectedAnswers || {}),
+        ...recoveredDraft,
+      };
+
+      setInternalMode({
+        kind: 'take',
+        exam: active.exam,
+        mode: 'online',
+        existingOfficialAttempt: active.existingOfficialAttempt || null,
+        serverNowMsHint: startRes.serverNowMs,
+        startedAttempt: startRes.attempt,
+        startedQuestions: qRes.questions,
+        startedAnswers: mergedAnswers,
+        startedExpired: Boolean(startRes.expired),
+      });
+    } catch (err: any) {
+      setStartOnlineError(
+        err?.message ||
+          (language === 'bn'
+            ? 'পরীক্ষা শুরু করা যায়নি। পুনরায় চেষ্টা করুন।'
+            : 'Unable to start exam. Please try again.')
+      );
+    } finally {
+      setIsStartingOnline(false);
+    }
   };
 
   const safeOmrPdfUrl = normalizeSafeOmrPdfUrl(exam.omrPdfUrl);
@@ -699,17 +1144,24 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
     });
   };
 
-  // Entry view derived state
+  // Entry / Online Start view derived state
   const entryServerNow =
-    active.kind === 'entry' && typeof active.serverNowMsHint === 'number'
+    (active.kind === 'entry' || active.kind === 'online_start') &&
+    typeof active.serverNowMsHint === 'number'
       ? active.serverNowMsHint
       : Date.now();
   const entryPhase = getExamSchedulePhase(exam, entryServerNow);
   const entryLeaderboardReady = isLeaderboardUnlocked(exam, entryServerNow);
-  const entryOfficial = active.kind === 'entry' ? active.existingOfficialAttempt : null;
-  const entryPractice = active.kind === 'entry' ? active.latestPracticeAttempt : null;
+  const entryOfficial =
+    active.kind === 'entry' || active.kind === 'online_start'
+      ? active.existingOfficialAttempt
+      : null;
+  const entryPractice =
+    active.kind === 'entry' || active.kind === 'online_start'
+      ? active.latestPracticeAttempt
+      : null;
   const entryLocalDraft =
-    active.kind === 'entry' && currentUser?.uid
+    (active.kind === 'entry' || active.kind === 'online_start') && currentUser?.uid
       ? getActiveLocalExamAttemptSync(currentUser.uid, exam.id)
       : null;
   const hasOfficialSubmitted = entryOfficial?.status === 'submitted';
@@ -721,11 +1173,61 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
     : 'ONLINE';
 
   const endLimitMs = exam?.endDateTime ? new Date(exam.endDateTime).getTime() : 0;
-  const isOfficialScheduleActive =
-    resultViewAttempt?.attemptType === 'official' &&
+  const approxServerNowMs = nowMsLive + clockOffsetMsRef.current;
+  const isOfficialScheduleActive = shouldShowWaitingScreen({
+    attempt: resultViewAttempt,
+    exam,
+    serverNowMs: approxServerNowMs,
+  });
+  const scheduleRemainingMs = Math.max(0, endLimitMs - approxServerNowMs);
+  const needsLockedAutoEval =
+    Boolean(resultViewAttempt) &&
+    resultViewAttempt?.status === 'in_progress' &&
+    Boolean(resultViewAttempt?.omrLocked && resultViewAttempt?.omrHasSavedAnswers) &&
     Number.isFinite(endLimitMs) &&
-    endLimitMs > nowMsLive;
-  const scheduleRemainingMs = Math.max(0, endLimitMs - nowMsLive);
+    approxServerNowMs >= endLimitMs;
+
+  const triggerLockedOmrEvaluation = async (targetAttempt: ExamAttemptRecord) => {
+    if (evalLockedInFlightRef.current) return;
+    evalLockedInFlightRef.current = true;
+    setIsEvaluatingLockedOmr(true);
+    setLockedEvalError(null);
+    try {
+      const res = await evaluateLockedOmrAttempt({ exam, attempt: targetAttempt });
+      clockOffsetMsRef.current = res.serverNowMs - Date.now();
+      setResultViewAttempt(res.attempt);
+      onAttemptUpdated(res.attempt);
+    } catch (err: any) {
+      evalLockedInFlightRef.current = false;
+      const msg = String(err?.message || '');
+      if (msg === 'exam_not_ended') {
+        void fetchAuthoritativeServerTimeMs().then((srv) => {
+          clockOffsetMsRef.current = srv - Date.now();
+          setNowMsLive(Date.now());
+        });
+        return;
+      }
+      setLockedEvalError(
+        language === 'bn'
+          ? 'ফলাফল লোড করা যায়নি। পুনরায় চেষ্টা করুন।'
+          : 'Could not load final result. Please retry.'
+      );
+    } finally {
+      setIsEvaluatingLockedOmr(false);
+    }
+  };
+
+  const rawScoreDisplay = resultViewAttempt
+    ? typeof resultViewAttempt.rawObtainedMarks === 'number'
+      ? resultViewAttempt.rawObtainedMarks
+      : computeRawObtainedMarks(resultViewAttempt.correctCount, exam.marksPerQuestion)
+    : 0;
+  const isLeaderboardJoined = Boolean(
+    resultViewAttempt &&
+      resultViewAttempt.attemptType === 'official' &&
+      !resultViewAttempt.isLateSubmission &&
+      (resultViewAttempt.leaderboardEligible ?? true)
+  );
 
   const modalContent = (
     <div
@@ -734,8 +1236,97 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
       role="region"
       aria-label={exam.examName}
     >
-      {/* ===================== RESULT VIEW ===================== */}
-      {resultViewAttempt ? (
+      {/* ===================== OMR LOCKED (EXITED WITH NO SAVED ANSWERS) ===================== */}
+      {active.kind === 'omr_locked_no_answers' ? (
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain safe-top safe-bottom">
+          <div className="max-w-lg mx-auto px-4 pt-8 pb-16 space-y-5">
+            <div className="p-6 sm:p-8 rounded-3xl glass-panel border border-violet-400/30 shadow-xl text-center space-y-5 card-ambient-glow">
+              <div className="w-16 h-16 mx-auto rounded-3xl bg-violet-500/15 border border-violet-400/35 flex items-center justify-center text-violet-400">
+                <Lock className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-lg sm:text-xl font-extrabold text-[var(--text-heading)]">
+                  {exam.examName}
+                </h3>
+                <p
+                  id="omr-locked-no-answers-msg"
+                  className="text-sm sm:text-base font-bold text-[var(--text-heading)] leading-relaxed"
+                >
+                  {OMR_NO_ANSWER_REENTRY_MESSAGE_BN}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {language === 'bn'
+                    ? 'OMR পরীক্ষায় শুধুমাত্র একবারই প্রবেশ করা যায়। আগের প্রবেশে কোনো উত্তর সংরক্ষিত না থাকায় পুনরায় উত্তর দেওয়া বা জমা দেওয়ার সুযোগ নেই।'
+                    : 'OMR exams allow a single entry only. Because no answers were saved during your first entry, you cannot edit, save, or submit again.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExitRequest}
+                className="w-full py-3 rounded-xl bg-[var(--brand-primary)] hover:opacity-90 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>{language === 'bn' ? 'কোর্স পরীক্ষায় ফিরে যান' : 'Back to Course Exams'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : active.kind === 'no_result' ? (
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain safe-top safe-bottom">
+          <div className="max-w-lg mx-auto px-4 pt-8 pb-16 space-y-5">
+            <div className="p-6 sm:p-8 rounded-3xl glass-panel border border-[var(--border-color)] shadow-xl text-center space-y-5 card-ambient-glow">
+              <div className="w-16 h-16 mx-auto rounded-3xl bg-[var(--surface-secondary)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-muted)]">
+                <FileText className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-lg sm:text-xl font-extrabold text-[var(--text-heading)]">
+                  {exam.examName}
+                </h3>
+                <p
+                  id="exam-no-result-msg"
+                  className="text-sm sm:text-base font-bold text-[var(--text-heading)] leading-relaxed"
+                >
+                  {language === 'bn'
+                    ? 'আপনি এই পরীক্ষায় এখনো অংশগ্রহণ করেননি। তাই কোনো ফলাফল নেই।'
+                    : 'You have not attempted this exam yet, so no result is available.'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {language === 'bn'
+                    ? 'চাইলে Retake / অনুশীলন হিসেবে এখনই পরীক্ষায় অংশ নিতে পারেন।'
+                    : 'You can still take this exam as a Practice/Retake attempt.'}
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInternalMode({
+                      kind: 'entry',
+                      exam,
+                      existingOfficialAttempt: null,
+                      latestPracticeAttempt: null,
+                      serverNowMsHint: approxServerNowMs,
+                    })
+                  }
+                  className="flex-1 py-3 rounded-xl bg-[var(--brand-primary)] hover:opacity-90 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Retake</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExitRequest}
+                  className="flex-1 py-3 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-primary)] border border-[var(--border-color)] text-[var(--text-heading)] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{language === 'bn' ? 'ফিরে যান' : 'Back'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : /* ===================== RESULT VIEW ===================== */
+      resultViewAttempt ? (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain safe-top safe-bottom">
           <div className="max-w-2xl mx-auto px-3 sm:px-4 pt-3 pb-16 space-y-4">
           <div className="flex items-center justify-between gap-2">
@@ -762,37 +1353,57 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
 
           {isOfficialScheduleActive ? (
             /* ===================== SUBMITTED & RESULT PENDING COUNTDOWN VIEW ===================== */
-            <div className="p-6 sm:p-8 rounded-3xl glass-panel border border-emerald-500/30 shadow-lg text-center space-y-5 card-ambient-glow">
-              <div className="w-16 h-16 mx-auto rounded-3xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shadow-md">
-                <CheckCircle2 className="w-9 h-9" />
+            <div className="p-6 sm:p-8 rounded-3xl glass-panel border border-indigo-400/30 shadow-lg text-center space-y-5 card-ambient-glow">
+              <div className="w-16 h-16 mx-auto rounded-3xl bg-indigo-500/15 border border-indigo-400/35 flex items-center justify-center text-indigo-400 shadow-md">
+                {resultViewAttempt.status === 'in_progress' && resultViewAttempt.omrLocked ? (
+                  <Lock className="w-8 h-8" />
+                ) : (
+                  <CheckCircle2 className="w-9 h-9 text-emerald-400" />
+                )}
               </div>
 
               <div className="space-y-1.5">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  {language === 'bn' ? 'পরীক্ষা সফলভাবে জমা হয়েছে' : 'Exam Submitted Successfully'}
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-400/30">
+                  <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
+                  {resultViewAttempt.status === 'in_progress' && resultViewAttempt.omrLocked
+                    ? language === 'bn'
+                      ? 'উত্তর সংরক্ষিত ও লকড'
+                      : 'Saved & Locked'
+                    : language === 'bn'
+                    ? 'পরীক্ষা সফলভাবে জমা হয়েছে'
+                    : 'Exam Submitted Successfully'}
                 </span>
-                <h3 className="text-xl sm:text-2xl font-black text-[var(--text-heading)]">
-                  {language === 'bn' ? 'আপনার উত্তরপত্র গৃহীত হয়েছে!' : 'Your Answers Are Submitted!'}
+                <h3
+                  id="exam-waiting-message"
+                  className="text-lg sm:text-xl font-black text-[var(--text-heading)] leading-snug"
+                >
+                  {OMR_WAITING_MESSAGE_BN}
                 </h3>
                 <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
-                  {language === 'bn'
-                    ? 'আপনার উত্তরপত্র সুরক্ষিতভাবে সিস্টেমে রেকর্ড করা হয়েছে। অফিশিয়াল পরীক্ষার সময় শেষ হওয়ার পর স্বয়ংক্রিয়ভাবে আপনার সম্পূর্ণ ফলাফল ও উত্তর প্রকাশিত হবে।'
-                    : 'Your answers have been securely recorded. Full scores, rankings, and explanations will be released once the official exam window ends.'}
+                  {resultViewAttempt.status === 'in_progress' && resultViewAttempt.omrLocked
+                    ? language === 'bn'
+                      ? 'আপনার আগে সংরক্ষিত OMR উত্তরগুলো সুরক্ষিত আছে। পুনরায় উত্তর পরিবর্তন করা যাবে না। নির্ধারিত সময় শেষ হলে এগুলো স্বয়ংক্রিয়ভাবে মূল্যায়ন হয়ে ফলাফল প্রদর্শিত হবে।'
+                      : 'Your saved OMR answers are locked safely and cannot be edited. They will be evaluated automatically at the scheduled exam end time.'
+                    : language === 'bn'
+                    ? 'নির্ধারিত সময় শেষ হওয়ার সাথে সাথে এই পেজেই স্বয়ংক্রিয়ভাবে ফলাফল প্রদর্শিত হবে।'
+                    : 'Your result will unlock automatically on this screen when the exam end time arrives.'}
                 </p>
               </div>
 
-              {/* Prominent Live Countdown Card */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
-                <div className="flex items-center justify-center gap-2 text-amber-700 dark:text-amber-300 text-xs font-bold uppercase tracking-wider">
-                  <Clock className="w-4 h-4 text-amber-600" />
-                  <span>{language === 'bn' ? 'অফিশিয়াল পরীক্ষার সময় শেষ হতে বাকি' : 'Exam Ends In'}</span>
+              {/* Prominent Live Countdown Card (Server-Time Synced) */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-indigo-500/10 border border-indigo-400/30 space-y-2">
+                <div className="flex items-center justify-center gap-2 text-indigo-600 dark:text-indigo-300 text-xs font-bold uppercase tracking-wider">
+                  <Clock className="w-4 h-4" />
+                  <span>{language === 'bn' ? 'ফলাফল প্রকাশ হতে বাকি' : 'Result Unlocks In'}</span>
                 </div>
-                <div className="text-2xl sm:text-3xl font-black font-mono text-amber-600 dark:text-amber-400 tabular-nums">
+                <div
+                  id="exam-waiting-countdown"
+                  className="text-2xl sm:text-3xl font-black font-mono text-violet-600 dark:text-violet-300 tabular-nums"
+                >
                   {formatRemainingTime(scheduleRemainingMs, language)}
                 </div>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  {language === 'bn' ? 'ফলাফল ও মেধা তালিকা প্রকাশের সময়:' : 'Result Release Time:'}{' '}
+                  {language === 'bn' ? 'ফলাফল প্রকাশের তারিখ ও সময়:' : 'Result Release Time:'}{' '}
                   <span className="font-semibold text-[var(--text-heading)]">
                     {formatDateTime(exam.endDateTime, language)}
                   </span>
@@ -824,8 +1435,8 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
                 <Info className="w-4 h-4 text-[var(--brand-primary)] shrink-0 mt-0.5" />
                 <p className="leading-relaxed text-[11px]">
                   {language === 'bn'
-                    ? 'পরীক্ষা চলাকালীন সততা বজায় রাখতে রেজাল্ট সাময়িকভাবে স্থগিত রাখা হয়েছে। উপরে প্রদর্শিত সময় শেষ হলে স্বয়ংক্রিয়ভাবে রেজাল্ট আনলক হবে। আপনি নির্দ্বিধায় অন্য পেজে যেতে পারেন এবং সময় শেষ হলে পুনরায় এখানে এসে রেজাল্ট ও মেধা তালিকা দেখতে পারবেন।'
-                    : 'To maintain exam integrity while peers are taking the exam, solutions and scores remain locked until the exam period closes. You may exit and return anytime after the scheduled end time.'}
+                    ? 'আপনি এখন চাইলে বেরিয়ে যেতে পারেন এবং পরে আবার প্রবেশ করলে এই একই ওয়েটিং স্ক্রিন দেখতে পাবেন। সময় শেষ হলে কোনো রিফ্রেশ ছাড়াই ফলাফল খুলে যাবে।'
+                    : 'You may safely leave this page and return later to view the same waiting screen. Once the timer reaches zero, the result opens automatically.'}
                 </p>
               </div>
 
@@ -834,22 +1445,30 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setNowMsLive(Date.now());
-                    if (Date.now() >= endLimitMs) {
-                      showToast(language === 'bn' ? 'পরীক্ষার সময় সম্পন্ন হয়েছে! ফলাফল আনলক হচ্ছে...' : 'Exam finished! Revealing results...', 'success');
-                    } else {
-                      showToast(
-                        language === 'bn'
-                          ? `পরীক্ষার সময় শেষ হতে এখনো ${formatRemainingTime(Math.max(0, endLimitMs - Date.now()), language)} বাকি আছে। নির্ধারিত সময় শেষ হলে এসে চেক করুন।`
-                          : `Exam is still in progress. ${formatRemainingTime(Math.max(0, endLimitMs - Date.now()), language)} remaining.`,
-                        'info'
-                      );
-                    }
+                    void fetchAuthoritativeServerTimeMs().then((srv) => {
+                      clockOffsetMsRef.current = srv - Date.now();
+                      setNowMsLive(Date.now());
+                      if (srv >= endLimitMs) {
+                        showToast(
+                          language === 'bn'
+                            ? 'পরীক্ষার সময় সম্পন্ন হয়েছে! ফলাফল দেখানো হচ্ছে...'
+                            : 'Exam finished! Revealing results...',
+                          'success'
+                        );
+                      } else {
+                        showToast(
+                          language === 'bn'
+                            ? `ফলাফল প্রকাশ হতে এখনো ${formatRemainingTime(Math.max(0, endLimitMs - srv), language)} বাকি আছে।`
+                            : `Result unlocks in ${formatRemainingTime(Math.max(0, endLimitMs - srv), language)}.`,
+                          'info'
+                        );
+                      }
+                    });
                   }}
                   className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-primary)] border border-[var(--border-color)] text-[var(--text-heading)] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
                 >
-                  <RefreshCw className="w-4 h-4 text-amber-500" />
-                  <span>{language === 'bn' ? 'ফলাফল চেক করুন' : 'Check for Result'}</span>
+                  <RefreshCw className="w-4 h-4 text-indigo-400" />
+                  <span>{language === 'bn' ? 'সময় রিফ্রেশ করুন' : 'Sync Time'}</span>
                 </button>
 
                 <button
@@ -861,6 +1480,32 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
                   <span>{language === 'bn' ? 'কোর্স পরীক্ষায় ফিরে যান' : 'Back to Course Exams'}</span>
                 </button>
               </div>
+            </div>
+          ) : needsLockedAutoEval || isEvaluatingLockedOmr || lockedEvalError ? (
+            <div className="p-8 rounded-3xl glass-panel border border-indigo-400/30 text-center space-y-4">
+              {lockedEvalError ? (
+                <>
+                  <AlertCircle className="w-10 h-10 text-red-400 mx-auto" />
+                  <p className="text-sm font-bold text-[var(--text-heading)]">{lockedEvalError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void triggerLockedOmrEvaluation(resultViewAttempt)}
+                    className="px-5 py-2.5 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>{language === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry'}</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mx-auto" />
+                  <p className="text-sm font-bold text-[var(--text-heading)]">
+                    {language === 'bn'
+                      ? 'আপনার সংরক্ষিত উত্তর মূল্যায়ন করা হচ্ছে...'
+                      : 'Evaluating your saved answers...'}
+                  </p>
+                </>
+              )}
             </div>
           ) : (
             <>
@@ -895,24 +1540,24 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
 
               <span
                 className={`px-2.5 py-1 rounded-lg border ${
-                  resultViewAttempt.leaderboardEligible ?? resultViewAttempt.attemptType === 'official'
+                  isLeaderboardJoined
                     ? 'bg-violet-500/12 border-violet-500/30 text-violet-700 dark:text-violet-300'
                     : 'bg-[var(--surface-secondary)] border-[var(--border-color)] text-[var(--text-muted)]'
                 }`}
               >
-                {resultViewAttempt.leaderboardEligible ?? resultViewAttempt.attemptType === 'official'
+                {isLeaderboardJoined
                   ? language === 'bn'
-                    ? 'লিডারবোর্ড যোগ্য'
-                    : 'Leaderboard Eligible'
+                    ? 'লিডারবোর্ডে যুক্ত হয়েছে'
+                    : 'Added to Leaderboard'
                   : language === 'bn'
-                  ? 'লিডারবোর্ড-বহির্ভূত'
-                  : 'Not Ranked'}
+                  ? 'লিডারবোর্ডে যুক্ত হয়নি'
+                  : 'Not Added to Leaderboard'}
               </span>
             </div>
 
             <div>
               <p className="text-xs text-[var(--text-secondary)]">
-                {language === 'bn' ? 'চূড়ান্ত প্রাপ্ত নম্বর' : 'Final Score'}
+                {language === 'bn' ? 'চূড়ান্ত প্রাপ্ত নম্বর (Final Score)' : 'Final Score'}
               </p>
               <p className="text-4xl font-extrabold text-[var(--brand-primary)] tabular-nums mt-0.5">
                 {resultViewAttempt.obtainedMarks}{' '}
@@ -925,43 +1570,54 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-[var(--border-subtle)] text-xs tabular-nums">
-              <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
-                <CheckCircle2 className="w-4 h-4 mx-auto mb-0.5" />
+            <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs tabular-nums">
+              <div className="p-2.5 rounded-xl bg-[var(--surface-secondary)]/80 text-[var(--text-heading)]">
+                <p className="font-extrabold text-base">{resultViewAttempt.totalQuestions}</p>
+                <p className="text-[10px] text-[var(--text-muted)]">{language === 'bn' ? 'মোট প্রশ্ন' : 'Total Q'}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
                 <p className="font-extrabold text-base">{resultViewAttempt.correctCount}</p>
-                <p className="text-[11px]">{language === 'bn' ? 'সঠিক' : 'Correct'}</p>
+                <p className="text-[10px]">{language === 'bn' ? 'সঠিক' : 'Correct'}</p>
               </div>
-              <div className="p-3 rounded-xl bg-red-500/10 text-red-600 dark:text-red-300">
-                <XCircle className="w-4 h-4 mx-auto mb-0.5" />
+              <div className="p-2.5 rounded-xl bg-red-500/10 text-red-600 dark:text-red-300">
                 <p className="font-extrabold text-base">{resultViewAttempt.wrongCount}</p>
-                <p className="text-[11px]">{language === 'bn' ? 'ভুল' : 'Wrong'}</p>
+                <p className="text-[10px]">{language === 'bn' ? 'ভুল' : 'Wrong'}</p>
               </div>
-              <div className="p-3 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-300">
-                <HelpCircle className="w-4 h-4 mx-auto mb-0.5" />
+              <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-300">
                 <p className="font-extrabold text-base">{resultViewAttempt.skippedCount}</p>
-                <p className="text-[11px]">{language === 'bn' ? 'অনুত্তরিত' : 'Unanswered'}</p>
+                <p className="text-[10px]">{language === 'bn' ? 'অনুত্তরিত' : 'Unanswered'}</p>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-3 border-t border-[var(--border-subtle)] text-left text-[11px]">
               <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)]/70">
-                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'পরীক্ষা আইডি' : 'Exam ID'}</p>
-                <p className="font-mono font-bold text-[var(--text-heading)] truncate">{exam.id}</p>
-              </div>
-              <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)]/70">
-                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'শিক্ষার্থী আইডি' : 'Student ID'}</p>
-                <p className="font-mono font-bold text-[var(--text-heading)] truncate">
-                  {resultViewAttempt.studentAccountNumber || studentIdDisplay}
+                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}</p>
+                <p className="font-bold text-[var(--text-heading)] truncate">
+                  {resultViewAttempt.studentName || currentUser?.name || 'Student'}
                 </p>
               </div>
               <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)]/70">
-                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'নেগেটিভ কর্তন' : 'Negative Marks'}</p>
+                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'বিষয়' : 'Subject'}</p>
+                <p className="font-bold text-[var(--text-heading)] truncate">{exam.subjectTitle}</p>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)]/70">
+                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'পরীক্ষার নাম' : 'Exam Name'}</p>
+                <p className="font-bold text-[var(--text-heading)] truncate">{exam.examName}</p>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)]/70">
+                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'মোট অর্জিত নম্বর (কর্তনের আগে)' : 'Obtained Marks (Raw)'}</p>
+                <p className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  {rawScoreDisplay}
+                </p>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)]/70">
+                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'নেগেটিভ নম্বর' : 'Negative Marks'}</p>
                 <p className="font-bold text-red-600 dark:text-red-400 tabular-nums">
                   {resultViewAttempt.negativeDeduction > 0 ? `-${resultViewAttempt.negativeDeduction}` : '0'}
                 </p>
               </div>
               <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)]/70">
-                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'জমার সময়' : 'Submitted At'}</p>
+                <p className="text-[var(--text-muted)]">{language === 'bn' ? 'জমার সময়' : 'Submission Time'}</p>
                 <p className="font-semibold text-[var(--text-heading)] truncate tabular-nums">
                   {formatDateTime(resultViewAttempt.submittedAt || resultViewAttempt.updatedAt, language)}
                 </p>
@@ -971,61 +1627,208 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
 
           {Array.isArray(resultViewAttempt.questionResults) &&
             resultViewAttempt.questionResults.length > 0 && (
-              <div className="space-y-3">
-                <h4 className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-wider px-1">
-                  {language === 'bn' ? 'উত্তর পর্যালোচনা' : 'Answer Review'}
-                </h4>
-                {resultViewAttempt.questionResults.map((r) => (
-                  <div
-                    key={`${r.questionId}_${r.position}`}
-                    className="p-4 rounded-2xl border border-[var(--border-color)] glass-panel space-y-1.5 text-xs"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="font-semibold text-[var(--text-heading)] leading-snug text-sm">
-                        {formatQuestionNumber(r.position, language)}. {r.question}
-                      </p>
-                      <span
-                        className={`text-[11px] font-bold shrink-0 ${
-                          r.isSkipped
-                            ? 'text-amber-500'
-                            : r.isCorrect
-                            ? 'text-emerald-500'
-                            : 'text-red-500'
-                        }`}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 pt-2 px-0.5">
+                  <h4 className="text-sm sm:text-base font-bold text-[var(--text-heading)] flex items-center gap-2 min-w-0">
+                    <BookOpen className="w-5 h-5 text-[var(--brand-primary)] shrink-0" />
+                    <span className="truncate">
+                      {language === 'bn'
+                        ? 'প্রশ্নোত্তর ও সমাধান (Answer Review & Solutions)'
+                        : 'Answer Review & Solutions'}
+                    </span>
+                  </h4>
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] text-[var(--text-secondary)] shrink-0">
+                    {resultViewAttempt.questionResults.length}{' '}
+                    {language === 'bn' ? 'টি প্রশ্ন' : 'Questions'}
+                  </span>
+                </div>
+
+                <div className="space-y-4">
+                  {resultViewAttempt.questionResults.map((r, qIdx) => {
+                    const isSkipped = Boolean(r.isSkipped) || !r.selectedAnswer;
+                    const isCorrect = !isSkipped && Boolean(r.isCorrect);
+                    const isWrong = !isSkipped && !isCorrect;
+
+                    let statusBadgeClass =
+                      'bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/30';
+                    let statusText = language === 'bn' ? 'সঠিক' : 'Correct';
+                    let StatusIcon = CheckCircle2;
+
+                    if (isWrong) {
+                      statusBadgeClass =
+                        'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30';
+                      statusText = language === 'bn' ? 'ভুল' : 'Wrong';
+                      StatusIcon = XCircle;
+                    } else if (isSkipped) {
+                      statusBadgeClass =
+                        'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/30';
+                      statusText = language === 'bn' ? 'স্কিপড' : 'Skipped';
+                      StatusIcon = HelpCircle;
+                    }
+
+                    const reviewOptionLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
+                    const correctLetter = String(r.correctAnswer || '')
+                      .trim()
+                      .toUpperCase();
+                    const selectedLetter = r.selectedAnswer
+                      ? String(r.selectedAnswer).trim().toUpperCase()
+                      : '';
+                    const optionList = Array.isArray(r.options) ? r.options : [];
+                    const displayQuestionNumber = formatQuestionNumber(
+                      r.position || qIdx + 1,
+                      language
+                    );
+
+                    return (
+                      <div
+                        key={`${r.questionId}_${r.position}_${qIdx}`}
+                        className="p-4 sm:p-5 rounded-2xl glass-panel border border-[var(--border-color)] shadow-sm space-y-4 card-ambient-glow"
                       >
-                        {r.isSkipped
-                          ? language === 'bn'
-                            ? 'অনুত্তরিত'
-                            : 'Unanswered'
-                          : r.isCorrect
-                          ? language === 'bn'
-                            ? 'সঠিক'
-                            : 'Correct'
-                          : language === 'bn'
-                          ? 'ভুল'
-                          : 'Incorrect'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--text-secondary)] tabular-nums">
-                      {language === 'bn' ? 'আপনার উত্তর:' : 'Yours:'}{' '}
-                      <strong className="text-[var(--text-heading)]">
-                        {r.selectedAnswer || '—'}
-                      </strong>{' '}
-                      · {language === 'bn' ? 'সঠিক:' : 'Correct:'}{' '}
-                      <strong className="text-emerald-600 dark:text-emerald-400">
-                        {r.correctAnswer}
-                      </strong>
-                    </p>
-                    {r.explanation && (
-                      <p className="text-xs text-[var(--text-secondary)] pt-1.5 border-t border-[var(--border-subtle)] leading-relaxed">
-                        <span className="font-bold">
-                          {language === 'bn' ? 'ব্যাখ্যা: ' : 'Explanation: '}
-                        </span>
-                        {r.explanation}
-                      </p>
-                    )}
-                  </div>
-                ))}
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-2">
+                            <span className="w-7 h-7 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)] text-xs font-bold flex items-center justify-center shrink-0">
+                              {displayQuestionNumber}
+                            </span>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-xs font-bold border flex items-center gap-1 ${statusBadgeClass}`}
+                            >
+                              <StatusIcon className="w-3.5 h-3.5" />
+                              <span>{statusText}</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="text-sm sm:text-[15px] font-bold text-[var(--text-heading)] leading-relaxed min-w-0">
+                          <MathFormattedText
+                            content={r.question}
+                            className="!text-sm sm:!text-[15px] !font-bold !text-[var(--text-heading)] !space-y-1 min-w-0"
+                          />
+                        </div>
+
+                        {optionList.length > 0 ? (
+                          <div className="space-y-2">
+                            {optionList.map((optionText, optIdx) => {
+                              const letter =
+                                reviewOptionLetters[optIdx] || String(optIdx + 1);
+                              const isThisCorrectOpt =
+                                letter === correctLetter ||
+                                String(optIdx) === correctLetter;
+                              const isThisStudentSelectedOpt =
+                                selectedLetter !== '' &&
+                                (letter === selectedLetter ||
+                                  String(optIdx) === selectedLetter);
+
+                              let optContainerClass =
+                                'bg-[var(--surface-primary)] border-[var(--border-color)] text-[var(--text-secondary)]';
+                              let badgeLabel: string | null = null;
+                              let BadgeIcon: typeof Check | typeof X | null = null;
+                              let badgeClass = '';
+
+                              if (isThisCorrectOpt) {
+                                optContainerClass =
+                                  'bg-green-500/10 border-green-500 text-green-700 dark:text-green-400 font-semibold ring-1 ring-green-500/30';
+                                badgeLabel =
+                                  language === 'bn' ? 'সঠিক উত্তর' : 'Correct Answer';
+                                BadgeIcon = Check;
+                                badgeClass = 'bg-green-600 text-white';
+                              }
+
+                              if (isThisStudentSelectedOpt && !isThisCorrectOpt) {
+                                optContainerClass =
+                                  'bg-red-500/10 border-red-500 text-red-700 dark:text-red-400 font-semibold ring-1 ring-red-500/30';
+                                badgeLabel =
+                                  language === 'bn'
+                                    ? 'আপনার উত্তর (ভুল)'
+                                    : 'Your Answer (Wrong)';
+                                BadgeIcon = X;
+                                badgeClass = 'bg-red-600 text-white';
+                              }
+
+                              if (isThisStudentSelectedOpt && isThisCorrectOpt) {
+                                badgeLabel =
+                                  language === 'bn'
+                                    ? 'আপনার উত্তর (সঠিক)'
+                                    : 'Your Answer (Correct)';
+                              }
+
+                              return (
+                                <div
+                                  key={optIdx}
+                                  className={`p-3 rounded-xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 text-xs transition-all ${optContainerClass}`}
+                                >
+                                  <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+                                    <span
+                                      className={`w-6 h-6 rounded-md text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                                        isThisCorrectOpt
+                                          ? 'bg-green-600 text-white'
+                                          : isThisStudentSelectedOpt
+                                          ? 'bg-red-600 text-white'
+                                          : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)]'
+                                      }`}
+                                    >
+                                      {letter}
+                                    </span>
+                                    <div className="font-medium leading-snug min-w-0 flex-1 break-words">
+                                      <MathFormattedText
+                                        content={optionText}
+                                        className="!text-xs !font-medium !text-current !space-y-0.5 min-w-0"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  {badgeLabel && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 shrink-0 ml-auto ${badgeClass}`}
+                                    >
+                                      {BadgeIcon && (
+                                        <BadgeIcon className="w-3 h-3 stroke-[3]" />
+                                      )}
+                                      <span>{badgeLabel}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+                            {language === 'bn' ? 'আপনার উত্তর:' : 'Your Answer:'}{' '}
+                            <strong className="text-[var(--text-heading)]">
+                              {selectedLetter || '—'}
+                            </strong>{' '}
+                            · {language === 'bn' ? 'সঠিক উত্তর:' : 'Correct:'}{' '}
+                            <strong className="text-green-600 dark:text-green-400">
+                              {correctLetter || '—'}
+                            </strong>
+                          </p>
+                        )}
+
+                        <div className="p-3.5 rounded-xl bg-[var(--brand-soft)]/50 border border-[var(--brand-primary)]/15 space-y-1">
+                          <span className="text-[11px] font-bold text-[var(--brand-primary)] uppercase tracking-wider flex items-center gap-1">
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>
+                              {language === 'bn'
+                                ? 'ব্যাখ্যা / সমাধান'
+                                : 'Solution & Explanation'}
+                            </span>
+                          </span>
+                          {r.explanation && r.explanation.trim() !== '' ? (
+                            <MathFormattedText
+                              content={r.explanation}
+                              className="!text-xs !text-[var(--text-secondary)] !leading-relaxed !space-y-1"
+                            />
+                          ) : (
+                            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                              {language === 'bn'
+                                ? 'এই প্রশ্নের জন্য কোনো ব্যাখ্যা উপলব্ধ নেই।'
+                                : 'Solution not available for this question.'}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
             </>
@@ -1342,12 +2145,17 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
               <button
                 id="exam-entry-mode-omr"
                 type="button"
+                disabled={isStartingOmr}
                 onClick={() => handleLaunchMode('omr_digital')}
-                className="p-4 sm:p-5 rounded-2xl glass-panel border-2 border-indigo-500/35 hover:border-indigo-500 text-left space-y-2.5 transition-all cursor-pointer active:scale-[0.99] shadow-card"
+                className="p-4 sm:p-5 rounded-2xl glass-panel border-2 border-indigo-500/35 hover:border-indigo-500 text-left space-y-2.5 transition-all cursor-pointer active:scale-[0.99] shadow-card disabled:opacity-65 disabled:cursor-wait"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="w-10 h-10 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center">
-                    <ScanLine className="w-5 h-5" />
+                    {isStartingOmr ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <ScanLine className="w-5 h-5" />
+                    )}
                   </div>
                   <span className="px-2 py-0.5 rounded-md bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
                     {isPracticeOrLateNext
@@ -1355,18 +2163,21 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
                         ? 'অনুশীলন/বিলম্বিত'
                         : 'Practice / Late'
                       : language === 'bn'
-                      ? 'সর্বদা উপলব্ধ'
-                      : 'Always Available'}
+                      ? 'একবার প্রবেশ'
+                      : 'Single Entry'}
                   </span>
                 </div>
                 <div>
                   <p className="text-base font-extrabold text-[var(--text-heading)]">OMR</p>
                   <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
                     {language === 'bn'
-                      ? 'ছবি তুলে/আপলোড করে ও ডিজিটাল OMR বৃত্তে উত্তর জমা দিন (Set A–D)।'
-                      : 'Capture/upload your OMR sheet preview and confirm bubbles in Set A–D.'}
+                      ? 'ছবি তুলে/আপলোড করে ও ডিজিটাল OMR বৃত্তে উত্তর জমা দিন (Set A–D)। একবার প্রবেশ করলে পুনরায় রিজিউম করা যাবে না।'
+                      : 'Capture/upload your OMR sheet preview and confirm bubbles in Set A–D. Single entry only.'}
                   </p>
                 </div>
+                {startOmrError && (
+                  <p className="text-[11px] font-semibold text-red-500 pt-1">{startOmrError}</p>
+                )}
               </button>
 
               {/* MODE 2: এখানেই দিন (ONLINE EXAM MODE — Single scrollable paper) */}
@@ -1445,6 +2256,23 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
           )}
         </div>
         </div>
+      ) : active.kind === 'online_start' ? (
+        /* ===================== ONLINE EXAM START / INSTRUCTION SCREEN ===================== */
+        <OnlineExamStartScreen
+          exam={exam}
+          language={language}
+          phase={entryPhase}
+          isAuthenticated={Boolean(currentUser?.uid)}
+          studentName={currentUser?.name || currentUser?.displayName || ''}
+          studentRoll={studentRollDisplay}
+          studentReg={studentRegDisplay}
+          existingOfficialAttempt={entryOfficial}
+          activeLocalAttempt={entryLocalDraft}
+          isStarting={isStartingOnline}
+          startError={startOnlineError}
+          onBack={handleExitRequest}
+          onConfirmStart={() => void handleConfirmStartOnlineExam()}
+        />
       ) : (
         /* ===================== ACTIVE EXAM VIEW (SINGLE SCROLLABLE PAPER OR OMR) ===================== */
         <>
@@ -1452,10 +2280,19 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
           <header className="shrink-0 z-20 border-b border-[var(--border-color)] bg-[var(--surface-primary)] safe-top shadow-xs">
             <div className="max-w-2xl mx-auto px-3 sm:px-4 py-2.5 space-y-2 relative">
               <div
-                className={`absolute top-0 left-0 right-0 h-1 transition-colors ${
-                  isLowTime ? 'bg-amber-500 animate-pulse' : 'bg-[var(--brand-primary)]'
-                }`}
-              />
+                className={`absolute top-0 left-0 right-0 h-1 bg-[var(--surface-secondary)] overflow-hidden`}
+              >
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    isLowTime || timeExpired
+                      ? 'bg-red-500 animate-pulse'
+                      : isWarningTime
+                      ? 'bg-amber-500'
+                      : 'bg-[var(--brand-primary)]'
+                  }`}
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
 
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <div className="min-w-0 flex-1">
@@ -1479,7 +2316,9 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
                   <div
                     id="exam-timer-badge"
                     className={`px-2.5 py-1 rounded-xl border flex items-center gap-1.5 font-mono text-xs sm:text-sm font-extrabold tabular-nums shrink-0 ${
-                      isLowTime
+                      isLowTime || timeExpired
+                        ? 'bg-red-500/15 border-red-500/40 text-red-600 dark:text-red-300 animate-pulse'
+                        : isWarningTime
                         ? 'bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-300'
                         : 'bg-[var(--brand-soft)] border-[var(--brand-primary)]/25 text-[var(--brand-primary)]'
                     }`}
@@ -1840,23 +2679,44 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
 
                   {/* Explicit Final Confirmation & Submit */}
                   <section className="p-4 rounded-2xl glass-panel border border-[var(--border-color)] shadow-sm space-y-3 card-ambient-glow">
+                    {submissionError && (
+                      <div
+                        id="omr-submit-error-banner"
+                        className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 space-y-2"
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <p className="leading-relaxed font-medium">{submissionError}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isSubmitting}
+                          onClick={() => void handleSubmit(timeExpired)}
+                          className="w-full py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>{language === 'bn' ? 'আবার জমা দেওয়ার চেষ্টা করুন' : 'Retry Submit'}</span>
+                        </button>
+                      </div>
+                    )}
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
+                        disabled={isSubmitting}
                         onClick={handleExitRequest}
-                        className="min-h-[44px] px-4 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-[var(--text-primary)] text-xs font-bold cursor-pointer"
+                        className="min-h-[44px] px-4 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-[var(--text-primary)] text-xs font-bold cursor-pointer disabled:opacity-50"
                       >
                         {language === 'bn' ? 'সংরক্ষণ ও বের হন' : 'Save & Exit'}
                       </button>
                       <button
                         id="exam-omr-submit-btn"
                         type="button"
-                        disabled={isSubmitting || answeredCount === 0}
+                        disabled={isSubmitting}
                         onClick={() => setIsSubmitConfirmOpen(true)}
                         className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                        <span>{language === 'bn' ? 'নিশ্চিত ও জমা দিন' : 'Confirm & Submit'}</span>
+                        <span>{language === 'bn' ? 'Submit করুন' : 'Confirm & Submit'}</span>
                       </button>
                     </div>
                   </section>
@@ -2173,134 +3033,23 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
               )
             ) : questions.length > 0 ? (
               /* ===================== ONLINE EXAM MODE (এখানেই দিন): SINGLE SCROLLABLE PAPER ===================== */
-              <>
-                <div className="space-y-3.5" id="online-exam-scrollable-paper">
-                  {questions.map((q, idx) => {
-                    const selectedVal = selectedAnswers[q.id];
-                    const isAnswered =
-                      selectedVal !== null && selectedVal !== undefined && selectedVal !== '';
-
-                    return (
-                      <article
-                        key={q.id}
-                        id={`exam-question-${idx + 1}`}
-                        className={`p-4 sm:p-5 rounded-2xl glass-panel border shadow-sm space-y-3.5 transition-colors ${
-                          isAnswered ? 'border-[var(--brand-primary)]/40' : 'border-[var(--border-color)]'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)] text-[11px] font-bold">
-                            {language === 'bn'
-                              ? `প্রশ্ন ${formatQuestionNumber(idx + 1, 'bn')}`
-                              : `Question ${formatQuestionNumber(idx + 1, 'en')}`}
-                          </span>
-                          {isAnswered && (
-                            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              {language === 'bn' ? 'নির্বাচিত' : 'Selected'}
-                            </span>
-                          )}
-                        </div>
-
-                        <h3 className="text-sm sm:text-base font-bold text-[var(--text-heading)] leading-relaxed">
-                          {q.question}
-                        </h3>
-
-                        <div className="space-y-2">
-                          {q.options.map((optionText, optIdx) => {
-                            const isSelected = selectedVal === optIdx;
-                            const letter = OPTION_LETTERS[optIdx] || String(optIdx + 1);
-                            return (
-                              <button
-                                key={optIdx}
-                                type="button"
-                                onClick={() => handleSelectOption(q.id, optIdx)}
-                                aria-pressed={isSelected}
-                                className={`w-full min-h-[46px] p-3 rounded-xl text-left transition-all duration-150 cursor-pointer border flex items-center justify-between gap-3 ${
-                                  isSelected
-                                    ? 'bg-[var(--brand-soft)] border-[var(--brand-primary)] text-[var(--brand-primary)]'
-                                    : 'bg-[var(--surface-primary)] border-[var(--border-color)] text-[var(--text-primary)] hover:border-[var(--brand-primary)]/45 hover:bg-[var(--surface-secondary)]/50'
-                                }`}
-                              >
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <span
-                                    className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 ${
-                                      isSelected
-                                        ? 'bg-[var(--brand-primary)] text-white'
-                                        : 'bg-[var(--surface-secondary)] text-[var(--text-primary)]'
-                                    }`}
-                                  >
-                                    {letter}
-                                  </span>
-                                  <span className="text-xs sm:text-sm font-medium leading-snug">
-                                    {optionText}
-                                  </span>
-                                </div>
-
-                                <span
-                                  className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
-                                    isSelected
-                                      ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white'
-                                      : 'border-[var(--border-color)]'
-                                  }`}
-                                >
-                                  {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-
-                {/* BOTTOM SUBMISSION AREA (NO Next / Previous buttons!) */}
-                <section
-                  id="exam-bottom-submit-area"
-                  className="p-4 sm:p-5 rounded-2xl glass-panel border border-[var(--border-color)] shadow-card space-y-3.5 card-ambient-glow"
-                >
-                  <div className="grid grid-cols-3 gap-2.5 text-center text-xs tabular-nums">
-                    <div className="p-2.5 rounded-xl bg-[var(--surface-secondary)]/70">
-                      <p className="text-base font-extrabold text-[var(--text-heading)]">{totalCount}</p>
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        {language === 'bn' ? 'মোট প্রশ্ন' : 'Total Questions'}
-                      </p>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-emerald-500/10">
-                      <p className="text-base font-extrabold text-emerald-600 dark:text-emerald-400">
-                        {answeredCount}
-                      </p>
-                      <p className="text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
-                        {language === 'bn' ? 'উত্তর দেওয়া হয়েছে' : 'Answered'}
-                      </p>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-amber-500/10">
-                      <p className="text-base font-extrabold text-amber-600 dark:text-amber-400">
-                        {unansweredCount}
-                      </p>
-                      <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80">
-                        {language === 'bn' ? 'অনুত্তরিত' : 'Unanswered'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    id="exam-submit-paper-btn"
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => setIsSubmitConfirmOpen(true)}
-                    className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 shadow-sm"
-                  >
-                    {isSubmitting ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                    <span>{language === 'bn' ? 'পরীক্ষা জমা দিন' : 'Submit Exam'}</span>
-                  </button>
-                </section>
-              </>
+              <OnlineExamPaper
+                questions={questions}
+                selectedAnswers={selectedAnswers}
+                language={language}
+                totalCount={totalCount}
+                answeredCount={answeredCount}
+                unansweredCount={unansweredCount}
+                isLocked={isOnlineLocked}
+                isSubmitting={isSubmitting}
+                isAutoSubmitting={isAutoSubmitting}
+                timeExpired={timeExpired}
+                submissionError={submissionError}
+                onSelectOption={(qId, optIdx) => handleSelectOption(qId, optIdx)}
+                onClearOption={handleClearOnlineOption}
+                onRequestSubmit={() => setIsSubmitConfirmOpen(true)}
+                onRetrySubmit={() => void handleSubmit(timeExpired)}
+              />
             ) : !hasHydrated ? null : (
               <div className="p-8 rounded-2xl glass-panel border border-[var(--border-color)] text-center text-xs text-[var(--text-muted)]">
                 {language === 'bn'
@@ -2384,7 +3133,15 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
                 {language === 'bn' ? 'পরীক্ষা থেকে বের হবেন?' : 'Exit Exam?'}
               </h3>
               <p className="text-xs text-[var(--text-primary)] leading-relaxed">
-                {language === 'bn'
+                {attempt?.mode === 'omr_digital'
+                  ? language === 'bn'
+                    ? answeredCount > 0
+                      ? 'বের হয়ে গেলে এই OMR পরীক্ষায় দ্বিতীয়বার প্রবেশ বা উত্তর পরিবর্তন করা যাবে না। আপনার সংরক্ষিত উত্তরগুলো নির্ধারিত সময় শেষে স্বয়ংক্রিয়ভাবে মূল্যায়ন হবে।'
+                      : 'আপনি এখনো কোনো উত্তর সংরক্ষণ করেননি। বের হয়ে গেলে দ্বিতীয়বার প্রবেশ করা যাবে না এবং কোনো Result যোগ হবে না।'
+                    : answeredCount > 0
+                    ? 'Exiting permanently locks this OMR attempt. Your saved answers will be evaluated automatically at the exam end time.'
+                    : 'You have no saved answers yet. Exiting locks this OMR attempt permanently and no result will be added.'
+                  : language === 'bn'
                   ? 'আপনার উত্তরগুলো ফোনেই সংরক্ষিত আছে এবং পুনরায় প্রবেশ করলে সময় ও উত্তর ফিরে পাবেন।'
                   : 'Your answers are saved locally so you can resume your attempt with remaining time intact.'}
               </p>
@@ -2393,21 +3150,24 @@ export const ExamRunnerModal: React.FC<ExamRunnerModalProps> = ({
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
+                disabled={isSavingOmrExit}
                 onClick={() => setIsExitConfirmOpen(false)}
-                className="py-2.5 rounded-xl border border-[var(--border-color)] text-[var(--text-primary)] font-bold text-xs hover:bg-[var(--surface-secondary)] cursor-pointer"
+                className="py-2.5 rounded-xl border border-[var(--border-color)] text-[var(--text-primary)] font-bold text-xs hover:bg-[var(--surface-secondary)] cursor-pointer disabled:opacity-50"
               >
                 {language === 'bn' ? 'চালিয়ে যান' : 'Continue'}
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  setIsExitConfirmOpen(false);
-                  onClose();
-                }}
-                className="py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm cursor-pointer active:scale-95 transition-all"
+                disabled={isSavingOmrExit}
+                onClick={() => void handleConfirmExitActiveExam()}
+                className="py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
               >
-                {language === 'bn' ? 'হ্যাঁ, বের হন' : 'Exit Now'}
+                {isSavingOmrExit ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <span>{language === 'bn' ? 'হ্যাঁ, বের হন' : 'Exit Now'}</span>
+                )}
               </button>
             </div>
           </div>

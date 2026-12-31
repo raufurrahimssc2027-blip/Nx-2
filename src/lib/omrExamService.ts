@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { auth, confirmFirestoreWrite, db, formatFirestoreErrorMessage } from './firebase';
 import { removeCachedViewData, setCachedViewData } from './appViewCache';
+import { sanitizeExamImageUrl, sanitizeOptionImages } from './examLogic';
 import type {
   OmrExam,
   OmrExamStatus,
@@ -446,12 +447,16 @@ async function syncPublicExamProjection(
                 (q) => String(q.id || q.questionId || '').trim() === qId
               );
               if (!found) return null;
+              const safeImg = sanitizeExamImageUrl(found.questionImageUrl || found.imageUrl);
+              const safeOptImgs = sanitizeOptionImages(found.optionImages);
               return {
                 id: String(found.id || found.questionId).trim(),
-                question: String(found.question || '').slice(0, 1200),
+                question: String(found.question || '').slice(0, 4000),
                 options: (Array.isArray(found.options) ? found.options : ['A', 'B', 'C', 'D'])
                   .slice(0, 6)
-                  .map((o) => String(o || '').slice(0, 400)),
+                  .map((o) => String(o || '').slice(0, 1000)),
+                ...(safeImg ? { imageUrl: safeImg } : {}),
+                ...(safeOptImgs ? { optionImages: safeOptImgs } : {}),
               };
             })
             .filter(Boolean)
@@ -507,6 +512,8 @@ async function syncPublicExamProjection(
         position: idx + 1,
         question: q.question,
         options: q.options,
+        ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
+        ...(q.optionImages ? { optionImages: q.optionImages } : {}),
       }));
       (['A', 'B', 'C', 'D'] as OmrSetCode[]).forEach((code) => {
         setCachedViewData(`pub:examQ:${exam.id}:${code}`, normalized);

@@ -1926,23 +1926,55 @@ service cloud.firestore {
             'selectedAnswers', 'startedAt', 'updatedAt'
           ]) &&
           data.id == attemptId &&
+          data.examId is string && data.examId.size() >= 1 && data.examId.size() <= 128 &&
+          data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+          data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+          data.chapterId is string && data.chapterId.size() >= 1 && data.chapterId.size() <= 128 &&
           data.studentUid == request.auth.uid &&
           data.attemptType is string && data.attemptType in ['official', 'practice'] &&
           data.mode is string && data.mode in ['online', 'omr_digital'] &&
           data.setCode is string && data.setCode in ['A', 'B', 'C', 'D'] &&
           data.status is string && data.status in ['in_progress', 'submitted'] &&
-          data.selectedAnswers is map;
+          data.selectedAnswers is map &&
+          data.startedAt is string && data.startedAt.size() > 0 && data.startedAt.size() <= 64 &&
+          data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+          (!('omrLocked' in data) || data.omrLocked is bool) &&
+          (!('omrHasSavedAnswers' in data) || data.omrHasSavedAnswers is bool) &&
+          (!('omrEnteredAt' in data) || (data.omrEnteredAt is string && data.omrEnteredAt.size() <= 64)) &&
+          (!('omrExitedAt' in data) || data.omrExitedAt == null || (data.omrExitedAt is string && data.omrExitedAt.size() <= 64)) &&
+          (!('omrExitReason' in data) || (data.omrExitReason is string && data.omrExitReason in ['submitted', 'exit_with_answers', 'exit_no_answers', 'reentry_blocked'])) &&
+          (!('rawObtainedMarks' in data) || (data.rawObtainedMarks is number && data.rawObtainedMarks >= 0));
       }
 
-      allow get: if isSignedIn() && isValidId(attemptId) && (isAdmin() || resource.data.studentUid == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(attemptId) && (
+        isAdmin() ||
+        (resource != null && resource.data.studentUid == request.auth.uid) ||
+        (resource == null && attemptId.matches('^.+_' + request.auth.uid + '_(official|practice_.+)$'))
+      );
       allow list: if isSignedIn() && (isAdmin() || resource.data.studentUid == request.auth.uid);
       allow create: if isSignedIn() && isValidExamAttempt(request.resource.data) &&
-        (request.resource.data.attemptType != 'official' || attemptId == request.resource.data.examId + '_' + request.auth.uid + '_official');
-      allow update: if isSignedIn() && isValidExamAttempt(request.resource.data) &&
-        resource.data.studentUid == request.auth.uid &&
-        resource.data.status != 'submitted' &&
-        request.resource.data.attemptType == resource.data.attemptType &&
-        request.resource.data.examId == resource.data.examId;
+        (request.resource.data.attemptType != 'official' || attemptId == request.resource.data.examId + '_' + request.auth.uid + '_official') &&
+        !exists(/databases/$(database)/documents/examAttempts/$(attemptId));
+      allow update: if isSignedIn() && isValidExamAttempt(request.resource.data) && (
+        isAdmin() || (
+          resource.data.studentUid == request.auth.uid &&
+          resource.data.status != 'submitted' &&
+          request.resource.data.attemptType == resource.data.attemptType &&
+          request.resource.data.examId == resource.data.examId &&
+          request.resource.data.mode == resource.data.mode &&
+          request.resource.data.setCode == resource.data.setCode &&
+          request.resource.data.startedAt == resource.data.startedAt &&
+          (
+            !('omrLocked' in resource.data) ||
+            resource.data.omrLocked != true ||
+            (
+              request.resource.data.omrLocked == true &&
+              request.resource.data.selectedAnswers == resource.data.selectedAnswers &&
+              request.resource.data.status == 'submitted'
+            )
+          )
+        )
+      );
       allow delete: if isSignedIn() && isAdmin() && isValidId(attemptId);
     }
 
@@ -1963,8 +1995,11 @@ service cloud.firestore {
       }
 
       // Strictly lock reads until server request.time reaches exam end time (admins bypass for audit)
-      allow get: if isSignedIn() && isValidId(examId) && isValidId(studentUid) &&
-        (isAdmin() || request.time.toMillis() >= resource.data.unlocksAtMs);
+      allow get: if isSignedIn() && isValidId(examId) && isValidId(studentUid) && (
+        isAdmin() ||
+        (resource != null && request.time.toMillis() >= resource.data.unlocksAtMs) ||
+        (resource == null && request.auth.uid == studentUid)
+      );
       allow list: if isSignedIn() &&
         (isAdmin() || request.time.toMillis() >= resource.data.unlocksAtMs);
       // Owner creates exactly once for their own official attempt; never overwrite existing leaderboard entry

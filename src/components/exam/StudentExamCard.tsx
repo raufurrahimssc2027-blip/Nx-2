@@ -1,14 +1,16 @@
 import React from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { resolveSubjectColorIdentity } from '../../lib/subjectColorIdentity';
-import { getExamSchedulePhase, isLeaderboardUnlocked } from '../../lib/examLogic';
+import { resolveExamCardActionState } from '../../lib/examLogic';
 import type { ExamAttemptRecord, StudentExamSummary, SubjectColorKey } from '../../types';
 import {
   Calendar,
   CheckCircle2,
   ChevronRight,
   Clock,
+  FileBarChart2,
   Lock,
+  Play,
   RotateCcw,
   Trophy,
 } from 'lucide-react';
@@ -222,9 +224,17 @@ interface StudentExamCardProps {
   latestPracticeAttempt?: ExamAttemptRecord;
   /** Opens the Exam Entry screen showing the exact two modes: OMR & এখানেই দিন */
   onOpenExam?: (exam: StudentExamSummary) => void;
+  /** Optional dedicated retake handler; falls back to onOpenExam */
+  onRetake?: (exam: StudentExamSummary) => void;
   /** Optional backward-compatible direct handlers */
   onAttendOnline?: (exam: StudentExamSummary, mode: 'online' | 'omr_digital') => void;
   onViewResult?: (exam: StudentExamSummary, attempt: ExamAttemptRecord) => void;
+  /** Called when user clicks Result on an ended exam with no saved result or locked-no-answers OMR */
+  onViewUnavailableResult?: (
+    exam: StudentExamSummary,
+    reason: 'no_attempt' | 'locked_no_answers',
+    attempt?: ExamAttemptRecord
+  ) => void;
   onViewLeaderboard?: (exam: StudentExamSummary) => void;
 }
 
@@ -247,29 +257,83 @@ export const StudentExamCard: React.FC<StudentExamCardProps> = ({
   officialAttempt,
   latestPracticeAttempt,
   onOpenExam,
+  onRetake,
   onAttendOnline,
   onViewResult,
+  onViewUnavailableResult,
   onViewLeaderboard,
 }) => {
   const { language } = useLanguage();
   const color = resolveSubjectColorIdentity(exam.subjectTitle, subjectColorKey);
-  const phase = getExamSchedulePhase(exam, serverNowMs);
-  const leaderboardReady = isLeaderboardUnlocked(exam, serverNowMs);
-
-  const hasInProgressOfficial = officialAttempt?.status === 'in_progress';
-  const hasSubmittedOfficial = officialAttempt?.status === 'submitted';
-  const hasSubmittedPractice = latestPracticeAttempt?.status === 'submitted';
-  const resultToShow = hasSubmittedOfficial
-    ? officialAttempt
-    : hasSubmittedPractice
-    ? latestPracticeAttempt
-    : null;
+  const actionState = resolveExamCardActionState({
+    exam,
+    serverNowMs,
+    officialAttempt,
+    latestPracticeAttempt,
+  });
+  const {
+    phase,
+    leaderboardReady,
+    isLockedOmrWithSaved,
+    isLockedOmrNoAnswers,
+    hasInProgressOfficial,
+    hasSubmittedOfficial,
+    hasSubmittedPractice,
+    resultAttempt,
+    resultKind,
+  } = actionState;
 
   const handleCardOpen = () => {
     if (onOpenExam) {
       onOpenExam(exam);
     } else if (onAttendOnline && phase !== 'upcoming') {
       onAttendOnline(exam, exam.onlineExamEnabled ? 'online' : 'omr_digital');
+    }
+  };
+
+  const handleTakeExamClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (onOpenExam) {
+      onOpenExam(exam);
+    } else if (onAttendOnline) {
+      onAttendOnline(exam, exam.onlineExamEnabled ? 'online' : 'omr_digital');
+    }
+  };
+
+  const handleRetakeClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (onRetake) {
+      onRetake(exam);
+    } else if (onOpenExam) {
+      onOpenExam(exam);
+    } else if (onAttendOnline) {
+      onAttendOnline(exam, exam.onlineExamEnabled ? 'online' : 'omr_digital');
+    }
+  };
+
+  const handleResultClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (resultAttempt && onViewResult) {
+      onViewResult(exam, resultAttempt);
+      return;
+    }
+    if (resultKind === 'locked_no_answers' && onViewUnavailableResult) {
+      onViewUnavailableResult(exam, 'locked_no_answers', officialAttempt);
+      return;
+    }
+    if (onViewUnavailableResult) {
+      onViewUnavailableResult(exam, 'no_attempt');
+      return;
+    }
+    if (onOpenExam) {
+      onOpenExam(exam);
+    }
+  };
+
+  const handleLeaderboardClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (onViewLeaderboard) {
+      onViewLeaderboard(exam);
     }
   };
 
@@ -341,86 +405,126 @@ export const StudentExamCard: React.FC<StudentExamCardProps> = ({
           </p>
         )}
 
-        {/* Attempt / Result / Leaderboard Footer */}
-        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-subtle)] text-xs">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-            {hasSubmittedOfficial ? (
-              !leaderboardReady ? (
+        {/* Status Strip + Conditional Phase Action Buttons */}
+        <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+              {hasSubmittedOfficial && officialAttempt ? (
+                !leaderboardReady ? (
+                  <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    {language === 'bn' ? 'জমা সম্পন্ন · ফলাফল প্রকাশের অপেক্ষা' : 'Submitted · Result Pending'}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    {language === 'bn' ? 'ফলাফল:' : 'Result:'}{' '}
+                    {officialAttempt.obtainedMarks}/{officialAttempt.totalMarks}
+                  </span>
+                )
+              ) : hasSubmittedPractice && latestPracticeAttempt ? (
+                <span className="inline-flex items-center gap-1 font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  {latestPracticeAttempt.isLateSubmission
+                    ? language === 'bn'
+                      ? 'অনুশীলন/বিলম্বিত:'
+                      : 'Practice/Late:'
+                    : language === 'bn'
+                    ? 'অনুশীলন:'
+                    : 'Practice:'}{' '}
+                  {latestPracticeAttempt.obtainedMarks}/{latestPracticeAttempt.totalMarks}
+                </span>
+              ) : isLockedOmrWithSaved ? (
+                <span className="inline-flex items-center gap-1 font-semibold text-indigo-500 dark:text-indigo-300">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  {leaderboardReady
+                    ? language === 'bn'
+                      ? 'সংরক্ষিত · ফলাফল দেখুন'
+                      : 'Saved · View Result'
+                    : language === 'bn'
+                    ? 'সংরক্ষিত · ফলাফলের অপেক্ষা'
+                    : 'Saved · Result Pending'}
+                </span>
+              ) : isLockedOmrNoAnswers ? (
+                <span className="inline-flex items-center gap-1 font-semibold text-violet-500 dark:text-violet-300">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  {language === 'bn' ? 'প্রবেশ সম্পন্ন · ফলাফল নেই' : 'Entered · No Result'}
+                </span>
+              ) : hasInProgressOfficial ? (
                 <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
                   <Clock className="w-3.5 h-3.5 shrink-0" />
-                  {language === 'bn' ? 'জমা সম্পন্ন · ফলাফল প্রকাশের অপেক্ষা' : 'Submitted · Result Pending'}
+                  {language === 'bn' ? 'চলমান অ্যাটেম্পট' : 'In Progress'}
+                </span>
+              ) : phase === 'ended' ? (
+                <span className="text-[var(--text-muted)] font-medium">
+                  {language === 'bn' ? 'OMR অনুশীলন উপলব্ধ' : 'OMR available'}
+                </span>
+              ) : phase === 'upcoming' ? (
+                <span className="text-[var(--text-muted)] font-medium">
+                  {language === 'bn' ? 'নির্ধারিত সময়ে শুরু' : 'Scheduled'}
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  {language === 'bn' ? 'ফলাফল:' : 'Result:'}{' '}
-                  {officialAttempt.obtainedMarks}/{officialAttempt.totalMarks}
+                <span className={`${color.textAccentClass} font-semibold`}>
+                  {language === 'bn' ? 'OMR · এখানেই দিন' : 'OMR · Online'}
                 </span>
-              )
-            ) : hasSubmittedPractice ? (
-              <span className="inline-flex items-center gap-1 font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                {latestPracticeAttempt.isLateSubmission
-                  ? language === 'bn'
-                    ? 'অনুশীলন/বিলম্বিত:'
-                    : 'Practice/Late:'
-                  : language === 'bn'
-                  ? 'অনুশীলন:'
-                  : 'Practice:'}{' '}
-                {latestPracticeAttempt.obtainedMarks}/{latestPracticeAttempt.totalMarks}
-              </span>
-            ) : hasInProgressOfficial ? (
-              <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
-                <Clock className="w-3.5 h-3.5 shrink-0" />
-                {language === 'bn' ? 'চলমান অ্যাটেম্পট' : 'In Progress'}
-              </span>
-            ) : phase === 'ended' ? (
-              <span className="text-[var(--text-muted)] font-medium">
-                {language === 'bn' ? 'OMR অনুশীলন উপলব্ধ' : 'OMR available'}
-              </span>
-            ) : phase === 'upcoming' ? (
-              <span className="text-[var(--text-muted)] font-medium">
-                {language === 'bn' ? 'নির্ধারিত সময়ে শুরু' : 'Scheduled'}
-              </span>
-            ) : (
-              <span className={`${color.textAccentClass} font-semibold`}>
-                {language === 'bn' ? 'OMR · এখানেই দিন' : 'OMR · Online'}
-              </span>
+              )}
+            </div>
+
+            {phase === 'upcoming' && (
+              <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--brand-primary)] group-hover:translate-x-0.5 transition-all shrink-0" />
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {resultToShow && onViewResult && (
+          {/* LIVE EXAM: Single Primary Action Button "পরীক্ষা দিন" */}
+          {phase === 'live' && (
+            <button
+              id={`exam-card-take-btn-${exam.id}`}
+              type="button"
+              onClick={handleTakeExamClick}
+              className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[var(--brand-primary)] hover:opacity-92 text-white text-xs sm:text-[13px] font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+              <span>পরীক্ষা দিন</span>
+            </button>
+          )}
+
+          {/* ENDED EXAM: Exactly Three Responsive Buttons — Retake, Result, Leaderboard */}
+          {phase === 'ended' && (
+            <div className="grid grid-cols-[minmax(0,0.88fr)_minmax(0,0.84fr)_minmax(0,1.28fr)] gap-1.5 sm:gap-2 w-full">
               <button
+                id={`exam-card-retake-btn-${exam.id}`}
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onViewResult(exam, resultToShow);
-                }}
-                className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-input)] border border-[var(--border-color)] text-[11px] font-semibold text-[var(--text-heading)] cursor-pointer"
+                onClick={handleRetakeClick}
+                className="min-w-0 min-h-[38px] px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-input)] border border-[var(--border-color)] text-[var(--text-heading)] text-[10.5px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 transition-all active:scale-[0.97] cursor-pointer"
               >
-                {language === 'bn' ? 'ফলাফল' : 'Result'}
+                <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 text-sky-500" />
+                <span className="whitespace-nowrap">Retake</span>
               </button>
-            )}
-            {leaderboardReady && onViewLeaderboard ? (
+
               <button
+                id={`exam-card-result-btn-${exam.id}`}
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onViewLeaderboard(exam);
-                }}
-                className="px-2 py-1 rounded-lg bg-amber-500/12 border border-amber-500/25 text-amber-700 dark:text-amber-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                aria-label="Leaderboard"
+                onClick={handleResultClick}
+                className="min-w-0 min-h-[38px] px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-[var(--brand-primary)]/12 hover:bg-[var(--brand-primary)]/20 border border-[var(--brand-primary)]/30 text-[var(--brand-primary)] text-[10.5px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 transition-all active:scale-[0.97] cursor-pointer"
               >
-                <Trophy className="w-3 h-3" />
+                <FileBarChart2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">Result</span>
               </button>
-            ) : hasSubmittedOfficial ? (
-              <Lock className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            ) : null}
-            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--brand-primary)] group-hover:translate-x-0.5 transition-all" />
-          </div>
+
+              <button
+                id={`exam-card-leaderboard-btn-${exam.id}`}
+                type="button"
+                onClick={handleLeaderboardClick}
+                className="min-w-0 min-h-[38px] px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[10.5px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 transition-all active:scale-[0.97] cursor-pointer"
+              >
+                <Trophy className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">Leaderboard</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </article>
   );
 };
+

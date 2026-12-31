@@ -1843,6 +1843,42 @@
         "status", "setsLocked", "hasStartedStudents", "setsGeneratedAt", "questionSets",
         "createdAt", "updatedAt", "createdBy"
       ]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Owner-only Online and Digital OMR exam attempt enforcing single Official attempt, OMR one-time-entry lock, and immutable submitted state",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "chapterId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "attemptType": { "type": "string", "enum": ["official", "practice"] },
+        "mode": { "type": "string", "enum": ["online", "omr_digital"] },
+        "setCode": { "type": "string", "enum": ["A", "B", "C", "D"] },
+        "status": { "type": "string", "enum": ["in_progress", "submitted"] },
+        "selectedAnswers": { "type": "object" },
+        "rawObtainedMarks": { "type": "number", "minimum": 0 },
+        "obtainedMarks": { "type": "number", "minimum": 0 },
+        "negativeDeduction": { "type": "number", "minimum": 0 },
+        "totalMarks": { "type": "number", "minimum": 0 },
+        "omrEnteredAt": { "type": "string", "maxLength": 64 },
+        "omrExitedAt": { "type": ["string", "null"], "maxLength": 64 },
+        "omrLocked": { "type": "boolean" },
+        "omrHasSavedAnswers": { "type": "boolean" },
+        "omrExitReason": { "type": "string", "enum": ["submitted", "exit_with_answers", "exit_no_answers", "reentry_blocked"] },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "submittedAt": { "type": ["string", "null"], "maxLength": 64 },
+        "deadlineAt": { "type": ["string", "null"], "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id", "examId", "courseId", "subjectId", "chapterId",
+        "studentUid", "attemptType", "mode", "setCode", "status",
+        "selectedAnswers", "startedAt", "updatedAt"
+      ]
     }
   },
   "firestore": {

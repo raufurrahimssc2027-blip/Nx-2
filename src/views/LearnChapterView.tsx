@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useApp } from '../context/AppContext';
 import { useEffectiveCourse } from '../hooks/useEffectiveCourse';
+import { useServerClock } from '../hooks/useServerClock';
 import { TopBar } from '../components/common/TopBar';
 import { EmptyState } from '../components/common/EmptyState';
 import { AnimatedView } from '../components/common/AnimatedView';
@@ -101,7 +102,7 @@ export const LearnChapterView: React.FC = () => {
   const [activeChapterTab, setActiveChapterTab] = useState<'lectures' | 'exams'>('lectures');
   const [chapterExams, setChapterExams] = useState<StudentExamSummary[]>([]);
   const [isLoadingChapterExams, setIsLoadingChapterExams] = useState(false);
-  const [serverNowMs, setServerNowMs] = useState<number>(() => Date.now());
+  const { serverNowMs, syncFromServerMs } = useServerClock(chapterExams);
   const [examAttemptsMap, setExamAttemptsMap] = useState<
     Record<string, { official?: ExamAttemptRecord; latestPractice?: ExamAttemptRecord }>
   >({});
@@ -145,7 +146,7 @@ export const LearnChapterView: React.FC = () => {
       .then(([examRes, attemptsRes]) => {
         if (cancelled) return;
         setChapterExams(examRes.exams);
-        setServerNowMs(examRes.serverNowMs);
+        syncFromServerMs(examRes.serverNowMs);
         setExamAttemptsMap(attemptsRes);
       })
       .finally(() => {
@@ -614,8 +615,24 @@ export const LearnChapterView: React.FC = () => {
                         serverNowMsHint: serverNowMs,
                       })
                     }
+                    onRetake={(targetExam) =>
+                      setActiveExamModal({
+                        kind: 'entry',
+                        exam: targetExam,
+                        existingOfficialAttempt: examAttemptsMap[targetExam.id]?.official || null,
+                        latestPracticeAttempt: examAttemptsMap[targetExam.id]?.latestPractice || null,
+                        serverNowMsHint: serverNowMs,
+                      })
+                    }
                     onViewResult={(targetExam, attempt) =>
                       setActiveExamModal({ kind: 'result', exam: targetExam, attempt })
+                    }
+                    onViewUnavailableResult={(targetExam, reason, attempt) =>
+                      setActiveExamModal(
+                        reason === 'locked_no_answers'
+                          ? { kind: 'omr_locked_no_answers', exam: targetExam, attempt }
+                          : { kind: 'no_result', exam: targetExam }
+                      )
                     }
                     onViewLeaderboard={(targetExam) =>
                       setActiveExamModal({ kind: 'leaderboard', exam: targetExam })
