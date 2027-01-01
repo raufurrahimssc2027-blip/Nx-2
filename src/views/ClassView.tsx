@@ -486,7 +486,7 @@ export const ClassView: React.FC = () => {
         </AnimatedView>
 
         {/* Class Overview Header */}
-        <AnimatedView glow="blue" glowLevel={1}>
+        <AnimatedView glow="brand" glowLevel={1}>
         <div className="p-5 sm:p-6 rounded-3xl glass-panel shadow-md space-y-3">
           <h1 className="nx-h2 app-heading">
             {classTitle}
@@ -503,7 +503,7 @@ export const ClassView: React.FC = () => {
         </AnimatedView>
 
         {/* Sources (উৎসসমূহ) Section */}
-        <AnimatedView glow="indigo" glowLevel={1}>
+        <AnimatedView glow="brand" glowLevel={1}>
         <div id="class-sources-section" className="p-5 sm:p-6 rounded-3xl glass-panel shadow-md space-y-3.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -539,7 +539,7 @@ export const ClassView: React.FC = () => {
                     <div
                       className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${
                         isSourceActive && !isExternal
-                          ? 'bg-[var(--brand-primary)] text-white shadow-2xs'
+                          ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)] shadow-2xs'
                           : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)] group-hover:text-[var(--brand-primary)]'
                       }`}
                     >
@@ -556,7 +556,7 @@ export const ClassView: React.FC = () => {
                           {sourceTitle}
                         </h4>
                         {isSourceActive && !isExternal && (
-                          <span className="px-2 py-0.5 rounded-md bg-[var(--brand-primary)] text-white text-[10px] font-bold tracking-tight">
+                          <span className="px-2 py-0.5 rounded-md bg-[var(--brand-primary)] text-[var(--brand-on-primary)] text-[10px] font-bold tracking-tight">
                             {t('activeSourceBadge')}
                           </span>
                         )}
@@ -572,7 +572,7 @@ export const ClassView: React.FC = () => {
                     type="button"
                     className={`px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl text-[10px] sm:text-xs font-semibold flex items-center gap-1 flex-shrink-0 transition-all cursor-pointer button-text ${
                       isSourceActive && !isExternal
-                        ? 'bg-[var(--brand-primary)] text-white shadow-2xs'
+                        ? 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)] shadow-2xs'
                         : 'glass-pill text-[var(--text-primary)] hover:bg-[var(--brand-soft)] hover:text-[var(--brand-primary)]'
                     }`}
                   >
@@ -601,7 +601,7 @@ export const ClassView: React.FC = () => {
         </AnimatedView>
 
         {/* Slide (লেকচার স্লাইড) Section */}
-        <AnimatedView glow="blue" glowLevel={1}>
+        <AnimatedView glow="brand" glowLevel={1}>
         <div id="class-slide-section" className="p-5 sm:p-6 rounded-3xl glass-panel shadow-md space-y-3.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -729,11 +729,11 @@ export const ClassView: React.FC = () => {
 
         {/* Additional Learning Resources Section */}
         {Array.isArray(selectedClass.resources) && selectedClass.resources.length > 0 && (
-          <AnimatedView glow="blue" glowLevel={1}>
+          <AnimatedView glow="brand" glowLevel={1}>
             <div id="class-resources-section" className="p-5 sm:p-6 rounded-3xl glass-panel shadow-md space-y-3.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <LinkIcon className="w-4 h-4 text-blue-600" />
+                  <LinkIcon className="w-4 h-4 text-[var(--brand-primary)]" />
                   <h2 className="text-xs sm:text-sm font-semibold text-[var(--text-heading)]">
                     {language === 'bn' ? 'সহায়ক রিসোর্স ও লিংক' : 'Learning Resources & Links'}
                   </h2>
@@ -750,14 +750,14 @@ export const ClassView: React.FC = () => {
                     href={res.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="p-3.5 sm:p-4 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] hover:border-blue-500/50 transition-all flex items-center justify-between gap-3 group"
+                    className="p-3.5 sm:p-4 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] hover:border-[var(--brand-primary)]/50 transition-all flex items-center justify-between gap-3 group"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                      <div className="w-9 h-9 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-primary)] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
                         <LinkIcon className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
-                        <h4 className="text-xs sm:text-sm font-semibold text-[var(--text-heading)] truncate group-hover:text-blue-600 transition-colors">
+                        <h4 className="text-xs sm:text-sm font-semibold text-[var(--text-heading)] truncate group-hover:text-[var(--brand-primary)] transition-colors">
                           {res.name}
                         </h4>
                         <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
@@ -765,7 +765,7 @@ export const ClassView: React.FC = () => {
                         </p>
                       </div>
                     </div>
-                    <span className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 text-white flex items-center gap-1 shrink-0 shadow-2xs">
+                    <span className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] flex items-center gap-1 shrink-0 shadow-2xs">
                       <span>{language === 'bn' ? 'খুলুন' : 'Open'}</span>
                       <ExternalLink className="w-3 h-3" />
                     </span>

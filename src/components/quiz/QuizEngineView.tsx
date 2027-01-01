@@ -724,8 +724,8 @@ export const QuizEngineView: React.FC<QuizEngineViewProps> = ({
               // Exam / non-practice mode: clean Nexora highlight with NO premature correctness reveal
               cardTone =
                 'bg-[var(--brand-soft)] border-[var(--brand-primary)]/80 text-[var(--brand-primary)] adaptive-glow-edge';
-              badgeTone = 'bg-[var(--brand-primary)] text-white shadow-xs';
-              radioTone = 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white';
+              badgeTone = 'bg-[var(--brand-primary)] text-[var(--brand-on-primary)] shadow-xs';
+              radioTone = 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--brand-on-primary)]';
               optionGlow = 'brand';
             } else if (isCurrentLocked) {
               // Unselected locked options remain readable and clearly non-interactive

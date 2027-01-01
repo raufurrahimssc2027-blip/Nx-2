@@ -66,12 +66,14 @@ export const LearnSubjectView: React.FC = () => {
   );
 
   const chapterMetaList = useMemo(() => {
-    return chapters.map((chapter) => {
-      const lectures = getChapterLectures(chapter);
-      const stats = computeLectureProgress(lectures, completedClassIdSet);
-      const hasFullLecture = lectures.some((lec) => isFullLectureItem(lec));
-      return { chapter, lectures, stats, hasFullLecture };
-    });
+    return chapters
+      .map((chapter) => {
+        const lectures = getChapterLectures(chapter);
+        const stats = computeLectureProgress(lectures, completedClassIdSet);
+        const hasFullLecture = lectures.some((lec) => isFullLectureItem(lec));
+        return { chapter, lectures, stats, hasFullLecture };
+      })
+      .filter((entry) => entry.lectures.length > 0);
   }, [chapters, completedClassIdSet]);
 
 
@@ -157,10 +159,10 @@ export const LearnSubjectView: React.FC = () => {
                 {subjectTitle}
               </h2>
               <p className="nx-meta font-normal text-[var(--text-secondary)] tabular-nums">
-                {chapters.length}{' '}
+                {chapterMetaList.length}{' '}
                 {language === 'bn'
                   ? 'টি অধ্যায়'
-                  : chapters.length === 1
+                  : chapterMetaList.length === 1
                   ? 'chapter'
                   : 'chapters'}
                 <span aria-hidden="true" className="mx-1.5 text-[var(--text-muted)]">·</span>
@@ -217,10 +219,10 @@ export const LearnSubjectView: React.FC = () => {
               {language === 'bn' ? 'অধ্যায়সমূহ' : 'Chapters'}
             </h3>
             <span className="text-xs font-semibold text-[var(--text-secondary)] tabular-nums">
-              {chapters.length}{' '}
+              {chapterMetaList.length}{' '}
               {language === 'bn'
                 ? 'টি অধ্যায়'
-                : chapters.length === 1
+                : chapterMetaList.length === 1
                 ? 'chapter'
                 : 'chapters'}
             </span>
@@ -267,7 +269,7 @@ export const LearnSubjectView: React.FC = () => {
                       type="button"
                       id={`learn-chapter-card-${chapter.id}`}
                       onClick={() => openLearnChapter(chapter.id, subject.id, selectedCourse.id)}
-                      className="group w-full text-left rounded-2xl glass-panel hover:border-[var(--brand-primary)]/50 shadow-card interactive-card nexora-soft-card nexora-soft-sheen overflow-hidden flex flex-col transition-[border-color,transform] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                      className="group w-full text-left rounded-2xl colorful-learn-card border interactive-card nexora-soft-card nexora-soft-sheen overflow-hidden flex flex-col active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                     >
                       <LearnGraphicBanner
                         id={chapter.id}
@@ -330,17 +332,19 @@ export const LearnSubjectView: React.FC = () => {
                             </div>
                           </div>
 
-                          <ChevronRight className="w-5 h-5 text-[var(--text-muted)] group-hover:text-[var(--brand-primary)] group-hover:translate-x-0.5 transition-[color,transform] shrink-0 mt-0.5" />
+                          <span className="w-7 h-7 rounded-full colorful-learn-chevron flex items-center justify-center shrink-0 mt-0.5 group-hover:translate-x-0.5">
+                            <ChevronRight className="w-4 h-4" />
+                          </span>
                         </div>
 
                         {stats.total > 0 && stats.completed > 0 && (
                           <div className="pt-1.5 w-full">
-                            <div className="w-full h-1 rounded-full bg-[var(--surface-secondary)] overflow-visible">
+                            <div className="w-full h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-visible">
                               <div
                                 data-glow={stats.percentage > 0 ? (isDone ? 'emerald' : 'brand') : undefined}
                                 data-glow-level={stats.percentage > 0 ? 2 : undefined}
                                 className={`h-full rounded-full transition-[width] duration-300 ${
-                                  isDone ? 'bg-emerald-500' : 'bg-[var(--brand-primary)]'
+                                  isDone ? 'bg-emerald-500' : 'colorful-learn-progress'
                                 } ${stats.percentage > 0 ? 'glow-bar' : ''}`}
                                 style={{ width: `${stats.percentage}%` }}
                               />

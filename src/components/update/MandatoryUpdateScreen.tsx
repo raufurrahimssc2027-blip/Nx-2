@@ -195,7 +195,7 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
                 className={`w-12 h-12 rounded-xl flex items-center justify-center border ${
                   mode === 'maintenance'
                     ? 'bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-300'
-                    : 'bg-gradient-to-br from-blue-600/12 via-indigo-500/12 to-violet-600/15 border-indigo-500/20 text-blue-600 dark:text-indigo-300'
+                    : 'bg-[var(--brand-soft)] border-[var(--brand-primary)]/25 text-[var(--brand-text-emphasis)]'
                 }`}
               >
                 {mode === 'maintenance' ? (
@@ -221,7 +221,7 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
                         isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
                       }`}
                     >
-                      <span className="font-mono font-medium text-blue-600 dark:text-indigo-300">
+                      <span className="font-mono font-medium text-[var(--brand-text-emphasis)]">
                         v{latestVersionName}
                       </span>
                       <span aria-hidden="true">·</span>
@@ -326,7 +326,7 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
                     type="button"
                     onClick={() => onRecheck?.()}
                     disabled={isRechecking}
-                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                    className="w-full min-h-[48px] px-5 py-3 rounded-xl btn-nexora-primary text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-4 h-4 ${isRechecking ? 'animate-spin' : ''}`} />
                     <span>{isRechecking ? 'যাচাই করা হচ্ছে...' : 'পুনরায় যাচাই করুন'}</span>
@@ -336,7 +336,7 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
                     type="button"
                     onClick={() => void handleDownloadClick()}
                     disabled={isOpeningLink}
-                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0C1424]"
+                    className="w-full min-h-[48px] px-5 py-3 rounded-xl btn-nexora-primary text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0C1424]"
                   >
                     {isOpeningLink ? (
                       <RefreshCw className="w-4 h-4 animate-spin" />
@@ -358,13 +358,34 @@ export const MandatoryUpdateScreen: React.FC<MandatoryUpdateScreenProps> = ({
                 )}
 
                 {mode === 'mandatory' && (
-                  <p
-                    className={`text-center text-xs leading-relaxed ${
-                      isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
-                    }`}
-                  >
-                    নতুন ভার্সন ইনস্টল করে অ্যাপ পুনরায় খুললে স্বয়ংক্রিয়ভাবে চালু হবে।
-                  </p>
+                  <div className="space-y-2 pt-0.5">
+                    {onRecheck && !isPreview && (
+                      <button
+                        type="button"
+                        onClick={() => void onRecheck()}
+                        disabled={isRechecking}
+                        className={`w-full min-h-[42px] px-4 py-2 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                          isDark
+                            ? 'text-[#CBD5E1] hover:bg-[#17233A] border border-[#26354F]'
+                            : 'text-[#475569] hover:bg-[#F1F5F9] border border-[#DCE4F2]'
+                        }`}
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isRechecking ? 'animate-spin' : ''}`} />
+                        <span>
+                          {isRechecking
+                            ? 'ভার্সন যাচাই করা হচ্ছে...'
+                            : 'ইনস্টল হয়ে গেছে? আবার যাচাই করুন'}
+                        </span>
+                      </button>
+                    )}
+                    <p
+                      className={`text-center text-xs leading-relaxed ${
+                        isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
+                      }`}
+                    >
+                      নতুন ভার্সন ইনস্টল করে অ্যাপ পুনরায় খুললে স্বয়ংক্রিয়ভাবে চালু হবে।
+                    </p>
+                  </div>
                 )}
 
                 {isPreview && (

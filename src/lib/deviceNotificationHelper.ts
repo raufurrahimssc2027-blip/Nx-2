@@ -40,12 +40,12 @@ export const MISSED_ALERT_CATCHUP_TYPES = new Set<string>([
   'live_reminder',
 ]);
 
-export const MISSED_ALERT_MAX_AGE_MS = 6 * 60 * 60 * 1000; // 6 hours
-export const MAX_SHOWN_DEVICE_NOTIF_IDS = 200;
+export const MISSED_ALERT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days catchup window
+export const MAX_SHOWN_DEVICE_NOTIF_IDS = 300;
 
 /**
- * Resolve the Android notification channel ID for a given notification type.
- */
+  * Resolve the Android notification channel ID for a given notification type.
+  */
 export function resolveNotificationChannelId(type?: string): string {
   switch ((type || '').trim().toLowerCase()) {
     case 'new_class':
@@ -64,13 +64,12 @@ export function resolveNotificationChannelId(type?: string): string {
 }
 
 /**
- * Determine which incoming unread notifications should trigger an immediate device notification.
- * - Excludes streak reminders (handled directly by native scheduled streak alarm + FCM).
- * - Deduplicates strictly using alreadyShownIds.
- * - On initial snapshot load, seeds old IDs without spamming and catches up at most 2 recent
- *   unread class/live alerts created within the last 6 hours.
- * - On subsequent real-time updates, fires immediately for every new unread eligible notification.
- */
+  * Determine which incoming unread notifications should trigger an immediate device notification.
+  * - Excludes streak reminders (handled directly by native scheduled streak alarm + FCM).
+  * - Deduplicates strictly using alreadyShownIds.
+  * - On initial snapshot load, catches up unread class/live alerts created within the last 7 days.
+  * - On subsequent real-time updates, fires immediately for every new unread eligible notification.
+  */
 export function selectNewDeviceNotificationsToFire<T extends DeviceNotifiableItem>(params: {
   incomingList: T[];
   alreadyShownIds: Iterable<string>;
@@ -80,7 +79,7 @@ export function selectNewDeviceNotificationsToFire<T extends DeviceNotifiableIte
   maxCatchupOnInitialLoad?: number;
 }): SelectDeviceNotificationsResult<T> {
   const nowMs = params.nowMs ?? Date.now();
-  const maxCatchup = params.maxCatchupOnInitialLoad ?? 2;
+  const maxCatchup = params.maxCatchupOnInitialLoad ?? 50;
   const shownList = Array.from(
     new Set(
       Array.from(params.alreadyShownIds || [])

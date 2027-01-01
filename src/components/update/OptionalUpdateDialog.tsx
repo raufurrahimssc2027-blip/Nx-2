@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -42,6 +42,11 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [entered, setEntered] = useState(false);
 
+  const onDismissLaterRef = useRef(onDismissLater);
+  onDismissLaterRef.current = onDismissLater;
+  const tutorialOpenRef = useRef(tutorialOpen);
+  tutorialOpenRef.current = tutorialOpen;
+
   const tutorialCheck = useMemo(
     () => validateYouTubeTutorialUrl(update?.tutorialVideoUrl || update?.tutorialYoutubeUrl || ''),
     [update?.tutorialVideoUrl, update?.tutorialYoutubeUrl]
@@ -71,8 +76,8 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !tutorialOpen) {
-        onDismissLater();
+      if (e.key === 'Escape' && !tutorialOpenRef.current) {
+        onDismissLaterRef.current();
       }
     };
 
@@ -87,7 +92,7 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
       window.removeEventListener('touchmove', preventBackgroundTouch);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onDismissLater, tutorialOpen]);
+  }, [isPreview]);
 
   const apkUrl = (update?.apkUrl || update?.apkDriveUrl || '').trim();
   const latestVersionName = update?.latestVersionName || update?.versionName || '1.0.0';
@@ -162,14 +167,14 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
           >
             {/* Top row: subtle label + close button */}
             <div className="flex items-start justify-between gap-3">
-              <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-600/12 via-indigo-500/12 to-violet-600/15 border border-indigo-500/20 text-blue-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-xl bg-[var(--brand-soft)] border border-[var(--brand-primary)]/25 text-[var(--brand-text-emphasis)] flex items-center justify-center shrink-0">
                 <Download className="w-5 h-5" />
               </div>
 
               <button
                 type="button"
                 onClick={onDismissLater}
-                className={`w-9 h-9 -mr-1 -mt-1 rounded-xl flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                className={`w-9 h-9 -mr-1 -mt-1 rounded-xl flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
                   isDark
                     ? 'hover:bg-[#17233A] text-[#94A3B8] hover:text-[#E2E8F0]'
                     : 'hover:bg-[#F1F5F9] text-[#64748B] hover:text-[#1E293B]'
@@ -195,7 +200,7 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
                     isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
                   }`}
                 >
-                  <span className="font-mono font-medium text-blue-600 dark:text-indigo-300">
+                  <span className="font-mono font-medium text-[var(--brand-text-emphasis)]">
                     v{latestVersionName}
                   </span>
                   <span aria-hidden="true">·</span>
@@ -307,7 +312,7 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
                   type="button"
                   onClick={() => void handleDownloadClick()}
                   disabled={isOpeningLink}
-                  className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0C1424]"
+                  className="w-full min-h-[48px] px-5 py-3 rounded-xl btn-nexora-primary text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0C1424]"
                 >
                   {isOpeningLink ? (
                     <RefreshCw className="w-4 h-4 animate-spin" />
@@ -331,7 +336,7 @@ export const OptionalUpdateDialog: React.FC<OptionalUpdateDialogProps> = ({
               <button
                 type="button"
                 onClick={onDismissLater}
-                className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
                   isDark
                     ? 'text-[#CBD5E1] hover:bg-[#17233A]'
                     : 'text-[#475569] hover:bg-[#F1F5F9]'

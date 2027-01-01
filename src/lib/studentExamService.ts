@@ -47,8 +47,10 @@ export const EXAM_LEADERBOARDS_COLLECTION = 'examLeaderboards';
 
 const SET_CODES: readonly OmrSetCode[] = ['A', 'B', 'C', 'D'];
 const LOCAL_PRACTICE_ATTEMPTS_PREFIX = 'nexora_exam_practice_';
+const LOCAL_OFFICIAL_ATTEMPTS_PREFIX = 'nexora_exam_official_';
 const LOCAL_ACTIVE_ATTEMPT_PREFIX = 'nexora_exam_active_';
 const LOCAL_DRAFT_PREFIX = 'nexora_exam_draft_';
+const EXAM_LEADERBOARD_CACHE_PREFIX = 'pub:examLb:';
 const IDB_NAME = 'nexora_exam_recovery_db';
 const IDB_STORE = 'drafts';
 
@@ -171,6 +173,70 @@ function saveLocalPracticeAttempt(attempt: ExamAttemptRecord): void {
     const existing = readLocalPracticeAttemptsMap(attempt.courseId, attempt.studentUid);
     existing[attempt.examId] = attempt;
     window.localStorage.setItem(key, JSON.stringify(existing));
+  } catch {
+    // ignore
+  }
+}
+
+export function isFirestoreQuotaOrUnavailableError(err: unknown): boolean {
+  const codeRaw = (err as any)?.code;
+  const code = String(codeRaw ?? '').toLowerCase();
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  return (
+    codeRaw === 8 ||
+    code === 'resource-exhausted' ||
+    code === 'resource_exhausted' ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('quota exceeded') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('server_quota_exhausted')
+  );
+}
+
+function readLocalOfficialAttemptsMap(
+  courseId: string,
+  studentUid: string
+): Record<string, ExamAttemptRecord> {
+  const result: Record<string, ExamAttemptRecord> = {};
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return result;
+    const raw = window.localStorage.getItem(`${LOCAL_OFFICIAL_ATTEMPTS_PREFIX}${studentUid}_${courseId}`);
+    if (!raw) return result;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Record<string, ExamAttemptRecord>;
+    }
+  } catch {
+    // ignore
+  }
+  return result;
+}
+
+function saveLocalOfficialAttempt(attempt: ExamAttemptRecord): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (!attempt.studentUid || !attempt.courseId || !attempt.examId) return;
+    const key = `${LOCAL_OFFICIAL_ATTEMPTS_PREFIX}${attempt.studentUid}_${attempt.courseId}`;
+    const existing = readLocalOfficialAttemptsMap(attempt.courseId, attempt.studentUid);
+    existing[attempt.examId] = attempt;
+    window.localStorage.setItem(key, JSON.stringify(existing));
+  } catch {
+    // ignore
+  }
+}
+
+function upsertCachedLeaderboardEntry(examId: string, entry: ExamLeaderboardEntry): void {
+  if (!examId || !entry?.studentUid) return;
+  try {
+    const cacheKey = `${EXAM_LEADERBOARD_CACHE_PREFIX}${examId}`;
+    const existing = getCachedViewDataSync<ExamLeaderboardEntry[]>(cacheKey);
+    const list = Array.isArray(existing)
+      ? existing.filter((e) => e && e.studentUid !== entry.studentUid)
+      : [];
+    list.push(entry);
+    setCachedViewData(cacheKey, rankExamLeaderboardEntries(list));
   } catch {
     // ignore
   }
@@ -485,6 +551,20 @@ export function getCachedStudentExamAttemptsSync(
     }
   }
 
+  const localOfficials = readLocalOfficialAttemptsMap(courseId, studentUid);
+  for (const [examId, rec] of Object.entries(localOfficials)) {
+    if (!map[examId]) map[examId] = {};
+    const cur = map[examId].official;
+    if (
+      !cur ||
+      (cur.status !== 'submitted' && rec.status === 'submitted') ||
+      (cur.status !== 'submitted' && !cur.omrLocked && rec.omrLocked) ||
+      new Date(rec.updatedAt || 0).getTime() >= new Date(cur.updatedAt || 0).getTime()
+    ) {
+      map[examId].official = rec;
+    }
+  }
+
   const localPractices = readLocalPracticeAttemptsMap(courseId, studentUid);
   for (const [examId, rec] of Object.entries(localPractices)) {
     if (!map[examId]) map[examId] = {};
@@ -749,7 +829,12 @@ export async function getStudentExamAttemptsForCourse(
     return getCachedStudentExamAttemptsSync(courseId, studentUid);
   }
 
-  // Always hydrate local Practice attempts with 0 Firestore reads
+  // Always hydrate local Official & Practice attempts with 0 Firestore reads (survives quota limits!)
+  const localOfficials = readLocalOfficialAttemptsMap(courseId, studentUid);
+  for (const [examId, rec] of Object.entries(localOfficials)) {
+    if (!map[examId]) map[examId] = {};
+    map[examId].official = rec;
+  }
   const localPractices = readLocalPracticeAttemptsMap(courseId, studentUid);
   for (const [examId, rec] of Object.entries(localPractices)) {
     if (!map[examId]) map[examId] = {};
@@ -768,7 +853,15 @@ export async function getStudentExamAttemptsForCourse(
       const rec = { ...(d.data() as ExamAttemptRecord), id: d.id };
       if (!map[rec.examId]) map[rec.examId] = {};
       if (rec.attemptType === 'official') {
-        map[rec.examId].official = rec;
+        const localOff = map[rec.examId].official;
+        if (
+          !localOff ||
+          rec.status === 'submitted' ||
+          (localOff.status !== 'submitted' &&
+            new Date(rec.updatedAt || 0).getTime() >= new Date(localOff.updatedAt || 0).getTime())
+        ) {
+          map[rec.examId].official = rec;
+        }
       } else {
         const prev = map[rec.examId].latestPractice;
         if (!prev || new Date(rec.updatedAt || 0).getTime() >= new Date(prev.updatedAt || 0).getTime()) {
@@ -778,7 +871,7 @@ export async function getStudentExamAttemptsForCourse(
     }
     setCachedViewData(cacheKey, map);
   } catch (err) {
-    console.warn('[StudentExamService] Could not fetch student attempts:', err);
+    console.warn('[StudentExamService] Could not fetch student attempts (using local cache):', err);
     return getCachedStudentExamAttemptsSync(courseId, studentUid);
   }
   return map;
@@ -847,22 +940,74 @@ export async function fetchExamQuestionsForStudent(params: {
 
   // 4. Last-resort single fallback (cached immediately so it never burns quota twice)
   const serverNowMs = await fetchAuthoritativeServerTimeMs();
-  const pubSnap = await getDoc(doc(db, OMR_EXAM_PUBLIC_COLLECTION, exam.id));
-  const pubData = pubSnap.exists() ? (pubSnap.data() as StudentExamSummary & { questionIds?: string[] }) : null;
+  try {
+    const pubSnap = await getDoc(doc(db, OMR_EXAM_PUBLIC_COLLECTION, exam.id));
+    const pubData = pubSnap.exists()
+      ? (pubSnap.data() as StudentExamSummary & { questionIds?: string[] })
+      : null;
 
-  if (Array.isArray(pubData?.publicQuestions) && pubData.publicQuestions.length > 0) {
-    const questions: StudentExamQuestion[] = pubData.publicQuestions.map((q, idx) => {
-      const imageUrl = sanitizeExamImageUrl(q.imageUrl);
-      const optionImages = sanitizeOptionImages(q.optionImages);
+    if (Array.isArray(pubData?.publicQuestions) && pubData.publicQuestions.length > 0) {
+      const questions: StudentExamQuestion[] = pubData.publicQuestions.map((q, idx) => {
+        const imageUrl = sanitizeExamImageUrl(q.imageUrl);
+        const optionImages = sanitizeOptionImages(q.optionImages);
+        return {
+          id: q.id,
+          position: idx + 1,
+          question: q.question,
+          options: Array.isArray(q.options) ? q.options : ['A', 'B', 'C', 'D'],
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(optionImages ? { optionImages } : {}),
+        };
+      });
+      setCachedViewData(examCacheKey, questions);
       return {
-        id: q.id,
-        position: idx + 1,
-        question: q.question,
-        options: Array.isArray(q.options) ? q.options : ['A', 'B', 'C', 'D'],
-        ...(imageUrl ? { imageUrl } : {}),
-        ...(optionImages ? { optionImages } : {}),
+        setCode: chosenSet,
+        setLabel: exam.setLabels?.[chosenSet] || `Set ${chosenSet}`,
+        questions,
+        serverNowMs,
+        source: 'firestore_fallback',
       };
+    }
+
+    const questionIds: string[] = Array.isArray(pubData?.questionIds) ? pubData!.questionIds : [];
+    const qSnap = await getDocs(
+      query(
+        collection(db, 'quizQuestions'),
+        where('courseId', '==', exam.courseId),
+        where('chapterId', '==', exam.chapterId),
+        limit(250)
+      )
+    );
+    const qMap = new Map<string, QuizQuestion>();
+    const rawList: QuizQuestion[] = [];
+    qSnap.docs.forEach((d) => {
+      const q = { ...(d.data() as QuizQuestion), id: d.id };
+      rawList.push(q);
+      qMap.set(d.id, q);
+      if (q.questionId) qMap.set(q.questionId, q);
     });
+
+    // Populate shared Quiz SWR cache so future opens & grading use 0 Firestore reads
+    setCachedViewData(`pub:quizQ:${exam.courseId}:${exam.subjectId}:${exam.chapterId}`, rawList);
+
+    const orderedIds = questionIds.length > 0 ? questionIds : Array.from(qMap.keys());
+    const questions: StudentExamQuestion[] = orderedIds
+      .map((qId, idx) => {
+        const q = qMap.get(qId);
+        if (!q) return null;
+        const imageUrl = sanitizeExamImageUrl(q.questionImageUrl || q.imageUrl);
+        const optionImages = sanitizeOptionImages(q.optionImages);
+        return {
+          id: q.id,
+          position: idx + 1,
+          question: q.question,
+          options: Array.isArray(q.options) ? q.options : ['A', 'B', 'C', 'D'],
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(optionImages ? { optionImages } : {}),
+        };
+      })
+      .filter(Boolean) as StudentExamQuestion[];
+
     setCachedViewData(examCacheKey, questions);
     return {
       setCode: chosenSet,
@@ -871,55 +1016,32 @@ export async function fetchExamQuestionsForStudent(params: {
       serverNowMs,
       source: 'firestore_fallback',
     };
-  }
-
-  const questionIds: string[] = Array.isArray(pubData?.questionIds) ? pubData!.questionIds : [];
-  const qSnap = await getDocs(
-    query(
-      collection(db, 'quizQuestions'),
-      where('courseId', '==', exam.courseId),
-      where('chapterId', '==', exam.chapterId),
-      limit(250)
-    )
-  );
-  const qMap = new Map<string, QuizQuestion>();
-  const rawList: QuizQuestion[] = [];
-  qSnap.docs.forEach((d) => {
-    const q = { ...(d.data() as QuizQuestion), id: d.id };
-    rawList.push(q);
-    qMap.set(d.id, q);
-    if (q.questionId) qMap.set(q.questionId, q);
-  });
-
-  // Populate shared Quiz SWR cache so future opens & grading use 0 Firestore reads
-  setCachedViewData(`pub:quizQ:${exam.courseId}:${exam.subjectId}:${exam.chapterId}`, rawList);
-
-  const orderedIds = questionIds.length > 0 ? questionIds : Array.from(qMap.keys());
-  const questions: StudentExamQuestion[] = orderedIds
-    .map((qId, idx) => {
-      const q = qMap.get(qId);
-      if (!q) return null;
-      const imageUrl = sanitizeExamImageUrl(q.questionImageUrl || q.imageUrl);
-      const optionImages = sanitizeOptionImages(q.optionImages);
+  } catch (err) {
+    // Quota/offline resilience: check any cached set (A/B/C/D) or local quiz cache before failing
+    for (const altSet of SET_CODES) {
+      const cachedAlt = getCachedViewDataSync<StudentExamQuestion[]>(`pub:examQ:${exam.id}:${altSet}`);
+      if (Array.isArray(cachedAlt) && cachedAlt.length > 0) {
+        return {
+          setCode: altSet,
+          setLabel: exam.setLabels?.[altSet] || `Set ${altSet}`,
+          questions: cachedAlt,
+          serverNowMs,
+          source: 'local_cache',
+        };
+      }
+    }
+    const localQuizFallback = resolveQuestionsFromLocalQuizCache(exam);
+    if (localQuizFallback.length > 0) {
       return {
-        id: q.id,
-        position: idx + 1,
-        question: q.question,
-        options: Array.isArray(q.options) ? q.options : ['A', 'B', 'C', 'D'],
-        ...(imageUrl ? { imageUrl } : {}),
-        ...(optionImages ? { optionImages } : {}),
+        setCode: chosenSet,
+        setLabel: exam.setLabels?.[chosenSet] || `Set ${chosenSet}`,
+        questions: localQuizFallback,
+        serverNowMs,
+        source: 'local_cache',
       };
-    })
-    .filter(Boolean) as StudentExamQuestion[];
-
-  setCachedViewData(examCacheKey, questions);
-  return {
-    setCode: chosenSet,
-    setLabel: exam.setLabels?.[chosenSet] || `Set ${chosenSet}`,
-    questions,
-    serverNowMs,
-    source: 'firestore_fallback',
-  };
+    }
+    throw err;
+  }
 }
 
 /**
@@ -1080,35 +1202,11 @@ export async function startOrResumeExamAttempt(params: {
     throw new Error('This exam has not started yet.');
   }
 
-  // Strict OMR one-time-entry lock in Firestore fallback mode as well
+  // Strict OMR one-time-entry lock in Firestore fallback mode (with Quiz-style quota resilience)
   if (mode === 'omr_digital') {
     const officialDocId = getOfficialAttemptDocId(exam.id, uid);
     const officialRef = doc(db, EXAM_ATTEMPTS_COLLECTION, officialDocId);
-    const fallbackOmrResult = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(officialRef);
-      const existing = snap.exists() ? ({ ...(snap.data() as ExamAttemptRecord), id: snap.id }) : null;
-      if (existing) {
-        const outcome = resolveOmrEntryOutcome({ existingAttempt: existing, exam, nowMs: serverNowMs });
-        if (outcome === 'submitted') {
-          return { attempt: existing, omrEntryState: 'submitted' as OmrEntryOutcome, resumed: false, expired: false };
-        }
-        if (outcome === 'locked_with_saved' || outcome === 'locked_no_answers') {
-          if (existing.omrLocked === true) {
-            return { attempt: existing, omrEntryState: outcome, resumed: false, expired: false };
-          }
-          const lockedDoc: ExamAttemptRecord = {
-            ...existing,
-            omrLocked: true,
-            omrExitedAt: existing.omrExitedAt || new Date(serverNowMs).toISOString(),
-            omrHasSavedAnswers: outcome === 'locked_with_saved',
-            omrExitReason: outcome === 'locked_with_saved' ? 'exit_with_answers' : 'exit_no_answers',
-            updatedAt: new Date(serverNowMs).toISOString(),
-          };
-          tx.set(officialRef, lockedDoc, { merge: true });
-          return { attempt: lockedDoc, omrEntryState: outcome, resumed: false, expired: false };
-        }
-      }
-
+    const buildOmrAttempt = (existing: ExamAttemptRecord | null) => {
       const policy = resolveSubmissionPolicy({
         exam,
         mode: 'omr_digital',
@@ -1164,22 +1262,127 @@ export async function startOrResumeExamAttempt(params: {
         omrLocked: false,
         omrHasSavedAnswers: false,
       };
-      tx.set(doc(db, EXAM_ATTEMPTS_COLLECTION, attemptId), created);
-      return {
-        attempt: created,
-        omrEntryState: (policy.attemptType === 'practice' ? 'late_new_entry' : 'new_entry') as OmrEntryOutcome,
-        resumed: false,
-        expired: false,
-      };
-    });
+      return { created, policy };
+    };
+
+    let fallbackOmrResult: {
+      attempt: ExamAttemptRecord;
+      omrEntryState: OmrEntryOutcome;
+      resumed: boolean;
+      expired: boolean;
+    };
+
+    try {
+      fallbackOmrResult = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(officialRef);
+        const existing = snap.exists() ? ({ ...(snap.data() as ExamAttemptRecord), id: snap.id }) : null;
+        if (existing) {
+          const outcome = resolveOmrEntryOutcome({ existingAttempt: existing, exam, nowMs: serverNowMs });
+          if (outcome === 'submitted') {
+            return { attempt: existing, omrEntryState: 'submitted' as OmrEntryOutcome, resumed: false, expired: false };
+          }
+          if (outcome === 'locked_with_saved' || outcome === 'locked_no_answers') {
+            if (existing.omrLocked === true) {
+              return { attempt: existing, omrEntryState: outcome, resumed: false, expired: false };
+            }
+            const lockedDoc: ExamAttemptRecord = {
+              ...existing,
+              omrLocked: true,
+              omrExitedAt: existing.omrExitedAt || new Date(serverNowMs).toISOString(),
+              omrHasSavedAnswers: outcome === 'locked_with_saved',
+              omrExitReason: outcome === 'locked_with_saved' ? 'exit_with_answers' : 'exit_no_answers',
+              updatedAt: new Date(serverNowMs).toISOString(),
+            };
+            tx.set(officialRef, lockedDoc, { merge: true });
+            return { attempt: lockedDoc, omrEntryState: outcome, resumed: false, expired: false };
+          }
+        }
+
+        const { created, policy } = buildOmrAttempt(existing);
+        tx.set(doc(db, EXAM_ATTEMPTS_COLLECTION, created.id), created);
+        return {
+          attempt: created,
+          omrEntryState: (policy.attemptType === 'practice' ? 'late_new_entry' : 'new_entry') as OmrEntryOutcome,
+          resumed: false,
+          expired: false,
+        };
+      });
+    } catch (txErr) {
+      if (!isFirestoreQuotaOrUnavailableError(txErr)) {
+        throw txErr;
+      }
+      console.warn('[StudentExamService] OMR start quota fallback (continuing locally):', txErr);
+      const localMap = getCachedStudentExamAttemptsSync(exam.courseId, uid);
+      const existingLocal =
+        localMap[exam.id]?.official ||
+        existingOfficialAttempt ||
+        readLocalActiveAttempt(uid, exam.id, 'omr_digital') ||
+        null;
+
+      if (existingLocal && existingLocal.attemptType === 'official') {
+        const outcome = resolveOmrEntryOutcome({
+          existingAttempt: existingLocal,
+          exam,
+          nowMs: serverNowMs,
+        });
+        if (outcome === 'submitted') {
+          fallbackOmrResult = {
+            attempt: existingLocal,
+            omrEntryState: 'submitted',
+            resumed: false,
+            expired: false,
+          };
+        } else if (outcome === 'locked_with_saved' || outcome === 'locked_no_answers') {
+          const lockedLocal: ExamAttemptRecord = {
+            ...existingLocal,
+            omrLocked: true,
+            omrExitedAt: existingLocal.omrExitedAt || new Date(serverNowMs).toISOString(),
+            omrHasSavedAnswers: outcome === 'locked_with_saved',
+            omrExitReason: outcome === 'locked_with_saved' ? 'exit_with_answers' : 'exit_no_answers',
+            updatedAt: new Date(serverNowMs).toISOString(),
+          };
+          saveLocalOfficialAttempt(lockedLocal);
+          fallbackOmrResult = {
+            attempt: lockedLocal,
+            omrEntryState: outcome,
+            resumed: false,
+            expired: false,
+          };
+        } else {
+          const { created, policy } = buildOmrAttempt(existingLocal);
+          if (created.attemptType === 'official') saveLocalOfficialAttempt(created);
+          fallbackOmrResult = {
+            attempt: created,
+            omrEntryState: policy.attemptType === 'practice' ? 'late_new_entry' : 'new_entry',
+            resumed: false,
+            expired: false,
+          };
+        }
+      } else {
+        const { created, policy } = buildOmrAttempt(existingLocal);
+        if (created.attemptType === 'official') saveLocalOfficialAttempt(created);
+        fallbackOmrResult = {
+          attempt: created,
+          omrEntryState: policy.attemptType === 'practice' ? 'late_new_entry' : 'new_entry',
+          resumed: false,
+          expired: false,
+        };
+      }
+    }
 
     if (
       fallbackOmrResult.omrEntryState === 'new_entry' ||
       fallbackOmrResult.omrEntryState === 'late_new_entry'
     ) {
       saveLocalActiveAttempt(fallbackOmrResult.attempt);
+      if (fallbackOmrResult.attempt.attemptType === 'official') {
+        saveLocalOfficialAttempt(fallbackOmrResult.attempt);
+      }
     } else {
       clearLocalExamDraft(uid, exam.id, fallbackOmrResult.attempt.id);
+      if (fallbackOmrResult.attempt.attemptType === 'official') {
+        saveLocalOfficialAttempt(fallbackOmrResult.attempt);
+      }
     }
     return {
       ...fallbackOmrResult,
@@ -1374,25 +1577,48 @@ export async function saveAndLockOmrOnExit(params: {
   const serverNowMs = await fetchAuthoritativeServerTimeMs();
   const nowIso = new Date(serverNowMs).toISOString();
   const attemptRef = doc(db, EXAM_ATTEMPTS_COLLECTION, attempt.id);
-  const lockedRecord = await runTransaction(db, async (tx) => {
-    const snap = await tx.get(attemptRef);
-    const cur = snap.exists() ? ({ ...(snap.data() as ExamAttemptRecord), id: snap.id }) : attempt;
-    if (cur.status === 'submitted' || cur.omrLocked) {
-      return cur;
+  let lockedRecord: ExamAttemptRecord;
+  try {
+    lockedRecord = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(attemptRef);
+      const cur = snap.exists() ? ({ ...(snap.data() as ExamAttemptRecord), id: snap.id }) : attempt;
+      if (cur.status === 'submitted' || cur.omrLocked) {
+        return cur;
+      }
+      const updated: ExamAttemptRecord = {
+        ...cur,
+        selectedAnswers,
+        omrLocked: true,
+        omrExitedAt: nowIso,
+        omrHasSavedAnswers: hasLocalAnswers,
+        omrExitReason: hasLocalAnswers ? 'exit_with_answers' : 'exit_no_answers',
+        updatedAt: nowIso,
+      };
+      tx.set(attemptRef, updated);
+      return updated;
+    });
+  } catch (txErr) {
+    if (!isFirestoreQuotaOrUnavailableError(txErr)) {
+      throw txErr;
     }
-    const updated: ExamAttemptRecord = {
-      ...cur,
-      selectedAnswers,
-      omrLocked: true,
-      omrExitedAt: nowIso,
-      omrHasSavedAnswers: hasLocalAnswers,
-      omrExitReason: hasLocalAnswers ? 'exit_with_answers' : 'exit_no_answers',
-      updatedAt: nowIso,
-    };
-    tx.set(attemptRef, updated);
-    return updated;
-  });
+    console.warn('[StudentExamService] OMR save/exit quota fallback (saved locally):', txErr);
+    lockedRecord =
+      attempt.status === 'submitted' || attempt.omrLocked
+        ? attempt
+        : {
+            ...attempt,
+            selectedAnswers,
+            omrLocked: true,
+            omrExitedAt: nowIso,
+            omrHasSavedAnswers: hasLocalAnswers,
+            omrExitReason: hasLocalAnswers ? 'exit_with_answers' : 'exit_no_answers',
+            updatedAt: nowIso,
+          };
+  }
 
+  if (lockedRecord.attemptType === 'official') {
+    saveLocalOfficialAttempt(lockedRecord);
+  }
   updateAttemptsCache(lockedRecord);
   const hasSaved = Boolean(
     lockedRecord.omrHasSavedAnswers || hasNonEmptySelectedAnswers(lockedRecord.selectedAnswers)
@@ -1485,12 +1711,27 @@ export async function evaluateLockedOmrAttempt(params: {
   }
 
   const officialRef = doc(db, EXAM_ATTEMPTS_COLLECTION, getOfficialAttemptDocId(exam.id, uid));
-  const snap = await getDoc(officialRef);
-  if (!snap.exists()) {
+  let existing: ExamAttemptRecord | null = null;
+  try {
+    const snap = await getDoc(officialRef);
+    if (snap.exists()) {
+      existing = { ...(snap.data() as ExamAttemptRecord), id: snap.id };
+    }
+  } catch (err) {
+    if (!isFirestoreQuotaOrUnavailableError(err)) {
+      throw err;
+    }
+    console.warn('[StudentExamService] Locked OMR lookup quota fallback (using local copy):', err);
+  }
+  if (!existing) {
+    const cached = getCachedStudentExamAttemptsSync(exam.courseId, uid);
+    existing = cached[exam.id]?.official || attempt || null;
+  }
+  if (!existing) {
     throw new Error('Attempt not found.');
   }
-  const existing = { ...(snap.data() as ExamAttemptRecord), id: snap.id };
   if (existing.status === 'submitted') {
+    saveLocalOfficialAttempt(existing);
     updateCache(existing);
     return { attempt: existing, alreadySubmitted: true, serverNowMs };
   }
@@ -1710,22 +1951,29 @@ export async function submitStudentExamAttempt(params: {
   });
 
   if (needsRemoteKeys) {
-    const qSnap = await getDocs(
-      query(
-        collection(db, 'quizQuestions'),
-        where('courseId', '==', exam.courseId),
-        where('chapterId', '==', exam.chapterId),
-        limit(250)
-      )
-    );
-    const fetched: QuizQuestion[] = [];
-    qSnap.docs.forEach((d) => {
-      const q = { ...(d.data() as QuizQuestion), id: d.id };
-      fetched.push(q);
-      localQuizMap.set(d.id, q);
-      if (q.questionId) localQuizMap.set(q.questionId, q);
-    });
-    setCachedViewData(`pub:quizQ:${exam.courseId}:${exam.subjectId}:${exam.chapterId}`, fetched);
+    try {
+      const qSnap = await getDocs(
+        query(
+          collection(db, 'quizQuestions'),
+          where('courseId', '==', exam.courseId),
+          where('chapterId', '==', exam.chapterId),
+          limit(250)
+        )
+      );
+      const fetched: QuizQuestion[] = [];
+      qSnap.docs.forEach((d) => {
+        const q = { ...(d.data() as QuizQuestion), id: d.id };
+        fetched.push(q);
+        localQuizMap.set(d.id, q);
+        if (q.questionId) localQuizMap.set(q.questionId, q);
+      });
+      setCachedViewData(`pub:quizQ:${exam.courseId}:${exam.subjectId}:${exam.chapterId}`, fetched);
+    } catch (keyErr) {
+      if (!isFirestoreQuotaOrUnavailableError(keyErr)) {
+        throw keyErr;
+      }
+      console.warn('[StudentExamService] Answer key fetch quota fallback (using local cache):', keyErr);
+    }
   }
 
   const serverNowMs = await fetchAuthoritativeServerTimeMs();
@@ -1833,95 +2081,162 @@ export async function submitStudentExamAttempt(params: {
     return finalAttempt;
   }
 
-  // Atomic Firestore transaction: enforces strictly 1 Official Attempt per student per exam across BOTH OMR & ONLINE.
-  // On failure, DO NOT delete local drafts and DO NOT fake a successful submission.
+  // Atomic Firestore transaction with Quiz-style quota resilience:
+  // Enforces strictly 1 Official Attempt per student per exam across BOTH OMR & ONLINE.
+  // If Firestore quota is exhausted (resource-exhausted), saves the graded result locally
+  // just like Quiz so the exam NEVER stops or blocks the student from seeing their Result.
   const unlocksAtMs = new Date(exam.endDateTime).getTime();
   const leaderboardRef = doc(db, EXAM_LEADERBOARDS_COLLECTION, exam.id, 'entries', uid);
-  finalAttempt = await runTransaction(db, async (tx) => {
-    const officialSnap = await tx.get(officialRef);
-    const lbSnap = await tx.get(leaderboardRef);
-    const officialData = officialSnap.exists() ? (officialSnap.data() as ExamAttemptRecord) : null;
-    const hasExistingOfficial = officialData?.status === 'submitted';
+  const leaderboardEntry: ExamLeaderboardEntry = {
+    studentUid: uid,
+    studentName: finalAttempt.studentName,
+    studentAccountNumber: finalAttempt.studentAccountNumber || 'NX-STUDENT',
+    avatarUrl: finalAttempt.studentAvatarUrl || '',
+    examId: exam.id,
+    courseId: exam.courseId,
+    obtainedMarks,
+    totalMarks,
+    correctCount,
+    wrongCount,
+    skippedCount,
+    percentage,
+    timeTakenSeconds: elapsed,
+    submittedAt: nowIso,
+  };
+  const leaderboardDoc = {
+    ...leaderboardEntry,
+    unlocksAtMs: Number.isFinite(unlocksAtMs) ? unlocksAtMs : serverNowMs,
+  };
 
-    // Idempotent retry: return existing official submission without duplicating
-    if (attempt.id === officialDocId && hasExistingOfficial && officialData) {
-      return officialData;
+  try {
+    finalAttempt = await runTransaction(db, async (tx) => {
+      const officialSnap = await tx.get(officialRef);
+      const lbSnap = await tx.get(leaderboardRef);
+      const officialData = officialSnap.exists() ? (officialSnap.data() as ExamAttemptRecord) : null;
+      const hasExistingOfficial = officialData?.status === 'submitted';
+
+      // Idempotent retry: return existing official submission without duplicating
+      if (attempt.id === officialDocId && hasExistingOfficial && officialData) {
+        return officialData;
+      }
+
+      // Block modifying an already-locked OMR attempt before exam end time
+      if (
+        officialData &&
+        officialData.status === 'in_progress' &&
+        officialData.omrLocked === true &&
+        attempt.mode === 'omr_digital' &&
+        getExamSchedulePhase(exam, serverNowMs) !== 'ended'
+      ) {
+        throw new Error('omr_attempt_locked');
+      }
+
+      const policy = resolveSubmissionPolicy({
+        exam,
+        mode: attempt.mode,
+        nowMs: serverNowMs,
+        hasExistingOfficialSubmission: hasExistingOfficial,
+        isResumingOfficialInProgress:
+          attempt.id === officialDocId && !hasExistingOfficial && getExamSchedulePhase(exam, serverNowMs) !== 'ended',
+      });
+
+      if (policy.attemptType === 'practice') {
+        return {
+          ...finalAttempt,
+          id: idempotencyKey
+            ? `${exam.id}_${uid}_practice_${idempotencyKey}`
+            : `${exam.id}_${uid}_practice_${serverNowMs}_${Math.random().toString(36).slice(2, 6)}`,
+          attemptType: 'practice' as const,
+          attemptMode: policy.attemptMode,
+          isLateSubmission: policy.isLateSubmission,
+          leaderboardEligible: false,
+        };
+      }
+
+      const effectiveSelectedAnswers =
+        officialData?.omrLocked === true ? officialData.selectedAnswers : finalAttempt.selectedAnswers;
+      const officialRecord: ExamAttemptRecord = {
+        ...finalAttempt,
+        id: officialDocId,
+        examId: officialData?.examId || finalAttempt.examId,
+        mode: officialData?.mode || finalAttempt.mode,
+        setCode: officialData?.setCode || finalAttempt.setCode,
+        startedAt: officialData?.startedAt || finalAttempt.startedAt,
+        selectedAnswers: effectiveSelectedAnswers,
+        attemptType: 'official',
+        attemptMode: policy.attemptMode,
+        isLateSubmission: false,
+        leaderboardEligible: true,
+      };
+
+      tx.set(officialRef, officialRecord);
+      if (!lbSnap.exists()) {
+        tx.set(leaderboardRef, leaderboardDoc);
+      }
+
+      return officialRecord;
+    });
+  } catch (txErr) {
+    if (!isFirestoreQuotaOrUnavailableError(txErr)) {
+      throw txErr;
     }
+    console.warn('[StudentExamService] Exam submit quota fallback (saved locally like Quiz):', txErr);
+    const cachedAttempts = getCachedStudentExamAttemptsSync(exam.courseId, uid);
+    const existingLocalOfficial = cachedAttempts[exam.id]?.official || null;
+    const hasExistingOfficial = existingLocalOfficial?.status === 'submitted';
 
-    // Block modifying an already-locked OMR attempt before exam end time
-    if (
-      officialData &&
-      officialData.status === 'in_progress' &&
-      officialData.omrLocked === true &&
+    if (attempt.id === officialDocId && hasExistingOfficial && existingLocalOfficial) {
+      finalAttempt = existingLocalOfficial;
+    } else if (
+      existingLocalOfficial &&
+      existingLocalOfficial.status === 'in_progress' &&
+      existingLocalOfficial.omrLocked === true &&
       attempt.mode === 'omr_digital' &&
       getExamSchedulePhase(exam, serverNowMs) !== 'ended'
     ) {
       throw new Error('omr_attempt_locked');
-    }
-
-    const policy = resolveSubmissionPolicy({
-      exam,
-      mode: attempt.mode,
-      nowMs: serverNowMs,
-      hasExistingOfficialSubmission: hasExistingOfficial,
-      isResumingOfficialInProgress:
-        attempt.id === officialDocId && !hasExistingOfficial && getExamSchedulePhase(exam, serverNowMs) !== 'ended',
-    });
-
-    if (policy.attemptType === 'practice') {
-      return {
-        ...finalAttempt,
-        id: idempotencyKey
-          ? `${exam.id}_${uid}_practice_${idempotencyKey}`
-          : `${exam.id}_${uid}_practice_${serverNowMs}_${Math.random().toString(36).slice(2, 6)}`,
-        attemptType: 'practice' as const,
-        attemptMode: policy.attemptMode,
-        isLateSubmission: policy.isLateSubmission,
-        leaderboardEligible: false,
-      };
-    }
-
-    const effectiveSelectedAnswers =
-      officialData?.omrLocked === true ? officialData.selectedAnswers : finalAttempt.selectedAnswers;
-    const officialRecord: ExamAttemptRecord = {
-      ...finalAttempt,
-      id: officialDocId,
-      examId: officialData?.examId || finalAttempt.examId,
-      mode: officialData?.mode || finalAttempt.mode,
-      setCode: officialData?.setCode || finalAttempt.setCode,
-      startedAt: officialData?.startedAt || finalAttempt.startedAt,
-      selectedAnswers: effectiveSelectedAnswers,
-      attemptType: 'official',
-      attemptMode: policy.attemptMode,
-      isLateSubmission: false,
-      leaderboardEligible: true,
-    };
-
-    tx.set(officialRef, officialRecord);
-    if (!lbSnap.exists()) {
-      tx.set(leaderboardRef, {
-        studentUid: uid,
-        studentName: officialRecord.studentName,
-        studentAccountNumber: officialRecord.studentAccountNumber || 'NX-STUDENT',
-        avatarUrl: officialRecord.studentAvatarUrl || '',
-        examId: exam.id,
-        courseId: exam.courseId,
-        obtainedMarks,
-        totalMarks,
-        correctCount,
-        wrongCount,
-        skippedCount,
-        percentage,
-        timeTakenSeconds: elapsed,
-        submittedAt: nowIso,
-        unlocksAtMs: Number.isFinite(unlocksAtMs) ? unlocksAtMs : serverNowMs,
+    } else {
+      const policy = resolveSubmissionPolicy({
+        exam,
+        mode: attempt.mode,
+        nowMs: serverNowMs,
+        hasExistingOfficialSubmission: hasExistingOfficial,
+        isResumingOfficialInProgress:
+          attempt.id === officialDocId &&
+          !hasExistingOfficial &&
+          getExamSchedulePhase(exam, serverNowMs) !== 'ended',
       });
+      if (policy.attemptType === 'practice') {
+        finalAttempt = {
+          ...finalAttempt,
+          id: idempotencyKey
+            ? `${exam.id}_${uid}_practice_${idempotencyKey}`
+            : `${exam.id}_${uid}_practice_${serverNowMs}_${Math.random().toString(36).slice(2, 6)}`,
+          attemptType: 'practice',
+          attemptMode: policy.attemptMode,
+          isLateSubmission: policy.isLateSubmission,
+          leaderboardEligible: false,
+        };
+      } else {
+        finalAttempt = {
+          ...finalAttempt,
+          id: officialDocId,
+          attemptType: 'official',
+          attemptMode: policy.attemptMode,
+          isLateSubmission: false,
+          leaderboardEligible: true,
+        };
+      }
     }
+  }
 
-    return officialRecord;
-  });
-
-  // Confirmed! Only NOW clear local active drafts & update caches
+  // Persist locally as well so Result survives app reload even under Firestore quota limits
+  if (finalAttempt.attemptType === 'official') {
+    saveLocalOfficialAttempt(finalAttempt);
+    if (finalAttempt.leaderboardEligible) {
+      upsertCachedLeaderboardEntry(exam.id, leaderboardEntry);
+    }
+  }
   clearLocalExamDraft(attempt.studentUid, exam.id, attempt.id);
   updateAttemptsCache(finalAttempt, uid);
   return finalAttempt;
@@ -1951,10 +2266,12 @@ export async function fetchExamLeaderboard(exam: StudentExamSummary): Promise<{
     if (res.ok) {
       const data = await res.json();
       if (data?.ok && Array.isArray(data.entries)) {
+        const entries = data.entries as ExamLeaderboardEntry[];
+        setCachedViewData(`${EXAM_LEADERBOARD_CACHE_PREFIX}${exam.id}`, entries);
         return {
           locked: false,
           unlocksAt: exam.endDateTime,
-          entries: data.entries as ExamLeaderboardEntry[],
+          entries,
           serverNowMs: typeof data.serverNowMs === 'number' ? data.serverNowMs : Date.now(),
         };
       }
@@ -1977,14 +2294,24 @@ export async function fetchExamLeaderboard(exam: StudentExamSummary): Promise<{
       )
     );
     const raw = snap.docs.map((d) => d.data() as ExamLeaderboardEntry);
+    const ranked = rankExamLeaderboardEntries(raw);
+    setCachedViewData(`${EXAM_LEADERBOARD_CACHE_PREFIX}${exam.id}`, ranked);
     return {
       locked: false,
       unlocksAt: exam.endDateTime,
-      entries: rankExamLeaderboardEntries(raw),
+      entries: ranked,
       serverNowMs,
     };
   } catch (err) {
-    console.warn('[StudentExamService] Leaderboard fetch notice:', err);
-    return { locked: false, unlocksAt: exam.endDateTime, entries: [], serverNowMs };
+    console.warn('[StudentExamService] Leaderboard fetch notice (using cache):', err);
+    const cached = getCachedViewDataSync<ExamLeaderboardEntry[]>(
+      `${EXAM_LEADERBOARD_CACHE_PREFIX}${exam.id}`
+    );
+    return {
+      locked: false,
+      unlocksAt: exam.endDateTime,
+      entries: Array.isArray(cached) ? rankExamLeaderboardEntries(cached) : [],
+      serverNowMs,
+    };
   }
 }

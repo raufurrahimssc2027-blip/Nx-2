@@ -187,6 +187,12 @@ export const ClassWiseSectionGrid: React.FC<ClassWiseSectionGridProps> = React.m
     return map;
   }, [activeCategories, visibleCourses]);
 
+  // Only show class/batch categories that actually have courses added in the admin panel
+  const populatedCategories = useMemo(
+    () => activeCategories.filter((cat) => (sectionCoursesMap.get(cat.id) || []).length > 0),
+    [activeCategories, sectionCoursesMap]
+  );
+
   const handleCardClick = (catId: string) => {
     if (onSelectSection) {
       onSelectSection(catId);
@@ -208,7 +214,7 @@ export const ClassWiseSectionGrid: React.FC<ClassWiseSectionGridProps> = React.m
         </p>
       </div>
 
-      {activeCategories.length === 0 ? (
+      {populatedCategories.length === 0 ? (
         <div className="p-6 rounded-3xl glass-panel border border-[var(--border-color)] text-center space-y-1.5">
           <div className="w-10 h-10 rounded-2xl bg-[var(--surface-secondary)] text-[var(--text-muted)] flex items-center justify-center mx-auto">
             <BookOpen className="w-5 h-5 opacity-60" />
@@ -224,7 +230,7 @@ export const ClassWiseSectionGrid: React.FC<ClassWiseSectionGridProps> = React.m
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:gap-4">
-          {activeCategories.map((cat, idx) => {
+          {populatedCategories.map((cat, idx) => {
             const isSelected = activeSectionId === cat.id;
             const assignedCount = (sectionCoursesMap.get(cat.id) || []).length;
             const catDivisions = getActiveDivisions(cat);

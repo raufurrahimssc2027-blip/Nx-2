@@ -31,13 +31,13 @@ export const LiveClassCard: React.FC<LiveClassCardProps> = React.memo(({
     <AnimatedView
       className="h-full"
       yOffset={18}
-      glow={isLive ? 'red' : isUpcoming ? 'blue' : 'neutral'}
+      glow={isLive ? 'red' : isUpcoming ? 'brand' : 'neutral'}
       glowSecondary={isLive ? 'rose' : undefined}
       glowIntensity={isLive ? 'medium' : 'subtle'}
     >
       <div
         id={`live-class-card-${liveClass.id}`}
-        className={`rounded-3xl glass-panel interactive-card overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-blue-500/40 dark:hover:border-blue-400/40 active:scale-[0.99] ${className}`}
+        className={`rounded-3xl glass-panel interactive-card overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-[var(--brand-primary)]/40 active:scale-[0.99] ${className}`}
       >
         {/* Top Banner Image with Live Badge */}
         <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[var(--bg-secondary)] dark:bg-[#0B1B33]">
@@ -58,7 +58,7 @@ export const LiveClassCard: React.FC<LiveClassCardProps> = React.memo(({
                 <span>{t('liveNowBadge')}</span>
               </div>
             ) : isUpcoming ? (
-              <div className="px-3 py-1 rounded-full bg-blue-600/95 text-white text-[11px] font-semibold flex items-center gap-1.5 shadow-md">
+              <div className="px-3 py-1 rounded-full bg-[var(--btn-primary-bg)]/95 text-[var(--btn-primary-text)] text-[11px] font-semibold flex items-center gap-1.5 shadow-md">
                 <Calendar className="w-3.5 h-3.5" />
                 <span>{t('tabUpcoming')}</span>
               </div>

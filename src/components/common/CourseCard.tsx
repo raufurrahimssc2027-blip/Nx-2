@@ -220,12 +220,12 @@ export const CourseCard: React.FC<CourseCardProps> = React.memo(({
                     {pricing.discountBadgeLabel}
                   </span>
                 ) : isPreBookingOpen ? (
-                  <span className="px-1.5 py-0.5 rounded-full nx-caption font-medium bg-[#2589ff] text-white">
+                  <span className="px-1.5 py-0.5 rounded-full nx-caption font-medium bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]">
                     {isBn ? 'প্রি-বুক' : 'Pre-book'}
                   </span>
                 ) : null}
                 {isDemoCourse && (
-                  <span className="px-1.5 py-0.5 rounded-full nx-caption font-medium bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
+                  <span className="px-1.5 py-0.5 rounded-full nx-caption font-medium bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30">
                     {isBn ? 'ডেমো' : 'Demo'}
                   </span>
                 )}
@@ -347,7 +347,7 @@ export const CourseCard: React.FC<CourseCardProps> = React.memo(({
                   {pricing.discountBadgeLabel}
                 </span>
               ) : isPreBookingOpen ? (
-                <span className="px-2.5 py-0.5 rounded-full nx-caption font-medium bg-[#2589ff] text-white">
+                <span className="px-2.5 py-0.5 rounded-full nx-caption font-medium bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]">
                   {isBn ? 'প্রি-বুক' : 'Pre-book'}
                 </span>
               ) : null}
@@ -362,7 +362,7 @@ export const CourseCard: React.FC<CourseCardProps> = React.memo(({
           </div>
 
           {/* Course title */}
-          <h3 className="nx-card-title text-slate-900 dark:text-white line-clamp-2 group-hover:text-blue-600 dark:group-hover:text-[#60a5fa] transition-colors">
+          <h3 className="nx-card-title text-slate-900 dark:text-white line-clamp-2 group-hover:text-[var(--brand-text-emphasis)] transition-colors">
             {title}
           </h3>
         </div>
@@ -466,7 +466,7 @@ export const CourseCard: React.FC<CourseCardProps> = React.memo(({
                 e.stopPropagation();
                 handleOpenCourse();
               }}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#2589ff] hover:bg-[#1a78e8] text-white font-semibold text-xs sm:text-[13px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)] font-semibold text-xs sm:text-[13px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span>{isBn ? 'প্রি-বুক করুন' : 'Pre-book'}</span>
               <ArrowRight className="w-3.5 h-3.5" />

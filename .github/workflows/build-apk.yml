@@ -448,6 +448,24 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Publish Signed GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG_NAME="nexora-apk-code-${NEXORA_VERIFIED_CODE}"
+          RELEASE_TITLE="Nexora v${NEXORA_VERIFIED_NAME} (code ${NEXORA_VERIFIED_CODE})"
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/${NEXORA_APK_FILENAME}"
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "${NEXORA_NAMED_APK_PATH}" --clobber
+          else
+            gh release create "$TAG_NAME" "${NEXORA_NAMED_APK_PATH}" \
+              --title "$RELEASE_TITLE" \
+              --notes "Signed Nexora Education Android APK v${NEXORA_VERIFIED_NAME} (versionCode ${NEXORA_VERIFIED_CODE}, ${NEXORA_APK_SIZE_MB} MB)."
+          fi
+
+          echo "NEXORA_RELEASE_APK_URL=$APK_URL" >> "$GITHUB_ENV"
+
       - name: Write Workflow Release Summary
         run: |
           {
@@ -460,14 +478,15 @@ jobs:
             echo "| **Version Code** | \`${NEXORA_VERIFIED_CODE}\` (previous: \`${NEXORA_PREV_VERSION_CODE}\`) |"
             echo "| **Package Name** | \`${NEXORA_VERIFIED_PKG}\` |"
             echo "| **APK Filename** | \`${NEXORA_APK_FILENAME}\` (${NEXORA_APK_SIZE_MB} MB) |"
+            echo "| **Direct GitHub Release APK** | \`${NEXORA_RELEASE_APK_URL}\` |"
             echo "| **Signing Verification** | Verified production release keystore (SHA-256: \`${NEXORA_SIGNER_SHA256}\`) |"
             echo "| **Android SDK** | Min SDK \`${NEXORA_MIN_SDK}\` / Target SDK \`${NEXORA_TARGET_SDK}\` |"
             echo "| **Commit Identifier** | \`${GITHUB_SHA}\` |"
             echo ""
-            echo "### Next Steps to Publish Update"
-            echo "1. Download artifact **Nexora-v${NEXORA_VERIFIED_NAME}-code${NEXORA_VERIFIED_CODE}** from this workflow run and extract \`${NEXORA_APK_FILENAME}\`."
-            echo "2. Upload \`${NEXORA_APK_FILENAME}\` to your Google Drive and share it as **Anyone with the link -> Viewer**."
-            echo "3. Open **Nexora Admin Panel -> App Update**, select the same \`${NEXORA_APK_FILENAME}\` file, paste the Google Drive link, enter your update notes, and click **Publish Update**."
+            echo "### Fast Update Steps (Recommended)"
+            echo "1. Copy the **Direct GitHub Release APK** link above (\`${NEXORA_RELEASE_APK_URL}\`)."
+            echo "2. Open **Nexora Admin Panel -> App Update**, paste the link into **APK Download Link** — Version Code (\`${NEXORA_VERIFIED_CODE}\`) and Version Name (\`${NEXORA_VERIFIED_NAME}\`) will auto-fill automatically in **Fast Manual** mode."
+            echo "3. Set Force Update ON/OFF and click **Publish Update** (optional: you may also upload the APK to Google Drive instead and use Fast Manual mode with \`versionCode: ${NEXORA_VERIFIED_CODE}\`)."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write Failure Summary

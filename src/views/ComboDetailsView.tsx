@@ -13,6 +13,7 @@ import {
 import { resolveComboPricing } from '../lib/coursePricing';
 import { enrollInComboViaApi } from '../lib/comboService';
 import type { Course } from '../types';
+import { buildComboShareUrl, shareCatalogLink } from '../lib/courseShareLinks';
 import {
   BookOpen,
   CheckCircle2,
@@ -78,17 +79,11 @@ export const ComboDetailsView: React.FC = () => {
           onBack={goBack}
           showSearch={false}
         />
-        <div className="max-w-2xl mx-auto px-4 pt-10">
-          <EmptyState
-            title={language === 'bn' ? 'কম্বো প্যাকেজ খুঁজে পাওয়া যায়নি' : 'Combo package not found'}
-            description={
-              language === 'bn'
-                ? 'এই কম্বো প্যাকেজটি বর্তমানে উপলব্ধ নেই। কোর্স তালিকায় ফিরে যান।'
-                : 'This combo package is currently unavailable. Please return to the course catalog.'
-            }
-            actionText={language === 'bn' ? 'কোর্সসমূহে ফিরুন' : 'Back to Courses'}
-            onAction={goBack}
-          />
+        <div className="max-w-md mx-auto px-4 pt-20 text-center space-y-3">
+          <div className="w-10 h-10 border-2 border-[var(--brand-primary)] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-medium text-[var(--text-secondary)]">
+            {language === 'bn' ? 'কম্বো প্যাকেজ লোড হচ্ছে...' : 'Loading combo package...'}
+          </p>
         </div>
       </div>
     );
@@ -99,22 +94,22 @@ export const ComboDetailsView: React.FC = () => {
   const totalSavings = comboPricing.savingsAmount;
   const discountPct = comboPricing.discountPercentage;
 
-  const handleShare = () => {
-    if (navigator.share) {
-      navigator
-        .share({
-          title: selectedCombo.name,
-          text: `Nexora Education Combo: ${selectedCombo.name}`,
-          url: window.location.href,
-        })
-        .catch(() => {});
-    } else if (navigator.clipboard) {
-      navigator.clipboard.writeText(window.location.href);
-      showToast(
-        language === 'bn' ? 'কম্বো লিঙ্ক কপি করা হয়েছে' : 'Combo link copied',
-        'info'
-      );
-    }
+  const handleShare = async () => {
+    if (!selectedCombo) return;
+    const shareUrl = buildComboShareUrl(selectedCombo.id);
+    const titleText = language === 'bn' ? selectedCombo.nameBn || selectedCombo.name : selectedCombo.name;
+    await shareCatalogLink({
+      title: titleText,
+      text: `Nexora Education Combo: ${titleText}`,
+      url: shareUrl,
+      onResult: (status) => {
+        if (status === 'copied') {
+          showToast(language === 'bn' ? 'কম্বো ডাইরেক্ট লিংক কপি করা হয়েছে' : 'Combo direct link copied', 'success');
+        } else if (status === 'shared') {
+          showToast(language === 'bn' ? 'কম্বো সফলভাবে শেয়ার করা হয়েছে' : 'Combo shared successfully', 'success');
+        }
+      },
+    });
   };
 
   const handleComboCta = async () => {
@@ -246,8 +241,8 @@ export const ComboDetailsView: React.FC = () => {
 
             {/* Partial ownership safety notice */}
             {ownership.ownsSomeCourses && !isEnrolledInCombo && (
-              <div className="p-3.5 rounded-2xl bg-blue-500/10 border border-blue-500/25 flex items-start gap-2.5 text-xs">
-                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+              <div className="p-3.5 rounded-2xl bg-[var(--brand-soft)] border border-[var(--brand-primary)]/25 flex items-start gap-2.5 text-xs">
+                <ShieldCheck className="w-4 h-4 text-[var(--brand-text-emphasis)] shrink-0 mt-0.5" />
                 <p className="text-[var(--text-secondary)] leading-relaxed">
                   {language === 'bn'
                     ? `আপনি ইতিমধ্যে এই কম্বোর ${ownership.ownedCourseIds.length}টি কোর্সে এনরোল আছেন। কম্বো এনরোল করলে আপনার আগের কোর্সের মেয়াদ ও অগ্রগতি অক্ষুণ্ণ থাকবে এবং বাকি ${ownership.missingCourseIds.length}টি নতুন কোর্স আনলক হবে।`

@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { AnimatedView } from '../common/AnimatedView';
 import { LiveSectionDemoShowcase } from './LiveSectionDemoShowcase';
 import {
+  OmrShowcasePreview,
   PracticeSheetShowcasePreview,
   QuizShowcasePreview,
 } from './FeatureShowcasePreviews';
@@ -53,14 +54,14 @@ export const LearningFeaturesSection: React.FC<LearningFeaturesSectionProps> = R
       <div className="space-y-4">
         {/* 09. LEARN IN LIVE — Automatic Silent Demo Lecture Showcase */}
         {showLive && (
-          <AnimatedView yOffset={16} glow="blue" glowSecondary="cyan" glowIntensity="subtle">
+          <AnimatedView yOffset={16} glow="brand" glowSecondary="brand" glowIntensity="subtle">
             <LiveSectionDemoShowcase />
           </AnimatedView>
         )}
 
         {/* 10. PRACTICE SHEET — Exact 1:1 Reference Animated Preview */}
         {showPractice && (
-          <AnimatedView yOffset={16} glow="blue" glowIntensity="subtle">
+          <AnimatedView yOffset={16} glow="brand" glowIntensity="subtle">
             <div
               onClick={() => setActiveTab('courses')}
               className="rounded-3xl glass-panel border border-[var(--border-color)] overflow-hidden p-5 shadow-sm hover:border-[var(--brand-primary)]/40 transition-colors cursor-pointer group space-y-4"
@@ -83,7 +84,7 @@ export const LearningFeaturesSection: React.FC<LearningFeaturesSectionProps> = R
 
         {/* 11. QUIZ SECTION — Exact 1:1 Reference Tilted Quiz Preview */}
         {showQuiz && (
-          <AnimatedView yOffset={16} glow="blue" glowIntensity="subtle">
+          <AnimatedView yOffset={16} glow="brand" glowIntensity="subtle">
             <div
               onClick={() => setActiveTab('quiz')}
               className="rounded-3xl glass-panel border border-[var(--border-color)] overflow-hidden p-5 shadow-sm hover:border-[var(--brand-primary)]/40 transition-colors cursor-pointer group space-y-4"
@@ -98,6 +99,31 @@ export const LearningFeaturesSection: React.FC<LearningFeaturesSectionProps> = R
                   {language === 'bn'
                     ? 'নিয়মিত পরীক্ষায় বুঝে নাও কতটা শিখেছ, কোথায় আরও অনুশীলন দরকার।'
                     : 'Participate in chapter-wise and model test evaluations with instant auto-grading and leaderboard ranking.'}
+                </p>
+              </div>
+            </div>
+          </AnimatedView>
+        )}
+
+        {/* 12. OMR SCAN & INSTANT RESULT — 3D Animated Showcase */}
+        {showQuiz && (
+          <AnimatedView yOffset={16} glow="brand" glowIntensity="subtle">
+            <div
+              onClick={() => setActiveTab('learn')}
+              className="rounded-3xl glass-panel border border-[var(--border-color)] overflow-hidden p-5 shadow-sm hover:border-[var(--brand-primary)]/40 transition-colors cursor-pointer group space-y-4"
+            >
+              <OmrShowcasePreview />
+
+              <div className="space-y-1">
+                <h3 className="nx-h3 group-hover:text-[var(--brand-primary)] transition-colors">
+                  {language === 'bn'
+                    ? 'OMR স্ক্যান ও তাৎক্ষণিক ফলাফল'
+                    : 'OMR Sheet Scan & Instant Result'}
+                </h3>
+                <p className="nx-body text-[var(--text-secondary)]">
+                  {language === 'bn'
+                    ? 'কাগজের OMR শিট পূরণ করে ছবি তুললেই স্বয়ংক্রিয়ভাবে সঠিক, ভুল ও নেগেটিভ মার্কসহ নিখুঁত ফলাফল পেয়ে যাও।'
+                    : 'Fill your paper OMR sheet, snap a photo, and get instant auto-graded accuracy with negative marking.'}
                 </p>
               </div>
             </div>

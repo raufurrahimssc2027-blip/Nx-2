@@ -609,7 +609,7 @@ export const ManualEnrollmentModal: React.FC = () => {
             )}
 
             {appliedReferral && (
-              <div className="flex items-center justify-between text-blue-600 dark:text-blue-400 font-medium">
+              <div className="flex items-center justify-between text-[var(--brand-text-emphasis)] font-medium">
                 <span className="flex items-center gap-1">
                   <Gift className="w-3.5 h-3.5" />
                   <span>
@@ -724,7 +724,7 @@ export const ManualEnrollmentModal: React.FC = () => {
               <span>{language === 'bn' ? 'রেফারেল কোড (ঐচ্ছিক)' : 'Referral Code (Optional)'}</span>
             </label>
             {appliedReferral && (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 flex items-center gap-1">
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30 flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" />
                 <span>{appliedReferral.referralCode} Applied</span>
               </span>
@@ -769,10 +769,10 @@ export const ManualEnrollmentModal: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="p-3 rounded-xl bg-[var(--surface-primary)] border border-blue-500/30 space-y-2.5">
+            <div className="p-3 rounded-xl bg-[var(--surface-primary)] border border-[var(--brand-primary)]/30 space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold text-xs">
+                  <div className="w-7 h-7 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] flex items-center justify-center font-bold text-xs">
                     <Gift className="w-3.5 h-3.5" />
                   </div>
                   <div>

@@ -469,8 +469,8 @@ export const NexoraAIChatModal: React.FC<NexoraAIChatModalProps> = ({ isOpen, on
 
       <div
         style={viewportStyle}
-        data-glow="blue"
-        data-glow-2="indigo"
+        data-glow="brand"
+        data-glow-2="brand"
         data-glow-level={2}
         className="fixed inset-x-2 bottom-2 top-12 sm:inset-auto sm:right-6 sm:bottom-24 sm:w-[440px] sm:h-[620px] sm:max-h-[85vh] h-[calc(100dvh-16px)] max-h-[calc(100dvh-16px)] rounded-2xl sm:rounded-3xl z-50 glass-panel-solid shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 font-mixed glow-modal"
       >
@@ -478,16 +478,16 @@ export const NexoraAIChatModal: React.FC<NexoraAIChatModalProps> = ({ isOpen, on
       <div className="px-4 py-3 bg-[var(--surface-primary)]/80 backdrop-blur-md text-[var(--text-primary)] border-b border-[var(--border-color)] flex items-center justify-between shadow-xs flex-shrink-0 font-mixed">
         <div className="flex items-center gap-2.5">
           <div
-            data-glow="blue"
+            data-glow="brand"
             data-glow-level={1}
-            className="w-9 h-9 rounded-2xl bg-blue-500/10 dark:bg-blue-400/20 flex items-center justify-center border border-blue-500/20 dark:border-blue-400/30 shadow-xs glow-badge"
+            className="w-9 h-9 rounded-2xl bg-[var(--brand-soft)] flex items-center justify-center border border-[var(--brand-primary)]/25 shadow-xs glow-badge"
           >
-            <Sparkles className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <Sparkles className="w-5 h-5 text-[var(--brand-primary)]" />
           </div>
           <div>
             <div className="flex items-center gap-1.5">
               <h3 className="nx-card-title tracking-wide font-mixed">Nexora AI</h3>
-              <span className="px-1.5 py-0.5 rounded-md bg-blue-500/10 dark:bg-blue-400/20 nx-caption font-semibold text-blue-600 dark:text-blue-300 font-mixed">
+              <span className="px-1.5 py-0.5 rounded-md bg-[var(--brand-soft)] nx-caption font-semibold text-[var(--brand-text-emphasis)] font-mixed">
                 Tutor
               </span>
             </div>
@@ -535,7 +535,7 @@ export const NexoraAIChatModal: React.FC<NexoraAIChatModalProps> = ({ isOpen, on
       <div className="flex-1 overflow-y-auto min-h-0 overflow-x-hidden p-3 sm:p-4 space-y-4 bg-[var(--bg-main)] min-w-0 max-w-full font-mixed">
         {/* Welcome Message */}
         <div className="flex items-start gap-2.5 min-w-0 max-w-[92%] sm:max-w-[90%]">
-          <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
+          <div className="w-7 h-7 rounded-xl [background:linear-gradient(to_top_right,var(--btn-primary-bg),var(--brand-secondary))] text-[var(--btn-primary-text)] flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
             <Bot className="w-4 h-4" />
           </div>
           <div className="p-3.5 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-xs text-[var(--text-primary)] shadow-xs leading-relaxed font-mixed min-w-0 max-w-full break-words [overflow-wrap:anywhere]">
@@ -588,7 +588,7 @@ export const NexoraAIChatModal: React.FC<NexoraAIChatModalProps> = ({ isOpen, on
               className={`flex items-start gap-2.5 min-w-0 max-w-full ${isUser ? 'justify-end' : 'justify-start'}`}
             >
               {!isUser && (
-                <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
+                <div className="w-7 h-7 rounded-xl [background:linear-gradient(to_top_right,var(--btn-primary-bg),var(--brand-secondary))] text-[var(--btn-primary-text)] flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
                   <Bot className="w-4 h-4" />
                 </div>
               )}
@@ -596,13 +596,13 @@ export const NexoraAIChatModal: React.FC<NexoraAIChatModalProps> = ({ isOpen, on
               <div
                 className={`min-w-0 max-w-[88%] sm:max-w-[85%] p-3 sm:p-3.5 rounded-2xl text-xs sm:text-[13px] leading-relaxed shadow-xs font-mixed break-words ${
                   isUser
-                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-tr-xs'
+                    ? '[background:linear-gradient(to_right,var(--btn-primary-bg),var(--brand-secondary))] text-[var(--btn-primary-text)] rounded-tr-xs'
                     : 'bg-[var(--surface-primary)] border border-[var(--border-color)] text-[var(--text-primary)] rounded-tl-xs'
                 }`}
               >
                 {/* Formatted Content */}
                 <div className="max-w-full overflow-x-auto no-scrollbar font-mixed font-normal leading-relaxed">
-                  <MathFormattedText content={msg.content} className={isUser ? '!text-white' : ''} />
+                  <MathFormattedText content={msg.content} className={isUser ? '!text-[var(--btn-primary-text)]' : ''} />
                 </div>
 
                 {msg.isError && msg.retryPayload && (
@@ -647,7 +647,7 @@ export const NexoraAIChatModal: React.FC<NexoraAIChatModalProps> = ({ isOpen, on
         {/* Loading Spinner */}
         {isLoading && (
           <div className="flex items-start gap-2.5 min-w-0 max-w-full">
-            <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
+            <div className="w-7 h-7 rounded-xl [background:linear-gradient(to_top_right,var(--btn-primary-bg),var(--brand-secondary))] text-[var(--btn-primary-text)] flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
               <Bot className="w-4 h-4 animate-bounce" />
             </div>
             <div className="p-3 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-xs text-[var(--text-secondary)] flex items-center gap-2 shadow-xs font-mixed">
@@ -732,7 +732,7 @@ export const NexoraAIChatModal: React.FC<NexoraAIChatModalProps> = ({ isOpen, on
                 : 'পড়ালেখার প্রশ্ন লিখুন...'
             }
             rows={1}
-            className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-xs font-mixed text-[var(--text-primary)] placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 resize-none max-h-24 transition-all"
+            className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-xs font-mixed text-[var(--text-primary)] placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/30 focus:border-[var(--brand-primary)] resize-none max-h-24 transition-all"
           />
         </div>
 

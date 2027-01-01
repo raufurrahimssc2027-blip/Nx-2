@@ -103,7 +103,7 @@ export const YouTubeTutorialModal: React.FC<YouTubeTutorialModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
               isDark
                 ? 'hover:bg-[#162238] text-[#CBD5E1]'
                 : 'hover:bg-[#F1F5F9] text-[#475569]'
@@ -150,7 +150,7 @@ export const YouTubeTutorialModal: React.FC<YouTubeTutorialModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className={`min-h-[42px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              className={`min-h-[42px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
                 isDark
                   ? 'border-[#26354F] bg-[#121D33] text-[#E2E8F0] hover:bg-[#192845]'
                   : 'border-[#DCE3F0] bg-white text-[#334155] hover:bg-[#F1F5F9]'
@@ -161,7 +161,7 @@ export const YouTubeTutorialModal: React.FC<YouTubeTutorialModalProps> = ({
             <button
               type="button"
               onClick={() => void handleOpenExternal()}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="min-h-[42px] px-4 py-2 rounded-xl btn-nexora-primary text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               <span>YouTube-এ দেখুন</span>
               <ExternalLink className="w-3.5 h-3.5" />

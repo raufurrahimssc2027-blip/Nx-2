@@ -62,7 +62,7 @@ export const PlatformDetailsView: React.FC = () => {
             <button
               type="button"
               onClick={goBack}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl btn-nexora-primary text-sm font-semibold cursor-pointer"
             >
               {language === 'bn' ? 'ফিরে যান' : 'Go Back'}
             </button>
@@ -87,7 +87,7 @@ export const PlatformDetailsView: React.FC = () => {
           <section className="relative overflow-hidden rounded-3xl glass-card border border-[var(--border-color)] p-5 sm:p-6 shadow-sm">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-20 -right-20 w-56 h-56 rounded-full bg-blue-500/12 dark:bg-blue-500/15 blur-3xl"
+              className="pointer-events-none absolute -top-20 -right-20 w-56 h-56 rounded-full bg-[var(--brand-soft)] opacity-80 blur-3xl"
             />
             <div className="relative flex flex-col sm:flex-row items-center sm:items-center gap-4 text-center sm:text-left">
               <CircularDriveAvatar
@@ -97,10 +97,10 @@ export const PlatformDetailsView: React.FC = () => {
                 sizePx={500}
                 sizeClass="w-20 h-20 sm:w-24 sm:h-24"
                 textSizeClass="text-2xl"
-                ringClass="ring-4 ring-blue-500/20 dark:ring-blue-400/25 shadow-lg shadow-blue-500/10"
+                ringClass="ring-4 ring-[var(--brand-primary)]/25 shadow-lg"
               />
               <div className="min-w-0 flex-1 space-y-1.5">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--brand-text-emphasis)]">
                   {language === 'bn' ? 'লার্নিং প্ল্যাটফর্ম' : 'Learning Platform'}
                 </p>
                 <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)] break-words">
@@ -114,7 +114,7 @@ export const PlatformDetailsView: React.FC = () => {
                       : `${activeInstructors.length} Instructor${activeInstructors.length === 1 ? '' : 's'}`}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <BookOpen className="w-3.5 h-3.5 text-blue-500" />
+                    <BookOpen className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
                     {language === 'bn'
                       ? `${publishedCourses.length}টি কোর্স`
                       : `${publishedCourses.length} Course${publishedCourses.length === 1 ? '' : 's'}`}
@@ -159,7 +159,7 @@ export const PlatformDetailsView: React.FC = () => {
                     key={inst.id}
                     type="button"
                     onClick={() => openInstructorProfile(inst.id)}
-                    className="group w-full min-h-[72px] text-left rounded-2xl glass-card border border-[var(--border-color)] hover:border-blue-500/40 p-3.5 flex items-center gap-3.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    className="group w-full min-h-[72px] text-left rounded-2xl glass-card border border-[var(--border-color)] hover:border-[var(--brand-primary)]/40 p-3.5 flex items-center gap-3.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40"
                   >
                     <CircularDriveAvatar
                       src={inst.photoUrl}
@@ -170,19 +170,19 @@ export const PlatformDetailsView: React.FC = () => {
                       textSizeClass="text-sm"
                     />
                     <div className="min-w-0 flex-1">
-                      <h3 className="text-sm font-bold text-[var(--text-primary)] truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                      <h3 className="text-sm font-bold text-[var(--text-primary)] truncate group-hover:text-[var(--brand-text-emphasis)] transition-colors">
                         {inst.name}
                       </h3>
                       <p className="text-xs font-medium text-[var(--text-secondary)] truncate">
                         {inst.designation}
                       </p>
-                      <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 mt-0.5">
+                      <p className="text-[11px] font-semibold text-[var(--brand-text-emphasis)] mt-0.5">
                         {language === 'bn'
                           ? `${instCourseCount}টি কোর্স`
                           : `${instCourseCount} course${instCourseCount === 1 ? '' : 's'}`}
                       </p>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-blue-500 group-hover:translate-x-0.5 transition-all shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-[var(--brand-primary)] group-hover:translate-x-0.5 transition-all shrink-0" />
                   </button>
                 );
               })}

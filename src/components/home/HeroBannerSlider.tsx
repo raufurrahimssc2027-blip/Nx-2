@@ -112,9 +112,11 @@ export const HeroBannerSlider: React.FC<HeroBannerSliderProps> = React.memo(({ b
         ? 'hero-banner-enter-prev'
         : '';
 
+  const counterLabel = `${String(safeCurrentIndex + 1).padStart(2, '0')} / ${String(activeBanners.length).padStart(2, '0')}`;
+
   return (
-    <AnimatedView glow="blue" glowIntensity="subtle">
-      <div className="relative rounded-3xl overflow-hidden aspect-[16/9] sm:aspect-[21/9] shadow-lg border border-[var(--border-color)] group bg-slate-950">
+    <AnimatedView glow="brand" glowIntensity="subtle">
+      <div className="relative rounded-[28px] overflow-hidden aspect-[16/9] sm:aspect-[21/9] shadow-xl border border-white/25 dark:border-[var(--border-glass)] group bg-slate-950">
         {outgoing && outgoing.id !== current.id && (
           <div
             key={`out-${outgoing.id}-${transitionSeq}`}
@@ -141,72 +143,107 @@ export const HeroBannerSlider: React.FC<HeroBannerSliderProps> = React.memo(({ b
             priority
             width={960}
             height={411}
-            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+            className="w-full h-full object-cover hero-ken-burns transition-transform duration-700 group-hover:scale-105"
           />
         </div>
 
-        <div className="absolute inset-0 z-[2] bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent flex flex-col justify-end p-5 sm:p-6">
-          <div
-            key={`txt-${current.id}-${transitionSeq}`}
-            className={`max-w-xl space-y-2 ${transitionSeq > 0 ? 'hero-banner-text-in' : ''}`}
-          >
-            <h2 className="nx-h2 text-white line-clamp-1">
-              {title}
-            </h2>
-            {subtitle && (
-              <p className="nx-body text-white/85 line-clamp-2">
-                {subtitle}
-              </p>
-            )}
+        {/* Cinematic vignette + diagonal gradient scrim */}
+        <div className="absolute inset-0 z-[2] bg-gradient-to-tr from-slate-950/92 via-slate-950/42 to-slate-950/10 flex flex-col justify-end p-4 sm:p-6">
+          <div className="flex items-end justify-between gap-3">
+            {/* Editorial Translucent Caption Plate */}
+            <div
+              key={`txt-${current.id}-${transitionSeq}`}
+              className={`max-w-lg space-y-2 rounded-2xl bg-slate-950/45 backdrop-blur-md border border-white/15 px-4 py-3 sm:px-5 sm:py-3.5 ${
+                transitionSeq > 0 ? 'hero-banner-text-in' : ''
+              }`}
+            >
+              {activeBanners.length > 1 && (
+                <p className="font-mono tabular-nums text-[10px] font-semibold tracking-widest text-[var(--brand-secondary)]">
+                  {counterLabel}
+                </p>
+              )}
+              <h2 className="nx-h2 text-white line-clamp-1">
+                {title}
+              </h2>
+              {subtitle && (
+                <p className="text-xs sm:text-sm text-white/85 line-clamp-2 leading-relaxed">
+                  {subtitle}
+                </p>
+              )}
 
-            {current.linkUrl && (
-              <div className="pt-1">
-                <button
-                  onClick={() => navigateTo(current.linkUrl!)}
-                  className="px-4 py-2 rounded-2xl btn-nexora-primary text-xs font-bold inline-flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
-                >
-                  <span>{actionText || (language === 'bn' ? 'ভর্তি হোন' : 'Explore Now')}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+              {current.linkUrl && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => navigateTo(current.linkUrl!)}
+                    className="px-4 py-2 rounded-xl btn-nexora-primary text-xs font-bold inline-flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer group/cta"
+                  >
+                    <span>{actionText || (language === 'bn' ? 'ভর্তি হোন' : 'Explore Now')}</span>
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/cta:translate-x-0.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Slider controls if multiple banners */}
           {activeBanners.length > 1 && (
             <>
               <button
+                type="button"
+                aria-label="Previous slide"
                 onClick={(e) => {
                   e.stopPropagation();
                   handlePrev();
                 }}
-                className="absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-900/60 backdrop-blur-md text-white border border-white/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer hover:bg-slate-900"
+                className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl bg-slate-950/55 backdrop-blur-md text-white border border-white/20 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer hover:bg-slate-900/90 hover:scale-105"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <button
+                type="button"
+                aria-label="Next slide"
                 onClick={(e) => {
                   e.stopPropagation();
                   handleNext();
                 }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-900/60 backdrop-blur-md text-white border border-white/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer hover:bg-slate-900"
+                className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl bg-slate-950/55 backdrop-blur-md text-white border border-white/20 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer hover:bg-slate-900/90 hover:scale-105"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
 
-              <div className="absolute bottom-3 right-4 flex items-center gap-1.5">
-                {activeBanners.map((_, idx) => (
-                  <button
-                    key={idx}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      goToIndex(idx, idx > safeCurrentIndex ? 'next' : 'prev');
-                    }}
-                    className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                      idx === safeCurrentIndex ? 'w-6 bg-[var(--brand-primary)]' : 'w-1.5 bg-white/40'
-                    }`}
-                  />
-                ))}
+              {/* Timed Hairline Progress Rail */}
+              <div className="absolute bottom-0 inset-x-0 z-[3] flex items-center gap-1 px-4 pb-2">
+                {activeBanners.map((_, idx) => {
+                  const isActive = idx === safeCurrentIndex;
+                  const isDone = idx < safeCurrentIndex;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      aria-label={`Slide ${idx + 1}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        goToIndex(idx, idx > safeCurrentIndex ? 'next' : 'prev');
+                      }}
+                      className="flex-1 h-1 rounded-full bg-white/25 overflow-hidden cursor-pointer hover:bg-white/40 transition-colors"
+                    >
+                      {isActive && (
+                        <span
+                          key={`prog-${safeCurrentIndex}-${transitionSeq}`}
+                          className="hero-cinema-progress-fill block h-full w-full rounded-full"
+                          style={{
+                            backgroundImage:
+                              'linear-gradient(to right, var(--hero-accent-2), var(--hero-accent-3))',
+                          }}
+                        />
+                      )}
+                      {isDone && (
+                        <span className="block h-full w-full bg-white/75 rounded-full" />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </>
           )}

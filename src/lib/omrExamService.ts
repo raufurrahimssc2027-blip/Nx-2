@@ -11,7 +11,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { auth, confirmFirestoreWrite, db, formatFirestoreErrorMessage } from './firebase';
-import { removeCachedViewData, setCachedViewData } from './appViewCache';
+import { getCachedViewDataSync, removeCachedViewData, setCachedViewData } from './appViewCache';
 import { sanitizeExamImageUrl, sanitizeOptionImages } from './examLogic';
 import type {
   OmrExam,
@@ -260,6 +260,8 @@ export function validateOmrExamInput(input: SaveOmrExamInput): string | null {
   return null;
 }
 
+const ADMIN_OMR_EXAMS_CACHE_KEY = 'admin:omrExamList';
+
 export async function listOmrExams(): Promise<OmrExam[]> {
   try {
     const q = query(
@@ -268,13 +270,16 @@ export async function listOmrExams(): Promise<OmrExam[]> {
       limit(100)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
+    const exams = snap.docs.map((d) => ({
       ...(d.data() as OmrExam),
       id: d.id,
     }));
+    setCachedViewData(ADMIN_OMR_EXAMS_CACHE_KEY, exams);
+    return exams;
   } catch (error) {
-    console.warn('[OmrExamService] List notice:', error);
-    return [];
+    console.warn('[OmrExamService] List notice (using cache):', error);
+    const cached = getCachedViewDataSync<OmrExam[]>(ADMIN_OMR_EXAMS_CACHE_KEY);
+    return Array.isArray(cached) ? cached : [];
   }
 }
 

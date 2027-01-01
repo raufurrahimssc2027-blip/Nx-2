@@ -419,9 +419,9 @@ export const PerformanceView: React.FC = () => {
             </AnimatedView>
 
             {/* Slides Read */}
-            <AnimatedView staggerIndex={1} className="h-full" glow="blue" glowIntensity="soft" glowSize="sm">
+            <AnimatedView staggerIndex={1} className="h-full" glow="brand" glowIntensity="soft" glowSize="sm">
             <div className="h-full p-3.5 rounded-xl glass-panel shadow-xs text-center space-y-1 border border-[var(--border-color)]">
-              <div className="w-7 h-7 rounded-lg bg-blue-500/10 text-[var(--brand-primary)] flex items-center justify-center mx-auto">
+              <div className="w-7 h-7 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)] flex items-center justify-center mx-auto">
                 <Layers className="w-4 h-4" />
               </div>
               <span className="text-base sm:text-lg font-bold font-inter text-[var(--brand-primary)] block leading-tight glow-stat">
@@ -555,7 +555,7 @@ export const PerformanceView: React.FC = () => {
                           setCustomGoalInput('');
                         }
                       }}
-                      className="px-2.5 py-1 text-xs font-bold rounded-lg bg-[var(--brand-primary)] text-white hover:bg-blue-600"
+                      className="px-2.5 py-1 text-xs font-bold rounded-lg bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] hover:opacity-90 cursor-pointer"
                     >
                       {language === 'bn' ? 'সেট' : 'Set'}
                     </button>
@@ -624,7 +624,7 @@ export const PerformanceView: React.FC = () => {
                           className={`w-full rounded-t-md transition-[height,opacity] duration-500 ${
                             day.seconds > 0
                               ? day.isToday
-                                ? 'bg-gradient-to-t from-[var(--brand-primary)] to-blue-400'
+                                ? 'bg-gradient-to-t from-[var(--hero-accent-1)] to-[var(--hero-accent-3)]'
                                 : 'bg-[var(--brand-primary)] group-hover:opacity-90'
                               : 'bg-transparent'
                           }`}

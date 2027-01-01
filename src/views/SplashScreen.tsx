@@ -236,7 +236,7 @@ export const SplashScreen: React.FC = () => {
           <div
             data-glow="brand"
             data-glow-level={2}
-            className="h-full rounded-full bg-[#2563EB] dark:bg-[#3B82F6] transition-[width] duration-200 ease-out glow-bar"
+            className="h-full rounded-full bg-[var(--brand-primary)] transition-[width] duration-200 ease-out glow-bar"
             style={{ width: `${progress}%` }}
           />
         </div>

@@ -1276,7 +1276,7 @@ export const BookPageCurlCanvas: React.FC<BookPageCurlCanvasProps> = ({
       />
       {renderingInitial && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="w-7 h-7 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
+          <div className="w-7 h-7 rounded-full border-2 border-[var(--brand-primary)] border-t-transparent animate-spin" />
         </div>
       )}
     </div>

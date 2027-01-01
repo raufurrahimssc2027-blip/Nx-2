@@ -61,22 +61,125 @@ export function getBangladeshHour(date: Date = new Date()): number {
  * - 18:00–19:59 → শুভ সন্ধ্যা
  * - 20:00–04:59 → শুভ রাত্রি
  */
-export function getBangladeshGreeting(date: Date = new Date()): BangladeshGreetingText {
-  const hour = getBangladeshHour(date);
+export type BangladeshTimeTheme =
+  | 'morning'
+  | 'noon'
+  | 'afternoon'
+  | 'evening'
+  | 'night';
 
-  if (hour >= 5 && hour <= 11) {
-    return 'শুভ সকাল';
+/**
+ * Returns the Bangladesh Standard Time (Asia/Dhaka) visual sky theme
+ * aligned with the greeting boundaries:
+ * - 05:00–11:59 → morning
+ * - 12:00–15:59 → noon
+ * - 16:00–17:59 → afternoon
+ * - 18:00–19:59 → evening
+ * - 20:00–04:59 → night
+ */
+export function getBangladeshTimeTheme(date: Date = new Date()): BangladeshTimeTheme {
+  const hour = getBangladeshHour(date);
+  if (hour >= 5 && hour <= 11) return 'morning';
+  if (hour >= 12 && hour <= 15) return 'noon';
+  if (hour >= 16 && hour <= 17) return 'afternoon';
+  if (hour >= 18 && hour <= 19) return 'evening';
+  return 'night';
+}
+
+export function getBangladeshGreeting(date: Date = new Date()): BangladeshGreetingText {
+  const theme = getBangladeshTimeTheme(date);
+  switch (theme) {
+    case 'morning':
+      return 'শুভ সকাল';
+    case 'noon':
+      return 'শুভ দুপুর';
+    case 'afternoon':
+      return 'শুভ বিকাল';
+    case 'evening':
+      return 'শুভ সন্ধ্যা';
+    default:
+      return 'শুভ রাত্রি';
   }
-  if (hour >= 12 && hour <= 15) {
-    return 'শুভ দুপুর';
-  }
-  if (hour >= 16 && hour <= 17) {
-    return 'শুভ বিকাল';
-  }
-  if (hour >= 18 && hour <= 19) {
-    return 'শুভ সন্ধ্যা';
-  }
-  return 'শুভ রাত্রি';
+}
+
+export interface BangladeshMotivationQuote {
+  text: string;
+}
+
+const MOTIVATIONS_BN: Record<BangladeshTimeTheme, readonly string[]> = {
+  morning: [
+    'আজকের ছোট্ট একটি চেষ্টা, আগামীকালের বড় সাফল্যের শুরু।',
+    'সকালের শান্ত মনটাই সবচেয়ে ভালো শেখার সময়—শুরু করে দাও।',
+    'প্রতিদিনের ধারাবাহিকতাই তোমাকে অন্যদের চেয়ে এগিয়ে রাখবে।',
+  ],
+  noon: [
+    'ক্লান্তি এলেও থেমো না—তোমার লক্ষ্যটা কিন্তু অনেক সুন্দর।',
+    'একটি অধ্যায় শেষ মানেই স্বপ্নের দিকে আরও এক ধাপ এগিয়ে যাওয়া।',
+    'মনোযোগ দিয়ে পড়া প্রতিটি মিনিট ভবিষ্যতে আত্মবিশ্বাস হয়ে ফিরবে।',
+  ],
+  afternoon: [
+    'বিকেলের এই সময়টা রিভিশন আর নিজেকে ঝালিয়ে নেওয়ার সেরা সুযোগ।',
+    'যা পড়েছো তা গুছিয়ে নাও—দৃঢ় প্রস্তুতিই সাফল্যের আসল চাবিকাঠি।',
+    'অন্যের সাথে নয়, নিজেকে ছাড়িয়ে যাওয়ার প্রতিযোগিতায় নামো।',
+  ],
+  evening: [
+    'সন্ধ্যার নিরবতায় একটু বাড়তি মনোযোগই গড়ে দিতে পারে বড় পার্থক্য।',
+    'ভুল থেকে শেখো, প্রতিটি অনুশীলন তোমাকে আরও দক্ষ করে তুলছে।',
+    'স্বপ্ন পূরণের পথটা পরিশ্রমের, কিন্তু গন্তব্যটা অসাধারণ।',
+  ],
+  night: [
+    'দিনের শেষ পর্যন্ত চেষ্টা করাটা সত্যিই প্রশংসনীয়—মন শান্ত রেখে পড়ো।',
+    'আজ যতটুকু এগিয়েছো, তার জন্য নিজেকে ধন্যবাদ দাও এবং ভালো বিশ্রাম নাও।',
+    'নীরব পরিশ্রম একদিন সবচেয়ে সুন্দর ফলাফল হয়ে কথা বলবে।',
+  ],
+};
+
+const MOTIVATIONS_EN: Record<BangladeshTimeTheme, readonly string[]> = {
+  morning: [
+    'Small focused steps today build remarkable results tomorrow.',
+    'A calm morning mind learns fastest—start strong today.',
+    'Consistency quietly separates great progress from wishes.',
+  ],
+  noon: [
+    'Stay steady—every chapter finished brings your goal closer.',
+    'Deep focus for one hour beats hours of distracted effort.',
+    'Every minute invested now returns as calm confidence later.',
+  ],
+  afternoon: [
+    'Afternoon is ideal for clear revision and strengthening weak spots.',
+    'Organize what you know—structured preparation builds lasting mastery.',
+    'Compete with yesterday’s version of yourself.',
+  ],
+  evening: [
+    'Quiet evening focus turns difficult topics into clear strengths.',
+    'Learn from every mistake—practice is how skill compounds.',
+    'The path takes patience, but the outcome is worth it.',
+  ],
+  night: [
+    'Respect your effort today—study calmly, then rest well.',
+    'Quiet dedication today becomes your strongest result tomorrow.',
+    'Be proud of every step you completed before calling it a day.',
+  ],
+};
+
+/**
+ * Returns a calm, concise motivational line matched to Bangladesh time of day
+ * and rotated deterministically by the Asia/Dhaka calendar day.
+ */
+export function getBangladeshMotivation(
+  date: Date = new Date(),
+  language: 'bn' | 'en' = 'bn'
+): string {
+  const theme = getBangladeshTimeTheme(date);
+  const pool = language === 'en' ? MOTIVATIONS_EN[theme] : MOTIVATIONS_BN[theme];
+  const dayStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+  const dayNumber = Number.parseInt(dayStr.replace(/-/g, ''), 10) || 0;
+  return pool[dayNumber % pool.length];
 }
 
 const TRANSITION_HOURS = [5, 12, 16, 18, 20] as const;

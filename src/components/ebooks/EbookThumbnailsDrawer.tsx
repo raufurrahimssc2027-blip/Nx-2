@@ -79,9 +79,7 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
       data-thumb-page={pageNumber}
       className={`group relative flex flex-col items-center gap-1.5 rounded-xl p-1.5 transition-colors cursor-pointer ${
         isActive
-          ? isDark
-            ? 'bg-indigo-500/20 ring-2 ring-indigo-400'
-            : 'bg-blue-50 ring-2 ring-blue-500'
+          ? 'bg-[var(--brand-soft)] ring-2 ring-[var(--brand-primary)]'
           : isDark
           ? 'hover:bg-white/[0.06]'
           : 'hover:bg-black/[0.04]'
@@ -106,7 +104,7 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
         {isBookmarked && (
           <span
             aria-label="Bookmarked"
-            className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-md bg-violet-600 text-white shadow"
+            className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-md bg-[var(--brand-primary)] text-[var(--brand-on-primary)] shadow"
           >
             <Bookmark className="h-3 w-3" fill="currentColor" />
           </span>
@@ -115,9 +113,7 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
       <span
         className={`text-[11px] font-medium tabular-nums ${
           isActive
-            ? isDark
-              ? 'text-indigo-200'
-              : 'text-blue-700'
+            ? 'text-[var(--brand-text-emphasis)] font-bold'
             : isDark
             ? 'text-zinc-400'
             : 'text-zinc-600'

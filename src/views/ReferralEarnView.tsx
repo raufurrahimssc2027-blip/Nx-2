@@ -371,9 +371,9 @@ export const ReferralEarnView: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-xs font-inter">
-                <div data-glow="blue" className="p-3 rounded-xl bg-[var(--surface-primary)] border border-blue-500/30 adaptive-glow-edge adaptive-glow--subtle">
-                  <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 block">বন্ধুর ছাড় (Student Discount)</span>
-                  <span className="text-lg font-black text-blue-700 dark:text-blue-300">
+                <div data-glow="brand" className="p-3 rounded-xl bg-[var(--brand-soft)]/50 border border-[var(--brand-primary)]/30 adaptive-glow-edge adaptive-glow--subtle">
+                  <span className="text-[10px] font-bold text-[var(--brand-text-emphasis)] block">বন্ধুর ছাড় (Student Discount)</span>
+                  <span className="text-lg font-black text-[var(--brand-text-emphasis)]">
                     {policyResolution.uniformPolicy.discountType === 'fixed'
                       ? `৳${policyResolution.uniformPolicy.discountValue}`
                       : `${policyResolution.uniformPolicy.discountValue}%`}
@@ -398,9 +398,9 @@ export const ReferralEarnView: React.FC = () => {
                 <AnimatedView key={idx} staggerIndex={idx}>
                 <div className="p-4 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] space-y-3 card-ambient-glow">
                   <div className="grid grid-cols-2 gap-2 text-xs font-inter">
-                    <div data-glow="blue" className="p-2.5 rounded-xl bg-[var(--surface-primary)] border border-blue-500/20 adaptive-glow-edge adaptive-glow--subtle">
-                      <span className="text-[10px] font-bold text-blue-600 block">বন্ধুর ছাড়</span>
-                      <span className="text-base font-extrabold text-blue-700">
+                    <div data-glow="brand" className="p-2.5 rounded-xl bg-[var(--brand-soft)]/50 border border-[var(--brand-primary)]/20 adaptive-glow-edge adaptive-glow--subtle">
+                      <span className="text-[10px] font-bold text-[var(--brand-text-emphasis)] block">বন্ধুর ছাড়</span>
+                      <span className="text-base font-extrabold text-[var(--brand-text-emphasis)]">
                         {group.policy.discountType === 'fixed' ? `৳${group.policy.discountValue}` : `${group.policy.discountValue}%`}
                       </span>
                     </div>
@@ -494,7 +494,7 @@ export const ReferralEarnView: React.FC = () => {
                           ? 'bg-emerald-500/10 text-emerald-600'
                           : ref.status === 'pending'
                           ? 'bg-amber-500/10 text-amber-600'
-                          : 'bg-blue-500/10 text-blue-600'
+                          : 'bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)]'
                       }`}
                     >
                       {ref.status}

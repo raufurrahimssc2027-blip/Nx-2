@@ -35,7 +35,6 @@
           }
           if (isDark) {
             document.documentElement.classList.add('dark');
-            // Use a small delay for theme-color to ensure head is ready
             setTimeout(function() {
               var meta = document.querySelector('meta[name="theme-color"]');
               if (meta) meta.setAttribute('content', '#060A12');
@@ -47,11 +46,27 @@
               if (meta) meta.setAttribute('content', '#F6F8FC');
             }, 0);
           }
+
+          var savedPreset = localStorage.getItem('nexora_accent_preset');
+          var rawAccentCache = localStorage.getItem('nexora_accent_tokens_cache');
+          if (savedPreset && savedPreset !== 'default' && rawAccentCache) {
+            var parsedCache = JSON.parse(rawAccentCache);
+            var modeVars = isDark ? parsedCache.dark : parsedCache.light;
+            if (modeVars && typeof modeVars === 'object') {
+              var rootStyle = document.documentElement.style;
+              for (var varKey in modeVars) {
+                if (Object.prototype.hasOwnProperty.call(modeVars, varKey)) {
+                  rootStyle.setProperty(varKey, modeVars[varKey]);
+                }
+              }
+              document.documentElement.setAttribute('data-accent', savedPreset);
+            }
+          }
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="antialiased selection:bg-blue-600 selection:text-white transition-colors duration-200 select-none" oncontextmenu="return false;">
+  <body class="antialiased selection:bg-[var(--btn-primary-bg)] selection:text-[var(--btn-primary-text)] transition-colors duration-200 select-none" oncontextmenu="return false;">
     <div id="root" class="select-none"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -6,6 +6,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useApp } from '../context/AppContext';
 import { getNativeApkSignatureInfo, isNativeAndroid, NativeApkSignatureInfo } from '../lib/capacitor';
 import { normalizeEmail } from '../lib/studentIdentity';
+import { parseCourseOrComboDeepLink } from '../lib/courseShareLinks';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   Globe,
@@ -75,6 +76,16 @@ export const WelcomeLoginView: React.FC = () => {
   const [conflictError, setConflictError] = useState<string | null>(null);
 
   const isDark = resolvedTheme === 'dark';
+
+  const [hasPendingDeepLink, setHasPendingDeepLink] = useState(false);
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem('nexora_pending_course_deeplink_v1');
+      if (raw || parseCourseOrComboDeepLink(window.location)) {
+        setHasPendingDeepLink(true);
+      }
+    } catch {}
+  }, []);
 
   // Open password verification automatically if Google sign-in hits account-exists-with-different-credential
   useEffect(() => {
@@ -468,7 +479,7 @@ export const WelcomeLoginView: React.FC = () => {
   return (
     <div
       id="welcome-login-screen"
-      className={`min-h-[100dvh] w-full flex flex-col justify-between items-center px-4 pt-[max(0.85rem,env(safe-area-inset-top,0.85rem))] pb-[max(1rem,env(safe-area-inset-bottom,1rem))] relative overflow-x-hidden overflow-y-auto selection:bg-blue-500/20 transition-colors duration-300 ${
+      className={`min-h-[100dvh] w-full flex flex-col justify-between items-center px-4 pt-[max(0.85rem,env(safe-area-inset-top,0.85rem))] pb-[max(1rem,env(safe-area-inset-bottom,1rem))] relative overflow-x-hidden overflow-y-auto selection:bg-[var(--brand-soft)] transition-colors duration-300 ${
         isDark ? 'text-slate-100' : 'text-slate-800'
       }`}
     >
@@ -491,13 +502,13 @@ export const WelcomeLoginView: React.FC = () => {
           onClick={toggleLanguage}
           className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 cursor-pointer active:scale-95 backdrop-blur-xs shadow-xs ${
             isDark
-              ? 'bg-[#0E172A]/80 border-slate-700/70 text-slate-200 hover:border-blue-500/60 hover:bg-[#13203C]'
-              : 'bg-white/85 border-slate-200/90 text-slate-700 hover:border-blue-500/50 hover:bg-white'
+              ? 'bg-[#0E172A]/80 border-slate-700/70 text-slate-200 hover:border-[var(--brand-primary)]/60 hover:bg-[#13203C]'
+              : 'bg-white/85 border-slate-200/90 text-slate-700 hover:border-[var(--brand-primary)]/50 hover:bg-white'
           }`}
         >
-          <Globe className={`w-3.5 h-3.5 ${isDark ? 'text-blue-400' : 'text-blue-600'}`} />
+          <Globe className="w-3.5 h-3.5 text-[var(--brand-text-emphasis)]" />
           <span>{language === 'bn' ? 'বাংলা' : 'English'}</span>
-          <ChevronDown className={`w-3.5 h-3.5 opacity-70 ${isDark ? 'text-blue-400' : 'text-blue-600'}`} />
+          <ChevronDown className="w-3.5 h-3.5 opacity-70 text-[var(--brand-text-emphasis)]" />
         </button>
 
         {/* Day / Night Theme Button */}
@@ -507,8 +518,8 @@ export const WelcomeLoginView: React.FC = () => {
           onClick={toggleTheme}
           className={`p-2 rounded-full border transition-all duration-200 cursor-pointer active:scale-95 backdrop-blur-xs shadow-xs ${
             isDark
-              ? 'bg-[#0E172A]/80 border-slate-700/70 text-slate-200 hover:border-blue-500/60 hover:bg-[#13203C]'
-              : 'bg-white/85 border-slate-200/90 text-slate-700 hover:border-blue-500/50 hover:bg-white'
+              ? 'bg-[#0E172A]/80 border-slate-700/70 text-slate-200 hover:border-[var(--brand-primary)]/60 hover:bg-[#13203C]'
+              : 'bg-white/85 border-slate-200/90 text-slate-700 hover:border-[var(--brand-primary)]/50 hover:bg-white'
           }`}
           aria-label="Toggle Theme"
         >
@@ -522,6 +533,16 @@ export const WelcomeLoginView: React.FC = () => {
 
       {/* Center Brand & Form Showcase */}
       <main className="relative z-10 w-full max-w-sm sm:max-w-md my-auto py-2.5 flex flex-col items-center">
+        {hasPendingDeepLink && (
+          <div className="mb-3 px-3 py-2 rounded-2xl bg-blue-500/10 border border-blue-500/30 text-blue-700 dark:text-blue-300 text-xs font-semibold flex items-center gap-2 max-w-xs text-center animate-pulse">
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>
+              {language === 'bn'
+                ? 'শেয়ার করা কোর্স বা কম্বো দেখতে অনুগ্রহ করে সাইন ইন করুন'
+                : 'Please sign in to view the shared course or combo'}
+            </span>
+          </div>
+        )}
         {/* Nexora Emblem & Brand Showcase */}
         <AnimatedView className="flex flex-col items-center text-center space-y-2 mb-3">
           {/* Exact transparent Nexora full logo */}
@@ -547,7 +568,7 @@ export const WelcomeLoginView: React.FC = () => {
                   : 'bg-white/80 border-slate-200/80 text-slate-600'
               }`}
             >
-              <CheckCircle2 className={`w-3 h-3 ${isDark ? 'text-blue-400' : 'text-blue-600'}`} />
+              <CheckCircle2 className="w-3 h-3 text-[var(--brand-text-emphasis)]" />
               <span>{language === 'bn' ? 'লাইভ ও রেকর্ডেড ক্লাস' : 'Live & Recorded'}</span>
             </div>
 
@@ -558,7 +579,7 @@ export const WelcomeLoginView: React.FC = () => {
                   : 'bg-white/80 border-slate-200/80 text-slate-600'
               }`}
             >
-              <CheckCircle2 className={`w-3 h-3 ${isDark ? 'text-blue-400' : 'text-blue-600'}`} />
+              <CheckCircle2 className="w-3 h-3 text-[var(--brand-text-emphasis)]" />
               <span>{language === 'bn' ? 'ইন্টারেক্টিভ স্লাইডস' : 'Interactive Slides'}</span>
             </div>
           </div>
@@ -610,7 +631,7 @@ export const WelcomeLoginView: React.FC = () => {
         )}
 
         {/* Premium Layered Card Surface */}
-        <AnimatedView className="w-full" staggerIndex={2} glow="blue" glowIntensity="subtle">
+        <AnimatedView className="w-full" staggerIndex={2} glow="brand" glowIntensity="subtle">
         <div
           className={`w-full rounded-2xl sm:rounded-3xl border p-4 sm:p-5 text-left transition-all duration-300 relative overflow-hidden card-ambient-glow ${
             isDark
@@ -620,7 +641,7 @@ export const WelcomeLoginView: React.FC = () => {
         >
           {/* Subtle Top Hairline Highlight */}
           <div
-            className={`absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-blue-500/35 to-transparent pointer-events-none`}
+            className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[var(--brand-primary)]/40 to-transparent pointer-events-none"
             aria-hidden="true"
           />
 
@@ -797,7 +818,7 @@ export const WelcomeLoginView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => switchMode('register')}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg btn-nexora-primary font-semibold text-[11px] transition-colors cursor-pointer"
                       >
                         <span>
                           {language === 'bn'
@@ -811,7 +832,7 @@ export const WelcomeLoginView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => switchMode('login')}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg btn-nexora-primary font-semibold text-[11px] transition-colors cursor-pointer"
                         >
                           <span>
                             {language === 'bn'
@@ -899,13 +920,13 @@ export const WelcomeLoginView: React.FC = () => {
                     <label
                       htmlFor="reset-email"
                       className={`block text-[11px] font-semibold transition-colors ${
-                        isDark ? 'text-slate-300 group-focus-within:text-blue-400' : 'text-slate-700 group-focus-within:text-blue-600'
-                      }`}
+                        isDark ? 'text-slate-300' : 'text-slate-700'
+                      } group-focus-within:text-[var(--brand-text-emphasis)]`}
                     >
                       {t('emailLabel')}
                     </label>
                     <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 transition-colors group-focus-within:text-blue-500">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 transition-colors group-focus-within:text-[var(--brand-primary)]">
                         <Mail className="w-4 h-4" />
                       </div>
                       <input
@@ -920,10 +941,10 @@ export const WelcomeLoginView: React.FC = () => {
                         spellCheck={false}
                         inputMode="email"
                         required
-                        className={`w-full h-11 pl-10 pr-3.5 text-xs sm:text-sm rounded-xl border transition-all duration-200 outline-none ${
+                        className={`w-full h-11 pl-10 pr-3.5 text-xs sm:text-sm rounded-xl border transition-all duration-200 outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 ${
                           isDark
-                            ? 'bg-[#091122] border-slate-700/80 text-white placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20'
-                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 focus:bg-white'
+                            ? 'bg-[#091122] border-slate-700/80 text-white placeholder-slate-500'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white'
                         }`}
                       />
                     </div>
@@ -958,8 +979,8 @@ export const WelcomeLoginView: React.FC = () => {
                   <label
                     htmlFor="auth-fullname"
                     className={`flex items-center justify-between text-[11px] font-semibold transition-colors ${
-                      isDark ? 'text-slate-300 group-focus-within:text-blue-400' : 'text-slate-700 group-focus-within:text-blue-600'
-                    }`}
+                      isDark ? 'text-slate-300' : 'text-slate-700'
+                    } group-focus-within:text-[var(--brand-text-emphasis)]`}
                   >
                     <span>{t('fullNameLabel')}</span>
                     <span className={`text-[10px] font-normal ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -967,7 +988,7 @@ export const WelcomeLoginView: React.FC = () => {
                     </span>
                   </label>
                   <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 transition-colors group-focus-within:text-blue-500">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 transition-colors group-focus-within:text-[var(--brand-primary)]">
                       <User className="w-4 h-4" />
                     </div>
                     <input
@@ -977,10 +998,10 @@ export const WelcomeLoginView: React.FC = () => {
                       onChange={(e) => setName(e.target.value)}
                       placeholder={t('fullNamePlaceholder')}
                       autoComplete="name"
-                      className={`w-full h-11 pl-10 pr-3.5 text-xs sm:text-sm rounded-xl border transition-all duration-200 outline-none ${
+                      className={`w-full h-11 pl-10 pr-3.5 text-xs sm:text-sm rounded-xl border transition-all duration-200 outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 ${
                         isDark
-                          ? 'bg-[#091122] border-slate-700/80 text-white placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20'
-                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 focus:bg-white'
+                          ? 'bg-[#091122] border-slate-700/80 text-white placeholder-slate-500'
+                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white'
                       }`}
                     />
                   </div>
@@ -992,13 +1013,13 @@ export const WelcomeLoginView: React.FC = () => {
                 <label
                   htmlFor="auth-email"
                   className={`block text-[11px] font-semibold transition-colors ${
-                    isDark ? 'text-slate-300 group-focus-within:text-blue-400' : 'text-slate-700 group-focus-within:text-blue-600'
-                  }`}
+                    isDark ? 'text-slate-300' : 'text-slate-700'
+                  } group-focus-within:text-[var(--brand-text-emphasis)]`}
                 >
                   {t('emailLabel')}
                 </label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 transition-colors group-focus-within:text-blue-500">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 transition-colors group-focus-within:text-[var(--brand-primary)]">
                     <Mail className="w-4 h-4" />
                   </div>
                   <input
@@ -1013,10 +1034,10 @@ export const WelcomeLoginView: React.FC = () => {
                     spellCheck={false}
                     inputMode="email"
                     required
-                    className={`w-full h-11 pl-10 pr-3.5 text-xs sm:text-sm rounded-xl border transition-all duration-200 outline-none ${
+                    className={`w-full h-11 pl-10 pr-3.5 text-xs sm:text-sm rounded-xl border transition-all duration-200 outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 ${
                       isDark
-                        ? 'bg-[#091122] border-slate-700/80 text-white placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20'
-                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 focus:bg-white'
+                        ? 'bg-[#091122] border-slate-700/80 text-white placeholder-slate-500'
+                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white'
                     }`}
                   />
                 </div>
@@ -1028,8 +1049,8 @@ export const WelcomeLoginView: React.FC = () => {
                   <label
                     htmlFor="auth-password"
                     className={`block text-[11px] font-semibold transition-colors ${
-                      isDark ? 'text-slate-300 group-focus-within:text-blue-400' : 'text-slate-700 group-focus-within:text-blue-600'
-                    }`}
+                      isDark ? 'text-slate-300' : 'text-slate-700'
+                    } group-focus-within:text-[var(--brand-text-emphasis)]`}
                   >
                     {t('passwordLabel')}
                   </label>
@@ -1039,9 +1060,7 @@ export const WelcomeLoginView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => switchMode('forgot')}
-                      className={`text-[11px] font-medium transition-colors hover:underline cursor-pointer ${
-                        isDark ? 'text-blue-400 hover:text-blue-300' : 'text-blue-600 hover:text-blue-700'
-                      }`}
+                      className="text-[11px] font-medium transition-colors hover:underline cursor-pointer text-[var(--brand-text-emphasis)]"
                     >
                       {language === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন?' : 'Forgot password?'}
                     </button>
@@ -1049,7 +1068,7 @@ export const WelcomeLoginView: React.FC = () => {
                 </div>
 
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 transition-colors group-focus-within:text-blue-500">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 transition-colors group-focus-within:text-[var(--brand-primary)]">
                     <Lock className="w-4 h-4" />
                   </div>
                   <input
@@ -1063,10 +1082,10 @@ export const WelcomeLoginView: React.FC = () => {
                     autoCorrect="off"
                     spellCheck={false}
                     required
-                    className={`w-full h-11 pl-10 pr-10 text-xs sm:text-sm rounded-xl border transition-all duration-200 outline-none ${
+                    className={`w-full h-11 pl-10 pr-10 text-xs sm:text-sm rounded-xl border transition-all duration-200 outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 ${
                       isDark
-                        ? 'bg-[#091122] border-slate-700/80 text-white placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20'
-                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 focus:bg-white'
+                        ? 'bg-[#091122] border-slate-700/80 text-white placeholder-slate-500'
+                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white'
                     }`}
                   />
                   {/* Password Visibility Toggle */}
@@ -1232,10 +1251,10 @@ export const WelcomeLoginView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={conflictLinkingLoading}
-                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold hover:opacity-95 active:scale-95 transition-all cursor-pointer shadow-sm disabled:opacity-50 flex items-center gap-1.5 button-text"
+                  className="px-4 py-2 rounded-xl btn-nexora-primary text-xs font-semibold hover:opacity-95 active:scale-95 transition-all cursor-pointer shadow-sm disabled:opacity-50 flex items-center gap-1.5 button-text"
                 >
                   {conflictLinkingLoading && (
-                    <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
                   )}
                   <span>{language === 'bn' ? 'লগইন করুন' : 'Sign In'}</span>
                 </button>
@@ -1256,9 +1275,7 @@ export const WelcomeLoginView: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('terms')}
-            className={`font-semibold hover:underline cursor-pointer ${
-              isDark ? 'text-blue-400' : 'text-blue-600'
-            }`}
+            className="font-semibold hover:underline cursor-pointer text-[var(--brand-text-emphasis)]"
           >
             {t('termsOfService')}
           </button>{' '}
@@ -1266,9 +1283,7 @@ export const WelcomeLoginView: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('privacy')}
-            className={`font-semibold hover:underline cursor-pointer ${
-              isDark ? 'text-blue-400' : 'text-blue-600'
-            }`}
+            className="font-semibold hover:underline cursor-pointer text-[var(--brand-text-emphasis)]"
           >
             {t('privacyPolicy')}
           </button>{' '}

@@ -153,20 +153,14 @@ export const NexoraAIFloatingButton: React.FC = () => {
         id="nexora-ai-fab"
         type="button"
         onClick={handleToggle}
-        className={`fixed ${fabBottomClasses} right-[calc(max(env(safe-area-inset-right,0px),var(--nexora-safe-right,0px))+0.75rem)] sm:right-[calc(max(env(safe-area-inset-right,0px),var(--nexora-safe-right,0px))+1.5rem)] z-[39] group flex items-center gap-2.5 px-3.5 py-2.5 sm:px-4 sm:py-2.5 rounded-full glass-dock hover:scale-[1.03] active:scale-95 transition-[transform,border-color,bottom] duration-150 cursor-pointer font-mixed ${
-          isDark
-            ? 'text-slate-100 hover:border-blue-400/50'
-            : 'text-slate-800 hover:border-blue-500/50'
+        className={`fixed ${fabBottomClasses} right-[calc(max(env(safe-area-inset-right,0px),var(--nexora-safe-right,0px))+0.75rem)] sm:right-[calc(max(env(safe-area-inset-right,0px),var(--nexora-safe-right,0px))+1.5rem)] z-[39] group flex items-center gap-2.5 px-3.5 py-2.5 sm:px-4 sm:py-2.5 rounded-full glass-dock hover:scale-[1.03] active:scale-95 transition-[transform,border-color,bottom] duration-150 cursor-pointer font-mixed hover:border-[var(--brand-primary)]/50 ${
+          isDark ? 'text-slate-100' : 'text-slate-800'
         }`}
         title="Nexora AI Study Assistant"
       >
         <div className="relative flex items-center justify-center">
           <div
-            className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 transition-colors ${
-              isDark
-                ? 'bg-blue-400/20 text-blue-300'
-                : 'bg-blue-500/15 text-blue-600'
-            }`}
+            className="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 transition-colors bg-[var(--brand-soft)] text-[var(--brand-primary)]"
           >
             <Sparkles className="w-3.5 h-3.5" />
           </div>

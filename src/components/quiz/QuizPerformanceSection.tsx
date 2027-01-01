@@ -416,23 +416,21 @@ export const QuizPerformanceSection: React.FC = () => {
 
           {/* Questions Card */}
           <div
-            className="p-3 rounded-xl border dark:bg-blue-950/20 dark:border-blue-800/30 flex items-start justify-between"
-            style={isDark ? undefined : { backgroundColor: '#EAF2FF', borderColor: '#B8D0F5' }}
+            className="p-3 rounded-xl border border-[var(--brand-primary)]/25 bg-[var(--brand-soft)] flex items-start justify-between"
           >
             <div className="space-y-0.5 min-w-0">
-              <span className="text-[10px] sm:text-[11px] font-semibold text-[#1E40AF] dark:text-blue-300 block truncate">
+              <span className="text-[10px] sm:text-[11px] font-semibold text-[var(--brand-text-emphasis)] block truncate">
                 {language === 'bn' ? 'মোট প্রশ্ন' : 'Questions'}
               </span>
-              <span className="text-lg sm:text-xl font-bold font-inter text-[#3B82F6] dark:text-blue-400 block leading-tight glow-stat">
+              <span className="text-lg sm:text-xl font-bold font-inter text-[var(--brand-primary)] block leading-tight glow-stat">
                 {totalAttemptedQuestions}
               </span>
-              <span className="text-[10px] font-medium font-inter text-[#3B82F6] dark:text-blue-400/80 block">
+              <span className="text-[10px] font-medium font-inter text-[var(--brand-text-emphasis)]/85 block">
                 {language === 'bn' ? 'মোট' : 'Total'}
               </span>
             </div>
             <div
-              className="w-7 h-7 rounded-lg dark:bg-blue-500/10 dark:text-blue-400 flex items-center justify-center flex-shrink-0 mt-0.5"
-              style={isDark ? undefined : { backgroundColor: '#DBEAFE', color: '#3B82F6' }}
+              className="w-7 h-7 rounded-lg bg-[var(--brand-primary)]/15 text-[var(--brand-primary)] flex items-center justify-center flex-shrink-0 mt-0.5"
             >
               <FileQuestion className="w-3.5 h-3.5" />
             </div>

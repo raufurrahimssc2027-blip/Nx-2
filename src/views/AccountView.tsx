@@ -9,6 +9,7 @@ import { ReferralSettings } from '../types';
 import { getStreakData, saveStreakData } from '../lib/streakService';
 import { UserAvatar } from '../components/common/UserAvatar';
 import { AnimatedView } from '../components/common/AnimatedView';
+import { AppearanceAccentSection } from '../components/profile/AppearanceAccentSection';
 import {
   Mail,
   Globe,
@@ -187,13 +188,13 @@ export const AccountView: React.FC = () => {
       case 'windows':
       case 'macos':
       case 'linux':
-        return <Laptop className="w-4 h-4 text-blue-500" />;
+        return <Laptop className="w-4 h-4 text-[var(--brand-primary)]" />;
       case 'android':
       case 'ios':
-        return <Smartphone className="w-4 h-4 text-blue-500" />;
+        return <Smartphone className="w-4 h-4 text-[var(--brand-primary)]" />;
       case 'web':
       default:
-        return <Globe className="w-4 h-4 text-blue-500" />;
+        return <Globe className="w-4 h-4 text-[var(--brand-primary)]" />;
     }
   };
 
@@ -365,7 +366,7 @@ export const AccountView: React.FC = () => {
         aria-hidden={accountSubTab !== 'profile' || undefined}
       >
       {/* Student Profile Card (Uneditable NX-000001) */}
-      <AnimatedView glow="blue" glowSecondary="cyan" glowIntensity="subtle">
+      <AnimatedView glow="brand" glowSecondary="brand" glowIntensity="subtle">
         <div className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] shadow-sm space-y-4">
         <div className="flex items-center gap-4">
           <UserAvatar
@@ -385,7 +386,7 @@ export const AccountView: React.FC = () => {
                   Admin
                 </span>
               ) : (
-                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 uppercase tracking-wider font-inter">
+                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30 uppercase tracking-wider font-inter">
                   Student
                 </span>
               )}
@@ -748,7 +749,7 @@ export const AccountView: React.FC = () => {
         {/* Daily Streak Notifications settings toggle */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-[var(--border-color)]">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] flex items-center justify-center">
               <span className="text-base">🔥</span>
             </div>
             <div>
@@ -780,7 +781,7 @@ export const AccountView: React.FC = () => {
             <button
               onClick={handleToggleStreakNotif}
               className={`w-10 h-6 rounded-full transition-colors relative flex items-center px-0.5 cursor-pointer ${
-                streakNotifEnabled ? 'bg-blue-600' : 'bg-[var(--surface-secondary)] border border-[var(--border-color)]'
+                streakNotifEnabled ? 'bg-[var(--brand-primary)]' : 'bg-[var(--surface-secondary)] border border-[var(--border-color)]'
               }`}
             >
               <span
@@ -794,12 +795,17 @@ export const AccountView: React.FC = () => {
       </div>
       </AnimatedView>
 
+      {/* Appearance & Dynamic Accent Color Section */}
+      <AnimatedView>
+        <AppearanceAccentSection />
+      </AnimatedView>
+
       {/* Login Sessions & Device Management Section */}
       <AnimatedView>
         <div className="p-5 sm:p-6 rounded-3xl glass-panel shadow-md space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] flex items-center justify-center shrink-0">
               <ShieldCheck className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
@@ -845,7 +851,7 @@ export const AccountView: React.FC = () => {
                     <span className="text-xs font-bold text-[var(--text-heading)] font-inter">
                       {t('thisDevice')}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[10px] font-semibold">
+                    <span className="px-2 py-0.5 rounded-md bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] text-[10px] font-semibold">
                       {t('currentSession')}
                     </span>
                   </div>
@@ -877,7 +883,7 @@ export const AccountView: React.FC = () => {
                           {session.deviceInfo || 'Unknown Device'}
                         </span>
                         {isCurrent && (
-                          <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-[9px] font-bold">
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--brand-soft)] border border-[var(--brand-primary)]/25 text-[var(--brand-text-emphasis)] text-[9px] font-bold">
                             {t('thisDevice')}
                           </span>
                         )}
@@ -1023,7 +1029,7 @@ export const AccountView: React.FC = () => {
           className="w-full py-3 flex items-center justify-between text-left hover:text-[var(--brand-primary)] transition-colors cursor-pointer pt-3 border-t border-[var(--border-color)]"
         >
           <div className="flex items-center gap-3">
-            <Smartphone className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <Smartphone className="w-4 h-4 text-[var(--brand-text-emphasis)]" />
             <span className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]">
               অ্যাপ ইনস্টল ও টিউটোরিয়াল নির্দেশিকা
             </span>
@@ -1045,7 +1051,7 @@ export const AccountView: React.FC = () => {
       {/* App Installation Tutorial Modal */}
       {showTutorialModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-hidden overscroll-none">
-          <div data-glow="blue" data-glow-level={2} className="max-w-md w-full p-5 sm:p-6 rounded-3xl glass-modal space-y-4 max-h-[90dvh] overflow-y-auto overscroll-contain glow-modal">
+          <div data-glow="brand" data-glow-level={2} className="max-w-md w-full p-5 sm:p-6 rounded-3xl glass-modal space-y-4 max-h-[90dvh] overflow-y-auto overscroll-contain glow-modal">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-[var(--text-heading)]">
                 Nexora Installation & Tutorial
@@ -1092,25 +1098,25 @@ export const AccountView: React.FC = () => {
             {/* Step-by-Step Instructions */}
             <div className="p-3.5 rounded-2xl bg-[var(--surface-secondary)]/70 border border-[var(--border-color)] space-y-2.5 text-left text-xs">
               <div className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-blue-500 text-white font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">1</span>
+                <span className="w-5 h-5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">1</span>
                 <span className="text-[var(--text-primary)]">
                   {language === 'bn' ? 'ফোনের' : 'Open phone'} <strong>Settings</strong> {language === 'bn' ? 'ওপেন করুন' : ''}
                 </span>
               </div>
               <div className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-blue-500 text-white font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">2</span>
+                <span className="w-5 h-5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">2</span>
                 <span className="text-[var(--text-primary)]">
                   <strong>Apps</strong> → <strong>Nexora</strong> {language === 'bn' ? 'সিলেক্ট করুন' : ''}
                 </span>
               </div>
               <div className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-blue-500 text-white font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">3</span>
+                <span className="w-5 h-5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">3</span>
                 <span className="text-[var(--text-primary)]">
                   <strong>Notifications</strong> {language === 'bn' ? 'অপশনে যান' : 'tab'}
                 </span>
               </div>
               <div className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-blue-500 text-white font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">4</span>
+                <span className="w-5 h-5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">4</span>
                 <span className="text-[var(--text-primary)]">
                   <strong>Allow notifications</strong> {language === 'bn' ? 'অন করুন' : 'toggle ON'}
                 </span>
@@ -1140,7 +1146,7 @@ export const AccountView: React.FC = () => {
                     );
                   }
                 }}
-                className="flex-1 py-2.5 rounded-2xl bg-[var(--brand-primary)] hover:opacity-90 text-white font-bold text-xs shadow-md cursor-pointer button-text"
+                className="flex-1 py-2.5 rounded-2xl btn-nexora-primary font-bold text-xs shadow-md cursor-pointer button-text"
               >
                 {language === 'bn' ? 'পুনরায় চেষ্টা করুন' : 'Check & Allow'}
               </button>

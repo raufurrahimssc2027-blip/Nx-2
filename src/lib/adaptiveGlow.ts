@@ -328,12 +328,13 @@ export function getBannerGlowColors(input: LearnBannerInput): {
   }
 
   const primary =
-    parseColorToRgbTriplet(palette.glowPrimary) ??
     parseColorToRgbTriplet(palette.accentColor) ??
+    parseColorToRgbTriplet(palette.glowPrimary) ??
     parseColorToRgbTriplet(palette.stopEnd) ??
     GLOW_RGB_MAP.blue;
 
   const secondary =
+    parseColorToRgbTriplet(palette.stopEnd) ??
     parseColorToRgbTriplet(palette.glowSecondary) ??
     parseColorToRgbTriplet(palette.accentColor) ??
     primary;

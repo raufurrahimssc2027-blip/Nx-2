@@ -40,6 +40,7 @@ test('initial load catches up at most 2 recent unread class/live alerts within 6
     isInitialLoad: true,
     nowMs: now,
     notificationsEnabled: true,
+    maxCatchupOnInitialLoad: 2,
   });
 
   assert.deepEqual(

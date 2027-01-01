@@ -478,7 +478,7 @@ export const LiveSectionDemoShowcase: React.FC = React.memo(() => {
         {/* Video Frame Container (Completely non-interactive, preserves native aspect ratio) */}
         {activeItem && activeSource ? (
           <div
-            className="nexora-live-video-frame relative w-full rounded-xl overflow-hidden bg-[#091834] dark:bg-[#07142B] border border-blue-500/15 dark:border-white/12 flex items-center justify-center"
+            className="nexora-live-video-frame relative w-full rounded-xl overflow-hidden bg-[#091834] dark:bg-[#07142B] border border-[var(--brand-primary)]/18 dark:border-white/12 flex items-center justify-center"
             style={{
               aspectRatio: videoAspectRatio,
               touchAction: 'pan-y',

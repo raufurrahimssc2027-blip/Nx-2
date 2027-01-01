@@ -221,7 +221,7 @@ export const WithdrawalRequestView: React.FC = () => {
         </AnimatedView>
 
         {/* Withdrawal Form Card */}
-        <AnimatedView glow="blue" glowIntensity="subtle">
+        <AnimatedView glow="brand" glowIntensity="subtle">
         <form
           onSubmit={handleSubmit}
           className="p-5 rounded-3xl glass-panel border border-[var(--border-subtle)] space-y-4"
@@ -309,7 +309,7 @@ export const WithdrawalRequestView: React.FC = () => {
           </div>
 
           {/* Policy Notice */}
-          <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-start gap-2.5 text-[11px] text-blue-600 dark:text-blue-400 leading-snug">
+          <div className="p-3 rounded-2xl bg-[var(--brand-soft)] border border-[var(--brand-primary)]/20 flex items-start gap-2.5 text-[11px] text-[var(--brand-text-emphasis)] leading-snug">
             <ShieldCheck className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <span>
               {language === 'bn'
@@ -322,7 +322,7 @@ export const WithdrawalRequestView: React.FC = () => {
           <button
             type="submit"
             disabled={!isAmountValid || !isPhoneValid || isSubmitting}
-            className="w-full py-3 px-4 rounded-2xl bg-[var(--brand-primary)] hover:bg-[var(--brand-secondary)] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm shadow-md transition-all active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-3 px-4 rounded-2xl btn-nexora-primary disabled:opacity-50 disabled:cursor-not-allowed font-bold text-xs sm:text-sm shadow-md transition-all active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
           >
             {isSubmitting ? (
               <>
@@ -377,7 +377,7 @@ export const WithdrawalRequestView: React.FC = () => {
                             isPending
                               ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                               : isApproved
-                              ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                              ? 'bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)]'
                               : isPaid
                               ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                               : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'

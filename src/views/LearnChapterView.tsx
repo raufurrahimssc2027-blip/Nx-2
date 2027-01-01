@@ -335,12 +335,12 @@ export const LearnChapterView: React.FC = () => {
         glowIntensity={isLive || isFeaturedFull ? 'medium' : 'soft'}
       >
         <article
-          className={`rounded-2xl glass-panel border shadow-card overflow-hidden flex flex-col transition-colors ${
+          className={`rounded-2xl colorful-learn-card border overflow-hidden flex flex-col transition-colors ${
             isLive
-              ? 'border-red-500/45'
+              ? 'border-red-500/55'
               : isFeaturedFull
-              ? 'border-amber-500/40 dark:border-amber-400/35'
-              : 'border-[var(--border-color)] hover:border-[var(--brand-primary)]/45'
+              ? 'border-amber-500/55 dark:border-amber-400/50'
+              : ''
           }`}
         >
           {/* Main Full-Card Clickable Trigger */}
@@ -392,15 +392,9 @@ export const LearnChapterView: React.FC = () => {
                 )}
               </div>
 
-              <ChevronRight
-                className={`w-5 h-5 text-[var(--text-muted)] group-hover:translate-x-0.5 transition-all shrink-0 mt-0.5 ${
-                  isLive
-                    ? 'group-hover:text-red-500'
-                    : isFeaturedFull
-                    ? 'group-hover:text-amber-500 dark:group-hover:text-amber-400'
-                    : 'group-hover:text-[var(--brand-primary)]'
-                }`}
-              />
+              <span className="w-7 h-7 rounded-full colorful-learn-chevron flex items-center justify-center shrink-0 mt-0.5 group-hover:translate-x-0.5">
+                <ChevronRight className="w-4 h-4" />
+              </span>
             </div>
           </button>
 

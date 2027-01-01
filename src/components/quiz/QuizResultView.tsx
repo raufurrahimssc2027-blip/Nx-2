@@ -214,7 +214,7 @@ export const QuizResultView: React.FC<QuizResultViewProps> = ({
           </div>
 
           {/* Time Taken */}
-          <div data-glow="blue" className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-center space-y-0.5 adaptive-glow-edge adaptive-glow--subtle">
+          <div data-glow="brand" className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border-color)] text-center space-y-0.5 adaptive-glow-edge adaptive-glow--subtle">
             <div className="flex items-center justify-center gap-1 text-[var(--brand-primary)] font-bold">
               <Clock className="w-4 h-4" />
               <span>{language === 'bn' ? 'সময় লেগেছে' : 'Time Taken'}</span>

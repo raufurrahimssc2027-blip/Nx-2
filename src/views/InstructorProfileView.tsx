@@ -58,7 +58,7 @@ export const InstructorProfileView: React.FC = () => {
             <button
               type="button"
               onClick={goBack}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl btn-nexora-primary text-sm font-semibold cursor-pointer"
             >
               {language === 'bn' ? 'ফিরে যান' : 'Go Back'}
             </button>
@@ -109,7 +109,7 @@ export const InstructorProfileView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openPlatformDetails(parentPlatform.id)}
-                  className="group min-h-[44px] inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-[var(--bg-surface)]/80 hover:bg-blue-500/10 border border-[var(--border-color)] hover:border-blue-500/40 transition-all"
+                  className="group min-h-[44px] inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-[var(--bg-surface)]/80 hover:bg-[var(--brand-soft)] border border-[var(--border-color)] hover:border-[var(--brand-primary)]/40 transition-all"
                 >
                   <CircularDriveAvatar
                     src={parentPlatform.thumbnailUrl}
@@ -123,11 +123,11 @@ export const InstructorProfileView: React.FC = () => {
                     <span className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
                       {language === 'bn' ? 'প্ল্যাটফর্ম' : 'Platform'}
                     </span>
-                    <span className="block text-xs font-bold text-[var(--text-primary)] group-hover:text-blue-600 dark:group-hover:text-blue-400 truncate max-w-[200px]">
+                    <span className="block text-xs font-bold text-[var(--text-primary)] group-hover:text-[var(--brand-text-emphasis)] truncate max-w-[200px]">
                       {parentPlatform.name}
                     </span>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-blue-500 transition-colors" />
+                  <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-[var(--brand-primary)] transition-colors" />
                 </button>
               )}
 

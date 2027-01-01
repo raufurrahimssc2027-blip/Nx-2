@@ -41,9 +41,9 @@ export const BottomNavigation: React.FC = React.memo(() => {
         >
           <div
             data-glow="brand"
-            className="relative w-full h-full rounded-2xl bg-[#2563EB]/16 dark:bg-[#38BDF8]/20 glow-nav-pill"
+            className="relative w-full h-full rounded-2xl [background:var(--accent-nav-pill-bg)] glow-nav-pill"
           >
-            <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-5 sm:w-6 h-1 rounded-full bg-[#2563EB] dark:bg-[#60A5FA] glow-nav-bar" />
+            <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-5 sm:w-6 h-1 rounded-full bg-[var(--accent-nav-bar-bg)] glow-nav-bar" />
           </div>
         </div>
 
@@ -58,9 +58,9 @@ export const BottomNavigation: React.FC = React.memo(() => {
               type="button"
               onPointerDown={() => preloadMainTabChunks()}
               onClick={() => setActiveTab(tab.id)}
-              className={`min-w-0 flex flex-col items-center justify-center py-1.5 sm:py-2 px-0.5 min-[360px]:px-1 rounded-2xl relative z-10 transition-colors duration-200 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/45 ${
+              className={`min-w-0 flex flex-col items-center justify-center py-1.5 sm:py-2 px-0.5 min-[360px]:px-1 rounded-2xl relative z-10 transition-colors duration-200 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]/45 ${
                 isActive
-                  ? 'text-[#1D4ED8] dark:text-[#60A5FA] font-bold'
+                  ? 'text-[var(--brand-text-emphasis)] font-bold'
                   : 'text-[#0F172A]/85 hover:text-[#0F172A] dark:text-slate-100/90 dark:hover:text-white'
               }`}
             >
@@ -74,7 +74,7 @@ export const BottomNavigation: React.FC = React.memo(() => {
               <span
                 className={`text-[8.5px] min-[360px]:text-[9.5px] sm:text-[11px] leading-tight truncate max-w-full pt-0.5 nav-label ${
                   isActive
-                    ? 'font-semibold text-[#1D4ED8] dark:text-[#60A5FA]'
+                    ? 'font-semibold text-[var(--brand-text-emphasis)]'
                     : 'font-medium text-[#0F172A]/85 dark:text-slate-100/90'
                 }`}
               >

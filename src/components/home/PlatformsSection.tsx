@@ -38,7 +38,7 @@ export const PlatformsSection: React.FC<PlatformsSectionProps> = React.memo(({ t
               {subtitle}
             </p>
           </div>
-          <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+          <span className="text-[11px] font-semibold text-[var(--brand-text-emphasis)] shrink-0">
             {language === 'bn'
               ? `${activePlatforms.length}টি প্ল্যাটফর্ম`
               : `${activePlatforms.length} platform${activePlatforms.length === 1 ? '' : 's'}`}
@@ -56,7 +56,7 @@ export const PlatformsSection: React.FC<PlatformsSectionProps> = React.memo(({ t
                 key={platform.id}
                 type="button"
                 onClick={() => openPlatformDetails(platform.id)}
-                className="group relative rounded-2xl glass-card border border-[var(--border-color)] hover:border-blue-500/45 p-3 sm:p-3.5 flex flex-col items-center text-center gap-2.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-blue-500/40 cursor-pointer"
+                className="group relative rounded-2xl glass-card border border-[var(--border-color)] hover:border-[var(--brand-primary)]/45 p-3 sm:p-3.5 flex flex-col items-center text-center gap-2.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40 cursor-pointer"
               >
                 <CircularDriveAvatar
                   src={platform.thumbnailUrl}
@@ -65,11 +65,11 @@ export const PlatformsSection: React.FC<PlatformsSectionProps> = React.memo(({ t
                   sizePx={320}
                   sizeClass="w-15 h-15 sm:w-18 sm:h-18 group-hover:scale-105 transition-transform duration-200"
                   textSizeClass="text-base sm:text-lg"
-                  ringClass="ring-2 ring-blue-500/25 dark:ring-blue-400/30 group-hover:ring-blue-500/60 shadow-md shadow-blue-500/10"
+                  ringClass="ring-2 ring-[var(--brand-primary)]/25 group-hover:ring-[var(--brand-primary)]/60 shadow-md"
                 />
 
                 <div className="w-full min-w-0 space-y-0.5">
-                  <span className="block text-xs sm:text-[13px] font-bold text-[var(--text-primary)] group-hover:text-blue-600 dark:group-hover:text-blue-400 leading-snug line-clamp-2 break-words transition-colors">
+                  <span className="block text-xs sm:text-[13px] font-bold text-[var(--text-primary)] group-hover:text-[var(--brand-text-emphasis)] leading-snug line-clamp-2 break-words transition-colors">
                     {platform.name}
                   </span>
                   {publishedCourseCount > 0 && (

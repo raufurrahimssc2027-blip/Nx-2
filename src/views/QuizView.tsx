@@ -38,6 +38,10 @@ export const QuizView: React.FC = React.memo(() => {
     for (const c of courses) {
       if (!c?.id || seenIds.has(c.id)) continue;
       if (isUserAdmin || hasActiveCourseAccess(c.id)) {
+        const hasContent = (c.subjects || []).some(
+          (sub) => (sub.chapters?.length || 0) > 0 || (sub.classes?.length || 0) > 0
+        );
+        if (!isUserAdmin && !hasContent) continue;
         seenIds.add(c.id);
         uniqueCourses.push(c);
       }
@@ -101,7 +105,7 @@ export const QuizView: React.FC = React.memo(() => {
         <AnimatedView yOffset={16}>
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-blue-500/10 dark:bg-indigo-500/15 text-[var(--brand-primary)] dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-primary)] flex items-center justify-center shrink-0">
                 <HelpCircle className="w-4.5 h-4.5" />
               </div>
               <h2
@@ -141,7 +145,7 @@ export const QuizView: React.FC = React.memo(() => {
               <AnimatedView
                 key={c.id}
                 className="smooth-thumbnail-card"
-                glow="blue"
+                glow="brand"
                 glowSecondary="emerald"
                 glowColor={thumbRgb}
                 glowIntensity="soft"
@@ -150,7 +154,7 @@ export const QuizView: React.FC = React.memo(() => {
                   type="button"
                   id={`quiz-course-card-${c.id}`}
                   onClick={() => openQuizCourse(c.id)}
-                  className="group w-full text-left rounded-3xl glass-panel hover:border-[var(--brand-primary)]/50 interactive-card nexora-soft-card nexora-soft-sheen transition-[border-color,transform] duration-200 cursor-pointer overflow-hidden flex flex-col active:scale-[0.99] shadow-card min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="group w-full text-left rounded-3xl glass-panel hover:border-[var(--brand-primary)]/50 interactive-card nexora-soft-card nexora-soft-sheen transition-[border-color,transform] duration-200 cursor-pointer overflow-hidden flex flex-col active:scale-[0.99] shadow-card min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 >
                   {/* Course's own original thumbnail image with unclipped external aura glow */}
                   <div className="relative aspect-[16/10] w-full shrink-0 overflow-hidden bg-[var(--bg-secondary)]">
@@ -169,7 +173,7 @@ export const QuizView: React.FC = React.memo(() => {
                   <div className="p-4 flex flex-col gap-2 w-full">
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1.5 min-w-0 flex-1">
-                        <div className="flex items-center flex-wrap gap-1.5 text-xs font-medium text-blue-600 dark:text-indigo-300">
+                        <div className="flex items-center flex-wrap gap-1.5 text-xs font-medium text-[var(--brand-text-emphasis)]">
                           <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                             {t('statusEnrolled')}
                           </span>

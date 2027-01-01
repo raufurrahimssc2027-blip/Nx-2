@@ -74,7 +74,7 @@ export const NotificationsView: React.FC = () => {
       case 'live_reminder':
         return <Radio className="w-4 h-4 text-rose-500 animate-pulse" />;
       case 'new_class':
-        return <BookOpen className="w-4 h-4 text-blue-500" />;
+        return <BookOpen className="w-4 h-4 text-[var(--brand-primary)]" />;
       case 'new_material':
         return <FileText className="w-4 h-4 text-indigo-500" />;
       case 'streak_reminder':

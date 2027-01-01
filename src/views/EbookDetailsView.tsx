@@ -420,7 +420,7 @@ export const EbookDetailsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleRequestFreshSource}
-                  className="min-h-10 rounded-xl bg-blue-600 hover:bg-blue-500 px-5 text-xs sm:text-sm font-semibold text-white cursor-pointer"
+                  className="min-h-10 rounded-xl bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] px-5 text-xs sm:text-sm font-semibold text-[var(--btn-primary-text)] cursor-pointer"
                 >
                   {language === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry'}
                 </button>
@@ -476,7 +476,7 @@ export const EbookDetailsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleRequestFreshSource}
-                    className="min-h-11 rounded-xl bg-blue-600 hover:bg-blue-500 px-6 text-sm font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
+                    className="min-h-11 rounded-xl bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] px-6 text-sm font-semibold text-[var(--btn-primary-text)] inline-flex items-center gap-2 cursor-pointer"
                   >
                     <BookOpen className="h-4 w-4" />
                     <span>{language === 'bn' ? 'পড়ুন' : 'Open Book'}</span>
@@ -496,7 +496,7 @@ export const EbookDetailsView: React.FC = () => {
                       }
                       setShowPurchaseModal(true);
                     }}
-                    className="min-h-11 rounded-xl bg-blue-600 hover:bg-blue-500 px-6 text-sm font-semibold text-white cursor-pointer"
+                    className="min-h-11 rounded-xl bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] px-6 text-sm font-semibold text-[var(--btn-primary-text)] cursor-pointer"
                   >
                     {language === 'bn' ? 'এখনই কিনুন' : 'Buy Now'}
                   </button>
@@ -536,7 +536,7 @@ export const EbookDetailsView: React.FC = () => {
                     }
                     setShowPurchaseModal(true);
                   }}
-                  className="min-h-10 rounded-xl bg-blue-600 hover:bg-blue-500 px-5 text-xs sm:text-sm font-semibold text-white cursor-pointer whitespace-nowrap"
+                  className="min-h-10 rounded-xl bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] px-5 text-xs sm:text-sm font-semibold text-[var(--btn-primary-text)] cursor-pointer whitespace-nowrap"
                 >
                   {language === 'bn' ? 'কিনুন' : 'Buy Now'}
                 </button>
@@ -659,7 +659,7 @@ export const EbookDetailsView: React.FC = () => {
                                 : 'Free'
                               : formatEbookPrice(item.price, item.accessType, item.currency)}
                           </span>
-                          <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-blue-500 transition-colors" />
+                          <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-[var(--brand-primary)] transition-colors" />
                         </div>
                       </button>
                     );

@@ -50,6 +50,11 @@ export default defineConfig(({mode}) => {
         'firebase/app',
         'firebase/auth',
         'firebase/firestore',
+        'firebase/storage',
+        '@capacitor/app',
+        '@capacitor/core',
+        'hls.js',
+        'katex',
       ],
     },
     build: {

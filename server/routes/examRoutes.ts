@@ -34,6 +34,20 @@ function isSafeId(raw: unknown): raw is string {
   return typeof raw === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.trim());
 }
 
+function isQuotaExhaustedError(err: unknown): boolean {
+  const codeRaw = (err as any)?.code;
+  const codeStr = String(codeRaw ?? '').toUpperCase();
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  return (
+    codeRaw === 8 ||
+    codeStr === 'RESOURCE_EXHAUSTED' ||
+    codeStr === 'RESOURCE-EXHAUSTED' ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota exceeded')
+  );
+}
+
 function isAdminAccessUnavailableError(err: unknown): boolean {
   const codeRaw = (err as any)?.code;
   const codeStr = String(codeRaw ?? '').toUpperCase();
@@ -52,6 +66,14 @@ function isAdminAccessUnavailableError(err: unknown): boolean {
 }
 
 function sendExamRouteError(res: Response, err: unknown, fallbackMessage: string): Response {
+  if (isQuotaExhaustedError(err)) {
+    return res.status(503).json({
+      ok: false,
+      fallbackAllowed: true,
+      quotaExhausted: true,
+      error: 'server_quota_exhausted',
+    });
+  }
   if (isAdminAccessUnavailableError(err)) {
     return res.status(503).json({
       ok: false,

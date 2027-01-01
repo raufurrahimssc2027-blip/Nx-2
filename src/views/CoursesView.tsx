@@ -278,8 +278,8 @@ export const CoursesView: React.FC = React.memo(() => {
               onClick={() => handleSelectCategory(ALL_CATEGORIES_ID)}
               className={`px-3.5 py-1.5 rounded-full text-xs leading-tight whitespace-nowrap border transition-colors cursor-pointer ${
                 isAllCategoriesSelected
-                  ? 'bg-[#2589ff] text-white border-[#2589ff] font-semibold'
-                  : 'bg-white dark:bg-[#061121] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/[0.13] hover:border-blue-400/55 font-medium'
+                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-[var(--btn-primary-bg)] font-semibold'
+                  : 'bg-white dark:bg-[#061121] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/[0.13] hover:border-[var(--brand-primary)]/55 font-medium'
               }`}
             >
               {isBn ? 'সকল' : 'All'}
@@ -295,8 +295,8 @@ export const CoursesView: React.FC = React.memo(() => {
                   onClick={() => handleSelectCategory(cat.id)}
                   className={`px-3.5 py-1.5 rounded-full text-xs leading-tight whitespace-nowrap border transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[#2589ff] text-white border-[#2589ff] font-semibold'
-                      : 'bg-white dark:bg-[#061121] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/[0.13] hover:border-blue-400/55 font-medium'
+                      ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-[var(--btn-primary-bg)] font-semibold'
+                      : 'bg-white dark:bg-[#061121] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/[0.13] hover:border-[var(--brand-primary)]/55 font-medium'
                   }`}
                 >
                   {getCategoryDisplayName(cat, language)}
@@ -320,8 +320,8 @@ export const CoursesView: React.FC = React.memo(() => {
               onClick={() => setSelectedDivisionId('all')}
               className={`px-3 py-1 rounded-full text-[11.5px] leading-tight whitespace-nowrap border transition-colors cursor-pointer ${
                 selectedDivisionId === 'all'
-                  ? 'bg-blue-50 dark:bg-[#0c2340] text-blue-600 dark:text-[#60a5fa] border-blue-500/60 dark:border-[#3b82f6]/60 font-semibold'
-                  : 'bg-white/70 dark:bg-transparent text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/[0.11] hover:border-blue-400/45 font-medium'
+                  ? 'bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border-[var(--brand-primary)]/60 font-semibold'
+                  : 'bg-white/70 dark:bg-transparent text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/[0.11] hover:border-[var(--brand-primary)]/45 font-medium'
               }`}
             >
               {isBn ? 'সকল' : 'All'}
@@ -337,8 +337,8 @@ export const CoursesView: React.FC = React.memo(() => {
                   onClick={() => setSelectedDivisionId(div.id)}
                   className={`px-3 py-1 rounded-full text-[11.5px] leading-tight whitespace-nowrap border transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-blue-50 dark:bg-[#0c2340] text-blue-600 dark:text-[#60a5fa] border-blue-500/60 dark:border-[#3b82f6]/60 font-semibold'
-                      : 'bg-white/70 dark:bg-transparent text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/[0.11] hover:border-blue-400/45 font-medium'
+                      ? 'bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border-[var(--brand-primary)]/60 font-semibold'
+                      : 'bg-white/70 dark:bg-transparent text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/[0.11] hover:border-[var(--brand-primary)]/45 font-medium'
                   }`}
                 >
                   {getDivisionDisplayName(div, language)}
@@ -366,7 +366,7 @@ export const CoursesView: React.FC = React.memo(() => {
                   onClick={() => setTypeFilter(opt.id)}
                   className={`px-3.5 py-1 rounded-full text-[11.5px] sm:text-xs leading-tight whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[#2589ff] text-white font-semibold'
+                      ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-semibold'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 font-medium'
                   }`}
                 >
@@ -392,8 +392,8 @@ export const CoursesView: React.FC = React.memo(() => {
               }}
               className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${
                 isSearchOpen || searchQuery
-                  ? 'bg-blue-50 dark:bg-[#0c2340] text-blue-600 dark:text-[#60a5fa] border-blue-500/50'
-                  : 'bg-white dark:bg-[#081526] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-white/[0.10] hover:border-blue-400/50'
+                  ? 'bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border-[var(--brand-primary)]/50'
+                  : 'bg-white dark:bg-[#081526] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-white/[0.10] hover:border-[var(--brand-primary)]/50'
               }`}
             >
               {isSearchOpen ? <X className="w-3.5 h-3.5" /> : <Search className="w-3.5 h-3.5" />}
@@ -406,7 +406,7 @@ export const CoursesView: React.FC = React.memo(() => {
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as CourseSortOption)}
                 aria-label={isBn ? 'সাজান' : 'Sort courses'}
-                className="h-8 pl-7 pr-6 rounded-full text-[11px] font-medium bg-white dark:bg-[#081526] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/[0.10] focus:border-[#2589ff] focus:outline-none cursor-pointer"
+                className="h-8 pl-7 pr-6 rounded-full text-[11px] font-medium bg-white dark:bg-[#081526] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/[0.10] focus:border-[var(--brand-primary)] focus:outline-none cursor-pointer"
               >
                 <option value="popular" className="bg-white dark:bg-[#081526]">
                   {t('sortPopular')}
@@ -442,7 +442,7 @@ export const CoursesView: React.FC = React.memo(() => {
                 isBn ? 'কোর্স, বিষয় বা ব্যাচ খুঁজুন...' : 'Search courses or subjects...'
               }
               aria-label={isBn ? 'কোর্স খুঁজুন' : 'Search courses'}
-              className="w-full pl-9 pr-9 py-2 rounded-full text-xs sm:text-sm bg-white dark:bg-[#081526] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-white/[0.12] focus:border-[#2589ff] focus:outline-none transition-colors"
+              className="w-full pl-9 pr-9 py-2 rounded-full text-xs sm:text-sm bg-white dark:bg-[#081526] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-white/[0.12] focus:border-[var(--brand-primary)] focus:outline-none transition-colors"
             />
             {searchQuery && (
               <button
@@ -472,7 +472,7 @@ export const CoursesView: React.FC = React.memo(() => {
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[#2589ff]/12 text-blue-600 dark:text-[#60a5fa] border border-blue-500/35 hover:bg-[#2589ff]/20 transition-colors cursor-pointer"
+                className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/35 hover:bg-[var(--brand-soft-hover)] transition-colors cursor-pointer"
               >
                 {isBn ? 'ফিল্টার রিসেট করুন' : 'Reset filters'}
               </button>
@@ -492,7 +492,7 @@ export const CoursesView: React.FC = React.memo(() => {
                 <AnimatedView glow={false} yOffset={14} staggerIndex={sectionIdx}>
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="nx-overline text-blue-600 dark:text-[#4ea1ff]">
+                      <span className="nx-overline text-[var(--brand-text-emphasis)]">
                         {copy.eyebrow}
                       </span>
                       <span className="nx-meta text-slate-500 dark:text-slate-400 tabular-nums font-inter font-normal">

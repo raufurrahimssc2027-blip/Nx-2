@@ -27,6 +27,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { TopBar } from '../components/common/TopBar';
 import { UserAvatar } from '../components/common/UserAvatar';
 import { AnimatedView } from '../components/common/AnimatedView';
+import { AppearanceAccentSection } from '../components/profile/AppearanceAccentSection';
 import { auth } from '../lib/firebase';
 import { pushBackHandler } from '../lib/backHandler';
 import {
@@ -466,7 +467,7 @@ export const ProfileView: React.FC = () => {
         />
 
         {/* Section A: Profile Header */}
-        <AnimatedView glow="blue" glowIntensity="subtle">
+        <AnimatedView glow="brand" glowIntensity="subtle">
           <section className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] shadow-sm space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center gap-5">
               {/* Editable Profile Picture */}
@@ -484,7 +485,7 @@ export const ProfileView: React.FC = () => {
                     disabled={isSaving}
                     aria-label={t('changePhoto')}
                     title={t('changePhoto')}
-                    className="absolute -bottom-1.5 -right-1.5 w-9 h-9 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--btn-primary-hover)] text-white shadow-md flex items-center justify-center border-2 border-[var(--surface-primary)] cursor-pointer transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]"
+                    className="absolute -bottom-1.5 -right-1.5 w-9 h-9 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--btn-primary-hover)] text-[var(--brand-on-primary)] shadow-md flex items-center justify-center border-2 border-[var(--surface-primary)] cursor-pointer transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]"
                   >
                     <Camera className="w-4 h-4" />
                   </button>
@@ -570,7 +571,7 @@ export const ProfileView: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleStartEditing}
-                      className="min-h-11 px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--btn-primary-hover)] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer active:scale-95 ml-auto"
+                      className="min-h-11 px-4 rounded-xl btn-nexora-primary text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer active:scale-95 ml-auto"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>{t('editProfile')}</span>
@@ -874,7 +875,7 @@ export const ProfileView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSaving || !hasUnsavedChanges}
-                  className="min-h-11 px-5 rounded-2xl bg-[var(--brand-primary)] hover:bg-[var(--btn-primary-hover)] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+                  className="min-h-11 px-5 rounded-2xl btn-nexora-primary text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
                 >
                   {isSaving ? (
                     <>
@@ -1001,6 +1002,11 @@ export const ProfileView: React.FC = () => {
           </section>
         </AnimatedView>
 
+        {/* Section C2: Appearance / Dynamic Accent Color */}
+        <AnimatedView delay={70}>
+          <AppearanceAccentSection />
+        </AnimatedView>
+
         {/* Section D: Security Settings */}
         <AnimatedView delay={80}>
           <section className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] shadow-sm space-y-4">
@@ -1071,7 +1077,7 @@ export const ProfileView: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-hidden overscroll-none">
           <form
             onSubmit={handleSubmitPasswordChange}
-            data-glow="blue"
+            data-glow="brand"
             data-glow-level={2}
             className="max-w-md w-full p-5 sm:p-6 rounded-3xl glass-modal space-y-4 max-h-[90dvh] overflow-y-auto overscroll-contain glow-modal"
           >
@@ -1193,7 +1199,7 @@ export const ProfileView: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-hidden overscroll-none">
           <form
             onSubmit={handleSubmitEmailChange}
-            data-glow="blue"
+            data-glow="brand"
             data-glow-level={2}
             className="max-w-md w-full p-5 sm:p-6 rounded-3xl glass-modal space-y-4 max-h-[90dvh] overflow-y-auto overscroll-contain glow-modal"
           >

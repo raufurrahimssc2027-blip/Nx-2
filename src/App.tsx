@@ -75,7 +75,9 @@ const loadNexoraAIFloatingButton = () =>
 
 let mainTabsPreloaded = false;
 export function preloadMainTabChunks() {
-  if (mainTabsPreloaded) return;
+  // In Vite dev preview, unbundled module imports trigger hundreds of HTTP requests
+  // across the preview proxy; load tabs on demand in dev, preload only in production.
+  if (import.meta.env.DEV || mainTabsPreloaded) return;
   mainTabsPreloaded = true;
   void loadCoursesView();
   if (!FEATURE_FLAGS.EBOOKS_COMING_SOON) {
@@ -118,7 +120,7 @@ const HEAVY_SECONDARY_LOADERS: Array<() => Promise<unknown>> = [
 
 let primarySecondaryPreloaded = false;
 function preloadPrimarySecondaryChunks(): () => void {
-  if (primarySecondaryPreloaded) return () => {};
+  if (import.meta.env.DEV || primarySecondaryPreloaded) return () => {};
   primarySecondaryPreloaded = true;
   let cancelled = false;
   let cancelIdle: (() => void) | null = null;
@@ -154,7 +156,7 @@ function preloadPrimarySecondaryChunks(): () => void {
 
 let heavySecondaryPreloaded = false;
 function preloadHeavySecondaryChunks(): () => void {
-  if (heavySecondaryPreloaded || shouldAvoidHeavyPrefetch()) return () => {};
+  if (import.meta.env.DEV || heavySecondaryPreloaded || shouldAvoidHeavyPrefetch()) return () => {};
   heavySecondaryPreloaded = true;
   let cancelled = false;
   let cancelIdle: (() => void) | null = null;
@@ -186,7 +188,7 @@ function preloadHeavySecondaryChunks(): () => void {
 
 let adminChunkPreloaded = false;
 function preloadAdminChunk(): void {
-  if (adminChunkPreloaded) return;
+  if (import.meta.env.DEV || adminChunkPreloaded) return;
   adminChunkPreloaded = true;
   void loadAdminSecurityGate().catch(() => {
     adminChunkPreloaded = false;
@@ -274,6 +276,8 @@ const AppContent: React.FC = () => {
 
   // Android APK Update System state
   const [appUpdateResult, setAppUpdateResult] = useState<AppUpdateCheckResponse | null>(null);
+  const appUpdateResultRef = useRef<AppUpdateCheckResponse | null>(null);
+  appUpdateResultRef.current = appUpdateResult;
   const [isRecheckingUpdate, setIsRecheckingUpdate] = useState(false);
   const [optionalDismissedVersion, setOptionalDismissedVersion] = useState<number | null>(null);
 
@@ -317,6 +321,13 @@ const AppContent: React.FC = () => {
       void runAppUpdateCheck();
     }, 650);
 
+    const handleOnline = () => {
+      if (!isDisposed && !appUpdateResultRef.current?.ok) {
+        void recheckInstalledOnResume();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+
     let removeAppStateListener: (() => Promise<void>) | null = null;
     void CapApp.addListener('appStateChange', ({ isActive }) => {
       if (isActive && !isDisposed) {
@@ -337,6 +348,7 @@ const AppContent: React.FC = () => {
     return () => {
       isDisposed = true;
       window.clearTimeout(startupTimer);
+      window.removeEventListener('online', handleOnline);
       if (removeAppStateListener) {
         void removeAppStateListener();
       }
@@ -370,9 +382,9 @@ const AppContent: React.FC = () => {
     }
   }, [currentView]);
 
-  // Background pre-mount remaining main tabs once main view settles & is not actively scrolling
+  // Background pre-mount remaining main tabs once main view settles & is not actively scrolling (production only)
   useEffect(() => {
-    if (!hasMountedMain || prewarmStartedRef.current) return;
+    if (import.meta.env.DEV || !hasMountedMain || prewarmStartedRef.current) return;
     prewarmStartedRef.current = true;
     preloadMainTabChunks();
 
@@ -953,7 +965,7 @@ const AppContent: React.FC = () => {
     !isOptionalUpdateDismissed(appUpdateResult.update?.latestVersionCode || 0);
 
   return (
-    <div className="min-h-screen min-h-[100dvh] w-full text-[var(--text-primary)] antialiased selection:bg-blue-600 selection:text-white bg-[var(--bg-main)] relative isolate flex flex-col">
+    <div className="min-h-screen min-h-[100dvh] w-full text-[var(--text-primary)] antialiased selection:bg-[var(--btn-primary-bg)] selection:text-[var(--btn-primary-text)] bg-[var(--bg-main)] relative isolate flex flex-col">
       {/* Shared Global Ambient Lighting Layer (Neutral tonal canvas; element-level color-adaptive glows) */}
       <GlobalAmbientBackground />
 
@@ -1129,7 +1141,7 @@ class AppErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors cursor-pointer"
+              className="w-full h-11 rounded-xl btn-nexora-primary text-sm font-semibold transition-colors cursor-pointer"
             >
               পুনরায় চালু করুন
             </button>

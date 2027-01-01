@@ -472,7 +472,7 @@ export const DailyStreakDetailView: React.FC = () => {
 
         {/* THREE KEY METRICS ROW */}
         <div className="grid grid-cols-3 gap-2 sm:gap-2.5 text-center">
-          <AnimatedView staggerIndex={0} className="h-full" glow="blue" glowIntensity="subtle" glowSize="sm">
+          <AnimatedView staggerIndex={0} className="h-full" glow="brand" glowIntensity="subtle" glowSize="sm">
           <div className="h-full p-3 sm:p-3.5 glass-panel rounded-2xl space-y-1">
             <div className="w-6 h-6 mx-auto rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)] flex items-center justify-center mb-1">
               <Clock className="w-3.5 h-3.5" />

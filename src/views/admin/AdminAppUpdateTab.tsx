@@ -13,11 +13,12 @@ import {
   DEFAULT_UPDATE_TITLE,
   disableDirectAppUpdate,
   extractGoogleDriveFileId,
+  extractVersionFromApkReference,
   formatApkSize,
   getDirectAdminAppUpdateConfig,
   openExternalUpdateUrl,
   publishDirectAppUpdate,
-  validateGoogleDriveUrlClient,
+  validateApkDownloadUrlClient,
   validateYouTubeTutorialUrl,
 } from '../../lib/appUpdateService';
 import type {
@@ -27,6 +28,7 @@ import type {
 import {
   AlertTriangle,
   CheckCircle2,
+  Edit3,
   Eye,
   FileArchive,
   HardDriveDownload,
@@ -44,6 +46,8 @@ import {
   XCircle,
 } from 'lucide-react';
 
+type VersionEntryMode = 'manual' | 'apk';
+
 export const AdminAppUpdateTab: React.FC = () => {
   const { showToast } = useApp();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -51,6 +55,13 @@ export const AdminAppUpdateTab: React.FC = () => {
   const [storedDoc, setStoredDoc] = useState<StoredAppUpdateDocument | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Version Entry Mode: 'manual' (fastest for GitHub APK builds) or 'apk' (on-device manifest scan)
+  const [versionEntryMode, setVersionEntryMode] = useState<VersionEntryMode>('manual');
+  const [manualVersionCode, setManualVersionCode] = useState('2');
+  const [manualVersionName, setManualVersionName] = useState('1.0.2');
+  const [versionNameCustomized, setVersionNameCustomized] = useState(false);
+  const [autoDetectedHint, setAutoDetectedHint] = useState<string | null>(null);
 
   // Local APK Inspector State (read-only parsed manifest metadata — never uploaded to Firebase)
   const [parsedApk, setParsedApk] = useState<ParsedApkMetadata | null>(null);
@@ -60,7 +71,6 @@ export const AdminAppUpdateTab: React.FC = () => {
   // Local Draft Form Fields (never published until admin clicks Publish Update)
   const [apkUrl, setApkUrl] = useState('');
   const [tutorialYoutubeUrl, setTutorialYoutubeUrl] = useState('');
-  const [confirmedSameApk, setConfirmedSameApk] = useState(false);
   const [updateTitle, setUpdateTitle] = useState(DEFAULT_UPDATE_TITLE);
   const [updateMessage, setUpdateMessage] = useState(DEFAULT_UPDATE_MESSAGE);
   const [changelog, setChangelog] = useState('');
@@ -77,8 +87,8 @@ export const AdminAppUpdateTab: React.FC = () => {
     try {
       const config = await getDirectAdminAppUpdateConfig();
       setStoredDoc(config);
-      if (config.published || config.draft) {
-        const src = config.published || config.draft;
+      const src = config.published || config.draft;
+      if (src) {
         setApkUrl(config.apkUrl || src.apkDriveUrl || '');
         setTutorialYoutubeUrl(config.tutorialYoutubeUrl || src.tutorialVideoUrl || '');
         setUpdateTitle(config.updateTitle || src.updateTitle || DEFAULT_UPDATE_TITLE);
@@ -87,6 +97,16 @@ export const AdminAppUpdateTab: React.FC = () => {
         setForceUpdate(Boolean(config.forceUpdate ?? src.forceUpdate));
         setEnabled(config.enabled ?? true);
       }
+
+      const publishedCode = config.isPublished
+        ? config.versionCode ?? config.published?.latestVersionCode ?? 0
+        : 0;
+      const draftCode = config.versionCode ?? config.draft?.latestVersionCode ?? 0;
+      const suggestedCode =
+        publishedCode > 0 ? publishedCode + 1 : draftCode > 0 ? draftCode : 2;
+      setManualVersionCode(String(suggestedCode));
+      setManualVersionName(`1.0.${suggestedCode}`);
+      setVersionNameCustomized(false);
     } catch (err: any) {
       setLoadError(err?.message || 'Firestore থেকে App Update সেটিংস লোড করা যায়নি।');
     } finally {
@@ -98,7 +118,7 @@ export const AdminAppUpdateTab: React.FC = () => {
     void loadConfig();
   }, [loadConfig]);
 
-  const driveValidation = useMemo(() => validateGoogleDriveUrlClient(apkUrl), [apkUrl]);
+  const urlValidation = useMemo(() => validateApkDownloadUrlClient(apkUrl), [apkUrl]);
   const parsedFileId = useMemo(() => extractGoogleDriveFileId(apkUrl), [apkUrl]);
   const tutorialValidation = useMemo(
     () => validateYouTubeTutorialUrl(tutorialYoutubeUrl),
@@ -119,13 +139,40 @@ export const AdminAppUpdateTab: React.FC = () => {
       (storedDoc.tutorialYoutubeUrl || storedDoc.published?.tutorialVideoUrl)
   );
 
-  const versionNotNewerError = useMemo(() => {
-    if (!parsedApk || !storedDoc?.isPublished || currentPublishedCode <= 0) return null;
-    if (parsedApk.versionCode <= currentPublishedCode) {
-      return `নির্বাচিত APK-এর versionCode (${parsedApk.versionCode}) বর্তমান প্রকাশিত versionCode (${currentPublishedCode})-এর সমান বা ছোট। শিক্ষার্থীদের ফোনে আপডেট দেখাতে নতুন বড় versionCode যুক্ত APK সিলেক্ট করুন।`;
+  const handleManualVersionCodeChange = (rawVal: string) => {
+    const cleaned = rawVal.replace(/[^\d]/g, '').slice(0, 7);
+    setManualVersionCode(cleaned);
+    setPublishConfirmation(null);
+    setPublishError(null);
+    setAutoDetectedHint(null);
+    if (!versionNameCustomized && cleaned) {
+      const codeNum = Number.parseInt(cleaned, 10);
+      if (Number.isInteger(codeNum) && codeNum > 0) {
+        setManualVersionName(`1.0.${codeNum}`);
+      }
     }
-    return null;
-  }, [parsedApk, storedDoc?.isPublished, currentPublishedCode]);
+  };
+
+  const handleApkUrlChange = (rawVal: string) => {
+    setApkUrl(rawVal);
+    setPublishConfirmation(null);
+    setPublishError(null);
+
+    if (versionEntryMode === 'manual') {
+      const extracted = extractVersionFromApkReference(rawVal);
+      if (extracted) {
+        setManualVersionCode(String(extracted.versionCode));
+        if (!versionNameCustomized) {
+          setManualVersionName(extracted.versionName);
+        }
+        setAutoDetectedHint(
+          `লিংক থেকে স্বয়ংক্রিয়ভাবে versionCode ${extracted.versionCode} (v${extracted.versionName}) শনাক্ত হয়েছে`
+        );
+      } else {
+        setAutoDetectedHint(null);
+      }
+    }
+  };
 
   const handleSelectApkFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -136,13 +183,17 @@ export const AdminAppUpdateTab: React.FC = () => {
     setParsedApk(null);
     setPublishConfirmation(null);
     setPublishError(null);
-    setConfirmedSameApk(false);
+    setAutoDetectedHint(null);
 
     try {
       const metadata = await parseApkFile(file, EXPECTED_NEXORA_PACKAGE);
       setParsedApk(metadata);
+      setVersionEntryMode('apk');
+      setManualVersionCode(String(metadata.versionCode));
+      setManualVersionName(metadata.versionName);
+      setVersionNameCustomized(false);
       showToast(
-        `APK সফলভাবে যাচাই হয়েছে: v${metadata.versionName} (code ${metadata.versionCode})`,
+        `APK যাচাই হয়েছে: v${metadata.versionName} (code ${metadata.versionCode})`,
         'success'
       );
     } catch (err: any) {
@@ -155,27 +206,61 @@ export const AdminAppUpdateTab: React.FC = () => {
     }
   };
 
+  const parsedManualCode = Number.parseInt(manualVersionCode.trim(), 10);
+  const effectiveVersionCode =
+    versionEntryMode === 'apk'
+      ? parsedApk?.versionCode ?? 0
+      : Number.isInteger(parsedManualCode)
+      ? parsedManualCode
+      : 0;
+  const effectiveVersionName =
+    versionEntryMode === 'apk'
+      ? parsedApk?.versionName ?? ''
+      : manualVersionName.trim() || (effectiveVersionCode > 0 ? `1.0.${effectiveVersionCode}` : '');
+
+  // Non-blocking warning if versionCode is not newer than current published version
+  const versionNotNewerWarning = useMemo(() => {
+    if (!storedDoc?.isPublished || currentPublishedCode <= 0 || effectiveVersionCode <= 0) {
+      return null;
+    }
+    if (effectiveVersionCode <= currentPublishedCode) {
+      return `লক্ষ্য করুন: নতুন versionCode (${effectiveVersionCode}) বর্তমান প্রকাশিত versionCode (${currentPublishedCode})-এর সমান বা ছোট। যেসব শিক্ষার্থীর ফোনে versionCode ${effectiveVersionCode} বা বেশি ইনস্টল আছে তারা আপডেট পপআপ দেখবে না (তবে লিংক বা মেসেজ সংশোধনের জন্য তবুও Publish করা যাবে)।`;
+    }
+    return null;
+  }, [effectiveVersionCode, storedDoc?.isPublished, currentPublishedCode]);
+
   const validationError = useMemo(() => {
-    if (!parsedApk) {
-      return 'প্রথমে আপনার ডিভাইস থেকে বিল্ড করা Nexora APK ফাইলটি সিলেক্ট করুন।';
+    if (versionEntryMode === 'apk') {
+      if (!parsedApk) {
+        return 'APK Scan মোডে আপনার ডিভাইস থেকে Nexora .apk ফাইল সিলেক্ট করুন অথবা Fast Manual মোডে সরাসরি versionCode লিখুন।';
+      }
+      if (apkParseError) {
+        return apkParseError;
+      }
+      if (parsedApk.packageName !== EXPECTED_NEXORA_PACKAGE) {
+        return `প্যাকেজ নাম অবশ্যই ${EXPECTED_NEXORA_PACKAGE} হতে হবে।`;
+      }
+    } else {
+      if (!Number.isInteger(effectiveVersionCode) || effectiveVersionCode < 1 || effectiveVersionCode > 10000000) {
+        return 'সঠিক Version Code লিখুন (যেমন: 15 বা 16 — ১ থেকে ১০০০০০০০ এর মধ্যে পূর্ণসংখ্যা)।';
+      }
+      if (!effectiveVersionName.trim()) {
+        return 'Version Name লিখুন (যেমন: 1.0.15)।';
+      }
     }
-    if (apkParseError) {
-      return apkParseError;
+
+    const trimmedUrl = apkUrl.trim();
+    if (enabled || trimmedUrl.length > 0) {
+      if (!urlValidation.valid) {
+        return (
+          urlValidation.error ||
+          'সঠিক HTTPS APK ডাউনলোড লিংক দিন (Google Drive বা GitHub Release লিংক)।'
+        );
+      }
     }
-    if (parsedApk.packageName !== EXPECTED_NEXORA_PACKAGE) {
-      return `প্যাকেজ নাম অবশ্যই ${EXPECTED_NEXORA_PACKAGE} হতে হবে।`;
-    }
-    if (versionNotNewerError) {
-      return versionNotNewerError;
-    }
-    if (!driveValidation.valid) {
-      return driveValidation.error || 'সঠিক Google Drive APK শেয়ার লিংক দিন।';
-    }
+
     if (!tutorialValidation.valid) {
       return tutorialValidation.error || 'সঠিক YouTube টিউটোরিয়াল লিংক দিন অথবা ফাঁকা রাখুন।';
-    }
-    if (!confirmedSameApk) {
-      return 'Google Drive লিংকে একই APK আপলোড করা হয়েছে কিনা তা নিশ্চিতকরণ চেকবক্সে টিক দিন।';
     }
     if (!updateTitle.trim()) {
       return 'Update Title লিখুন।';
@@ -185,12 +270,15 @@ export const AdminAppUpdateTab: React.FC = () => {
     }
     return null;
   }, [
+    versionEntryMode,
     parsedApk,
     apkParseError,
-    versionNotNewerError,
-    driveValidation,
+    effectiveVersionCode,
+    effectiveVersionName,
+    apkUrl,
+    enabled,
+    urlValidation,
     tutorialValidation,
-    confirmedSameApk,
     updateTitle,
     updateMessage,
   ]);
@@ -199,8 +287,9 @@ export const AdminAppUpdateTab: React.FC = () => {
     e.preventDefault();
     if (busyAction !== null) return;
 
-    if (validationError || !parsedApk) {
-      showToast(validationError || 'সব প্রয়োজনীয় তথ্য সঠিকভাবে পূরণ করুন।', 'error');
+    if (validationError) {
+      setPublishError(validationError);
+      showToast(validationError, 'error');
       return;
     }
 
@@ -208,19 +297,24 @@ export const AdminAppUpdateTab: React.FC = () => {
     setPublishConfirmation(null);
     setPublishError(null);
     try {
+      const normalizedUrl =
+        apkUrl.trim().length > 0 ? urlValidation.normalizedShareUrl || apkUrl.trim() : '';
+
       const savedDoc = await publishDirectAppUpdate({
-        versionCode: parsedApk.versionCode,
-        versionName: parsedApk.versionName,
-        packageName: parsedApk.packageName,
-        apkUrl: apkUrl.trim(),
+        versionCode: effectiveVersionCode,
+        versionName: effectiveVersionName.trim(),
+        packageName: EXPECTED_NEXORA_PACKAGE,
+        apkUrl: normalizedUrl,
         tutorialVideoUrl: tutorialYoutubeUrl.trim(),
         updateTitle: updateTitle.trim(),
         updateMessage: updateMessage.trim(),
         changelog: changelog.trim(),
         forceUpdate,
         enabled,
-        apkFileName: parsedApk.fileName,
-        apkFileSizeBytes: parsedApk.fileSizeBytes,
+        apkFileName:
+          versionEntryMode === 'apk' && parsedApk ? parsedApk.fileName : null,
+        apkFileSizeBytes:
+          versionEntryMode === 'apk' && parsedApk ? parsedApk.fileSizeBytes : null,
       });
       setStoredDoc(savedDoc);
       const modeLabel = forceUpdate ? 'Force Update ON' : 'Optional Update';
@@ -258,9 +352,11 @@ export const AdminAppUpdateTab: React.FC = () => {
   };
 
   const previewPayload: PublicAppUpdatePayload = useMemo(() => {
-    const versionName = parsedApk?.versionName || currentPublishedName || '1.0.12';
-    const versionCode = parsedApk?.versionCode || currentPublishedCode || 12;
-    const cleanUrl = driveValidation.normalizedShareUrl || apkUrl.trim();
+    const versionName =
+      effectiveVersionName || currentPublishedName || '1.0.12';
+    const versionCode =
+      effectiveVersionCode > 0 ? effectiveVersionCode : currentPublishedCode || 12;
+    const cleanUrl = urlValidation.normalizedShareUrl || apkUrl.trim();
     const cleanTutorial =
       !tutorialValidation.isEmpty && tutorialValidation.valid ? tutorialValidation.watchUrl : '';
     const isForce = previewMode === 'force' ? true : previewMode === 'optional' ? false : forceUpdate;
@@ -276,9 +372,7 @@ export const AdminAppUpdateTab: React.FC = () => {
       tutorialVideoUrl: cleanTutorial,
       tutorialYoutubeUrl: cleanTutorial,
       driveFileId: parsedFileId,
-      directDownloadUrl: parsedFileId
-        ? `https://drive.usercontent.google.com/download?id=${parsedFileId}&export=download&confirm=t`
-        : null,
+      directDownloadUrl: urlValidation.directDownloadUrl || null,
       proxyDownloadUrl: null,
       updateTitle: updateTitle.trim() || DEFAULT_UPDATE_TITLE,
       updateDescription: updateMessage.trim() || DEFAULT_UPDATE_MESSAGE,
@@ -290,10 +384,11 @@ export const AdminAppUpdateTab: React.FC = () => {
       publishedAt: storedDoc?.publishedAt || new Date().toISOString(),
     };
   }, [
-    parsedApk,
+    effectiveVersionName,
+    effectiveVersionCode,
     currentPublishedName,
     currentPublishedCode,
-    driveValidation.normalizedShareUrl,
+    urlValidation,
     apkUrl,
     tutorialValidation,
     previewMode,
@@ -335,7 +430,7 @@ export const AdminAppUpdateTab: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5 max-w-2xl leading-relaxed">
-                স্থানীয় APK থেকে স্বয়ংক্রিয়ভাবে versionCode ও versionName যাচাই করে Google Drive লিংক, Force Update ও YouTube টিউটোরিয়ালসহ সরাসরি Firestore-এ Publish করুন।
+                GitHub APK-এর Version Code সরাসরি লিখে (সবচেয়ে দ্রুত) অথবা লোকাল APK স্ক্যান করে Google Drive বা GitHub Release লিংকসহ সরাসরি Firestore-এ আপডেট Publish করুন।
               </p>
             </div>
           </div>
@@ -403,122 +498,227 @@ export const AdminAppUpdateTab: React.FC = () => {
         </div>
       )}
 
-      <form onSubmit={handlePublishUpdate} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: APK Inspector + Drive + Tutorial + Update Mode */}
+      <form noValidate onSubmit={handlePublishUpdate} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left Column: Version Entry + Download Link + Tutorial + Update Mode */}
         <div className="lg:col-span-7 space-y-5">
-          {/* Step 1: Local APK Inspector */}
+          {/* Step 1: Version Code & Version Name (Fast Manual or APK Scan) */}
           <AnimatedView>
             <div className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-color)] pb-3">
                 <h3 className="nx-card-title text-[var(--text-heading)] flex items-center gap-2">
                   <FileArchive className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <span>১. APK ফাইল থেকে ভার্সন যাচাই (On-Device)</span>
+                  <span>১. অ্যাপ ভার্সন নির্ধারণ</span>
                 </h3>
-                <span className="text-[11px] font-mono text-[var(--text-secondary)]">
-                  Read-Only Parse
-                </span>
+                <div className="inline-flex rounded-xl bg-[var(--surface-secondary)] p-1 border border-[var(--border-color)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVersionEntryMode('manual');
+                      setPublishError(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      versionEntryMode === 'manual'
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>Fast Manual</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVersionEntryMode('apk');
+                      setPublishError(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      versionEntryMode === 'apk'
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>APK Scan</span>
+                  </button>
+                </div>
               </div>
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".apk,application/vnd.android.package-archive"
-                onChange={handleSelectApkFile}
-                className="hidden"
-              />
-
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={apkParsing || busyAction !== null}
-                className="w-full p-4 rounded-2xl border-2 border-dashed border-blue-500/35 hover:border-blue-500/70 bg-blue-500/5 hover:bg-blue-500/10 transition-all flex flex-col sm:flex-row items-center justify-between gap-3 cursor-pointer disabled:opacity-60 text-left"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-600/15 text-blue-600 dark:text-blue-400 flex items-center justify-center flex-shrink-0">
-                    {apkParsing ? (
-                      <RefreshCw className="w-5 h-5 animate-spin" />
-                    ) : (
-                      <Upload className="w-5 h-5" />
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-xs sm:text-sm font-bold text-[var(--text-heading)]">
-                      {apkParsing
-                        ? 'AndroidManifest.xml বিশ্লেষণ করা হচ্ছে...'
-                        : parsedApk
-                        ? `Selected: ${parsedApk.fileName}`
-                        : 'Select APK (ফোন বা পিসি থেকে .apk সিলেক্ট করুন)'}
-                    </p>
-                    <p className="text-[11px] text-[var(--text-secondary)]">
-                      শুধুমাত্র AndroidManifest.xml পড়া হবে; APK ফাইল Firebase-এ আপলোড হবে না।
-                    </p>
-                  </div>
-                </div>
-                <span className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold whitespace-nowrap">
-                  {parsedApk ? 'Change APK' : 'Select APK'}
-                </span>
-              </button>
-
-              {apkParseError && (
-                <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                  <span>{apkParseError}</span>
-                </div>
-              )}
-
-              {parsedApk && (
+              {versionEntryMode === 'manual' ? (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)]">
-                      <span className="text-[11px] text-[var(--text-secondary)] block">
-                        Version Name (Read-only)
-                      </span>
-                      <span className="text-sm font-mono font-bold text-[var(--text-primary)]">
-                        {parsedApk.versionName}
-                      </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-[var(--text-primary)]">
+                          Version Code (যেমন: 15)
+                        </label>
+                        {currentPublishedCode > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleManualVersionCodeChange(String(currentPublishedCode + 1))
+                            }
+                            className="text-[10px] font-mono font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          >
+                            Next: {currentPublishedCode + 1}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={manualVersionCode}
+                        onChange={(e) => handleManualVersionCodeChange(e.target.value)}
+                        placeholder="15"
+                        className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-sm font-mono font-bold text-blue-600 dark:text-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      />
                     </div>
 
-                    <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)]">
-                      <span className="text-[11px] text-[var(--text-secondary)] block">
-                        Version Code (Read-only)
-                      </span>
-                      <span className="text-sm font-mono font-bold text-blue-600 dark:text-blue-400">
-                        {parsedApk.versionCode}
-                      </span>
-                    </div>
-
-                    <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)]">
-                      <span className="text-[11px] text-[var(--text-secondary)] block">
-                        File Size (Read-only)
-                      </span>
-                      <span className="text-sm font-mono font-bold text-[var(--text-primary)]">
-                        {formatApkSize(parsedApk.fileSizeBytes)}
-                      </span>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-[var(--text-primary)] block">
+                        Version Name (যেমন: 1.0.15)
+                      </label>
+                      <input
+                        type="text"
+                        value={manualVersionName}
+                        onChange={(e) => {
+                          setManualVersionName(e.target.value.slice(0, 40));
+                          setVersionNameCustomized(true);
+                          setPublishConfirmation(null);
+                          setPublishError(null);
+                        }}
+                        placeholder="1.0.15"
+                        className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-sm font-mono font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      />
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-semibold">
-                      <PackageCheck className="w-4 h-4 flex-shrink-0" />
-                      <span>Package Verified: {parsedApk.packageName}</span>
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    GitHub-এ তৈরি APK নামের শেষের সংখ্যা (যেমন <code className="font-mono">Nexora-v1.0.15-code15.apk</code> হলে <code className="font-mono font-bold text-[var(--text-primary)]">15</code>) লিখলেই হবে — ফাইল ডাউনলোড বা স্ক্যান ছাড়াই সাথে সাথে Publish করা যাবে।
+                  </p>
+
+                  {autoDetectedHint && (
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span>{autoDetectedHint}</span>
                     </div>
-                    <span className="font-mono text-[11px] text-[var(--text-secondary)] truncate max-w-full">
-                      {parsedApk.fileName}
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".apk,application/vnd.android.package-archive"
+                    onChange={handleSelectApkFile}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={apkParsing || busyAction !== null}
+                    className="w-full p-4 rounded-2xl border-2 border-dashed border-blue-500/35 hover:border-blue-500/70 bg-blue-500/5 hover:bg-blue-500/10 transition-all flex flex-col sm:flex-row items-center justify-between gap-3 cursor-pointer disabled:opacity-60 text-left"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-blue-600/15 text-blue-600 dark:text-blue-400 flex items-center justify-center flex-shrink-0">
+                        {apkParsing ? (
+                          <RefreshCw className="w-5 h-5 animate-spin" />
+                        ) : (
+                          <Upload className="w-5 h-5" />
+                        )}
+                      </div>
+                      <div>
+                        <p className="text-xs sm:text-sm font-bold text-[var(--text-heading)]">
+                          {apkParsing
+                            ? 'AndroidManifest.xml বিশ্লেষণ করা হচ্ছে...'
+                            : parsedApk
+                            ? `Selected: ${parsedApk.fileName}`
+                            : 'Select APK (ফোন বা পিসি থেকে .apk সিলেক্ট করুন)'}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                          শুধুমাত্র AndroidManifest.xml পড়া হবে; APK ফাইল Firebase-এ আপলোড হবে না।
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold whitespace-nowrap">
+                      {parsedApk ? 'Change APK' : 'Select APK'}
                     </span>
-                  </div>
+                  </button>
+
+                  {apkParseError && (
+                    <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                        <span>{apkParseError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setApkParseError(null);
+                          setVersionEntryMode('manual');
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer self-start sm:self-center"
+                      >
+                        Fast Manual-এ যান
+                      </button>
+                    </div>
+                  )}
+
+                  {parsedApk && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)]">
+                          <span className="text-[11px] text-[var(--text-secondary)] block">
+                            Version Name
+                          </span>
+                          <span className="text-sm font-mono font-bold text-[var(--text-primary)]">
+                            {parsedApk.versionName}
+                          </span>
+                        </div>
+
+                        <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)]">
+                          <span className="text-[11px] text-[var(--text-secondary)] block">
+                            Version Code
+                          </span>
+                          <span className="text-sm font-mono font-bold text-blue-600 dark:text-blue-400">
+                            {parsedApk.versionCode}
+                          </span>
+                        </div>
+
+                        <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)]">
+                          <span className="text-[11px] text-[var(--text-secondary)] block">
+                            File Size
+                          </span>
+                          <span className="text-sm font-mono font-bold text-[var(--text-primary)]">
+                            {formatApkSize(parsedApk.fileSizeBytes)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-semibold">
+                          <PackageCheck className="w-4 h-4 flex-shrink-0" />
+                          <span>Package Verified: {parsedApk.packageName}</span>
+                        </div>
+                        <span className="font-mono text-[11px] text-[var(--text-secondary)] truncate max-w-full">
+                          {parsedApk.fileName}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {versionNotNewerError && (
-                <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-start gap-2">
+              {versionNotNewerWarning && (
+                <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                  <span className="leading-relaxed">{versionNotNewerError}</span>
+                  <span className="leading-relaxed">{versionNotNewerWarning}</span>
                 </div>
               )}
             </div>
           </AnimatedView>
 
-          {/* Step 2: Google Drive Link, YouTube Tutorial & Update Details */}
+          {/* Step 2: APK Download Link, YouTube Tutorial & Update Details */}
           <AnimatedView staggerIndex={1}>
             <div className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] shadow-sm space-y-5">
               <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3">
@@ -527,20 +727,24 @@ export const AdminAppUpdateTab: React.FC = () => {
                   <span>২. ডাউনলোড লিংক, টিউটোরিয়াল ও আপডেট তথ্য</span>
                 </h3>
                 <span className="text-[11px] text-[var(--text-secondary)]">
-                  Draft (Local until Published)
+                  Drive / GitHub / HTTPS
                 </span>
               </div>
 
-              {/* Google Drive URL */}
+              {/* APK Download URL (Google Drive, GitHub Release, or Direct HTTPS) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
                     <Link2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                    <span>Google Drive APK Share Link</span>
+                    <span>APK Download Link (Google Drive বা GitHub Release)</span>
                   </label>
-                  {parsedFileId && (
+                  {urlValidation.valid && urlValidation.sourceType && (
                     <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
-                      Drive ID: {parsedFileId.slice(0, 14)}...
+                      {urlValidation.sourceType === 'drive' && parsedFileId
+                        ? `Drive ID: ${parsedFileId.slice(0, 14)}...`
+                        : urlValidation.sourceType === 'github'
+                        ? 'GitHub Release ✓'
+                        : 'Direct HTTPS ✓'}
                     </span>
                   )}
                 </div>
@@ -549,16 +753,11 @@ export const AdminAppUpdateTab: React.FC = () => {
                   <input
                     type="url"
                     value={apkUrl}
-                    onChange={(e) => {
-                      setApkUrl(e.target.value);
-                      setPublishConfirmation(null);
-                      setPublishError(null);
-                    }}
-                    placeholder="https://drive.google.com/file/d/FILE_ID/view?usp=sharing"
+                    onChange={(e) => handleApkUrlChange(e.target.value)}
+                    placeholder="https://github.com/.../releases/download/.../Nexora-v1.0.15-code15.apk অথবা Drive লিংক"
                     className="flex-1 px-3.5 py-2.5 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                    required
                   />
-                  {driveValidation.valid && (
+                  {urlValidation.valid && (
                     <button
                       type="button"
                       onClick={() => void openExternalUpdateUrl(apkUrl)}
@@ -569,11 +768,15 @@ export const AdminAppUpdateTab: React.FC = () => {
                   )}
                 </div>
 
-                {apkUrl.trim().length > 0 && !driveValidation.valid && (
+                {apkUrl.trim().length > 0 && !urlValidation.valid && (
                   <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
-                    {driveValidation.error}
+                    {urlValidation.error}
                   </p>
                 )}
+
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Google Drive হলে <strong className="text-[var(--text-primary)]">Anyone with the link → Viewer</strong> অন রাখুন; আর GitHub Release-এর <code className="font-mono">.apk</code> লিংক দিলে শিক্ষার্থীর ফোনে এক ক্লিকেই সরাসরি ডাউনলোড শুরু হবে।
+                </p>
               </div>
 
               {/* YouTube Tutorial URL (Optional) */}
@@ -623,24 +826,6 @@ export const AdminAppUpdateTab: React.FC = () => {
                 </p>
               </div>
 
-              {/* Explicit Same-APK Confirmation */}
-              <label className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={confirmedSameApk}
-                  onChange={(e) => setConfirmedSameApk(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-blue-600 cursor-pointer flex-shrink-0"
-                />
-                <span className="text-xs text-[var(--text-primary)] leading-relaxed">
-                  আমি নিশ্চিত করছি যে Google Drive লিংকের APK ফাইলটি এবং উপরে সিলেক্ট করা{' '}
-                  <strong className="font-mono">
-                    {parsedApk ? parsedApk.fileName : 'Nexora APK'}
-                  </strong>{' '}
-                  একই ফাইল এবং Drive শেয়ারিং সেটিংস{' '}
-                  <strong>&ldquo;Anyone with the link → Viewer&rdquo;</strong> করা আছে।
-                </span>
-              </label>
-
               {/* Force Update ON/OFF Toggle */}
               <label
                 className={`p-4 rounded-2xl border flex items-center justify-between gap-3 cursor-pointer transition-colors ${
@@ -689,7 +874,6 @@ export const AdminAppUpdateTab: React.FC = () => {
                   maxLength={160}
                   placeholder={DEFAULT_UPDATE_TITLE}
                   className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                  required
                 />
               </div>
 
@@ -705,7 +889,6 @@ export const AdminAppUpdateTab: React.FC = () => {
                   maxLength={2000}
                   placeholder={DEFAULT_UPDATE_MESSAGE}
                   className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--surface-primary)] border border-[var(--border-color)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-blue-500/30 resize-none"
-                  required
                 />
               </div>
 
@@ -754,6 +937,15 @@ export const AdminAppUpdateTab: React.FC = () => {
                 <span>পাবলিশ কন্ট্রোল (Firestore Direct)</span>
               </h3>
 
+              <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border-color)] flex items-center justify-between text-xs">
+                <span className="text-[var(--text-secondary)] font-medium">Target Version</span>
+                <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                  {effectiveVersionCode > 0
+                    ? `v${effectiveVersionName} (code ${effectiveVersionCode})`
+                    : 'Not set'}
+                </span>
+              </div>
+
               {validationError && (
                 <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2 leading-relaxed">
                   <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
@@ -771,8 +963,10 @@ export const AdminAppUpdateTab: React.FC = () => {
               <div className="space-y-2.5">
                 <button
                   type="submit"
-                  disabled={busyAction !== null || Boolean(validationError)}
-                  className="w-full min-h-[48px] px-4 py-3 rounded-2xl btn-nexora-primary text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+                  disabled={busyAction !== null}
+                  className={`w-full min-h-[48px] px-4 py-3 rounded-2xl btn-nexora-primary text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 ${
+                    validationError ? 'opacity-75' : ''
+                  }`}
                 >
                   {busyAction === 'publish' ? (
                     <>
@@ -833,20 +1027,20 @@ export const AdminAppUpdateTab: React.FC = () => {
             <div className="p-5 sm:p-6 rounded-3xl glass-panel border border-[var(--border-color)] shadow-sm space-y-3">
               <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-heading)]">
                 <HelpCircle className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>আপডেট প্রকাশের ধাপসমূহ</span>
+                <span>সবচেয়ে দ্রুত আপডেট প্রকাশের ধাপ</span>
               </div>
               <ol className="text-[11px] text-[var(--text-secondary)] space-y-2 list-decimal pl-4 leading-relaxed">
                 <li>
-                  GitHub Actions দিয়ে সাইনড APK বিল্ড করুন (অটো <code className="font-mono">versionCode</code> ও <code className="font-mono">versionName</code> যুক্ত হবে)।
+                  GitHub Actions বিল্ড শেষে তৈরি হওয়া{' '}
+                  <code className="font-mono">Nexora-v1.0.xx-codexx.apk</code>-এর{' '}
+                  <strong className="text-[var(--text-primary)]">GitHub Release লিংক</strong> কপি করুন (অথবা Google Drive-এ আপলোড করে <strong className="text-[var(--text-primary)]">Anyone with the link → Viewer</strong> দিন)।
                 </li>
                 <li>
-                  APK ফাইল Google Drive-এ আপলোড করে <strong className="text-[var(--text-primary)]">&ldquo;Anyone with the link → Viewer&rdquo;</strong> দিন।
+                  এখানে <strong className="text-[var(--text-primary)]">APK Download Link</strong> ঘরে লিংকটি পেস্ট করুন — GitHub Release লিংক দিলে{' '}
+                  <code className="font-mono">versionCode</code> ও <code className="font-mono">versionName</code> নিজে থেকেই বসে যাবে (অথবা Fast Manual ঘরে কোড লিখুন)।
                 </li>
                 <li>
-                  এখানে <strong className="text-[var(--text-primary)]">Select APK</strong> দিয়ে একই APK সিলেক্ট করুন, Drive লিংক দিন, প্রয়োজনমতো Force Update ON/OFF ও YouTube টিউটোরিয়াল লিংক বসান।
-                </li>
-                <li>
-                  সব ঠিক থাকলে <strong className="text-[var(--text-primary)]">Publish Update</strong> চাপুন — এর আগে শিক্ষার্থীরা কোনো পরিবর্তন দেখবে না।
+                  প্রয়োজনমতো Force Update ON/OFF ও YouTube টিউটোরিয়াল সেট করে <strong className="text-[var(--text-primary)]">Publish Update</strong> চাপুন — সাথে সাথে পুরোনো সব ভার্সনে আপডেট দেখাবে।
                 </li>
               </ol>
             </div>

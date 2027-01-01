@@ -32,6 +32,13 @@ import {
   PlatformInstructor,
 } from '../types';
 import {
+  syncBrowserUrlForCatalogItem,
+  clearCatalogParamsFromBrowserUrl,
+  parseCourseOrComboDeepLink,
+  savePendingCatalogDeepLink,
+  readPendingCatalogDeepLink,
+} from '../lib/courseShareLinks';
+import {
   subscribeActiveCombos,
   subscribeAllCombos,
   subscribeStudentComboEnrollments
@@ -2338,6 +2345,9 @@ const resolveUserAdminStatus = async (
 
   const navigateTo = useCallback((view: ScreenView, payload?: any) => {
     startTransition(() => {
+      if (view === 'main' || view === 'welcome') {
+        clearCatalogParamsFromBrowserUrl();
+      }
       const nextCourseId =
         payload && typeof payload === 'object' && 'courseId' in payload
           ? (payload.courseId ?? null)
@@ -3575,7 +3585,7 @@ const resolveUserAdminStatus = async (
     if (!courseId) return;
     const courseExists = courses.some((c) => c.id === courseId);
     const isBn = typeof window !== 'undefined' && localStorage.getItem('nexora_lang') === 'en' ? false : true;
-    if (!courseExists && courses.length > 0) {
+    if (!courseExists && courses.length > 0 && coursesLoaded) {
       showToast(
         isBn ? 'কোর্সটি পাওয়া যায়নি বা সরিয়ে ফেলা হয়েছে।' : 'Course not found or no longer available.',
         'warning'
@@ -3587,8 +3597,9 @@ const resolveUserAdminStatus = async (
     if (chapterId) {
       setSelectedChapterTargetId(chapterId);
     }
+    syncBrowserUrlForCatalogItem({ kind: 'course', courseId, chapterId });
     navigateTo('course_details', { courseId });
-  }, [courses, navigateTo, showToast]);
+  }, [courses, coursesLoaded, navigateTo, showToast]);
 
   const openPlatformDetails = useCallback((platformId: string) => {
     if (!platformId) return;
@@ -4096,11 +4107,49 @@ const resolveUserAdminStatus = async (
     }
   };
 
-  const openComboDetails = (combo: ComboCourse) => {
-    if (!combo) return;
-    setSelectedCombo(combo);
+  const openComboDetails = useCallback((comboOrId: ComboCourse | string) => {
+    if (!comboOrId) return;
+    const comboId = typeof comboOrId === 'string' ? comboOrId : comboOrId.id;
+    const comboObj = typeof comboOrId === 'string' ? comboCourses.find((c) => c.id === comboOrId) || null : comboOrId;
+    if (comboObj) {
+      setSelectedCombo(comboObj);
+    } else if (comboId) {
+      const found = comboCourses.find((c) => c.id === comboId);
+      if (found) {
+        setSelectedCombo(found);
+      }
+    }
+    syncBrowserUrlForCatalogItem({ kind: 'combo', comboId });
     navigateTo('combo_details');
-  };
+  }, [comboCourses, navigateTo]);
+
+  // Catalog Course & Combo Share Deep Link Opening Handler
+  useEffect(() => {
+    if (typeof window === 'undefined' || authInitializing) return;
+
+    const link = parseCourseOrComboDeepLink(window.location) || readPendingCatalogDeepLink();
+    if (!link) return;
+
+    if (!currentUser) {
+      savePendingCatalogDeepLink(link);
+      return;
+    }
+
+    if (link.kind === 'course') {
+      if (coursesLoaded || courses.length > 0) {
+        openCourseDetails(link.courseId, link.chapterId);
+      }
+    } else if (link.kind === 'combo') {
+      if (comboCourses.length > 0) {
+        const found = comboCourses.find((c) => c.id === link.comboId);
+        if (found) {
+          openComboDetails(found);
+        } else {
+          openComboDetails(link.comboId);
+        }
+      }
+    }
+  }, [authInitializing, currentUser, coursesLoaded, courses, comboCourses, openCourseDetails, openComboDetails]);
 
   const openEnrollmentModal = (course: Course) => {
     setEnrollmentModalCombo(null);

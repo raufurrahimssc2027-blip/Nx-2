@@ -745,18 +745,18 @@ const LearnGraphicBannerInner: React.FC<LearnGraphicBannerProps> = React.memo(
           accent={palette.accentColor}
         />
 
-        {/* Quiet matte left-to-right scrim keeping Bengali & English titles razor-sharp */}
+        {/* Refined directional scrim keeping Bengali & English titles sharp while letting rich colors shine */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(96deg, rgba(4,7,14,0.62) 0%, rgba(4,7,14,0.32) 52%, rgba(4,7,14,0.02) 100%)',
+              'linear-gradient(96deg, rgba(4,7,14,0.34) 0%, rgba(4,7,14,0.12) 48%, rgba(4,7,14,0.0) 100%)',
           }}
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-[#03060D]/42 to-transparent"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/22 to-transparent"
         />
 
         {/* Top Inner Hairline Highlight */}

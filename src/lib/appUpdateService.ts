@@ -14,6 +14,7 @@ import {
   db,
   formatFirestoreErrorMessage,
 } from './firebase';
+import { runWithFirebaseNetworkEnabled } from './firebaseReadingIsolation';
 import { buildApiUrl, getBackendBaseUrl, isHtmlOrCookieGateResponse } from './apiConfig';
 import {
   EXPECTED_NEXORA_PACKAGE,
@@ -189,6 +190,168 @@ export function extractGoogleDriveFileId(rawUrl: string): string | null {
     return null;
   }
   return null;
+}
+
+export interface ParsedApkReferenceVersion {
+  versionCode: number;
+  versionName: string;
+}
+
+/**
+ * Extracts versionName and versionCode from GitHub APK filenames or release URLs
+ * such as `Nexora-v1.0.15-code15.apk` or `nexora-apk-code-15`.
+ */
+export function extractVersionFromApkReference(
+  rawInput: string
+): ParsedApkReferenceVersion | null {
+  const trimmed = (rawInput || '').trim();
+  if (!trimmed) return null;
+
+  const fullMatch = trimmed.match(/v(\d+(?:\.\d+)+)-code(\d+)/i);
+  if (fullMatch) {
+    const code = Number.parseInt(fullMatch[2], 10);
+    if (Number.isInteger(code) && code >= 1 && code <= 10000000) {
+      return {
+        versionName: fullMatch[1].slice(0, 40),
+        versionCode: code,
+      };
+    }
+  }
+
+  const tagMatch = trimmed.match(/nexora-apk-code-(\d+)/i);
+  if (tagMatch) {
+    const code = Number.parseInt(tagMatch[1], 10);
+    if (Number.isInteger(code) && code >= 1 && code <= 10000000) {
+      return {
+        versionName: `1.0.${code}`,
+        versionCode: code,
+      };
+    }
+  }
+
+  return null;
+}
+
+function isDisallowedPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().trim();
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === '::1' ||
+    host === '[::1]'
+  ) {
+    return true;
+  }
+  if (/^(127\.|10\.|0\.|169\.254\.|192\.168\.)/.test(host)) {
+    return true;
+  }
+  const m172 = host.match(/^172\.(\d+)\./);
+  if (m172) {
+    const second = Number.parseInt(m172[1], 10);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
+export function validateApkDownloadUrlClient(rawUrl: string): {
+  valid: boolean;
+  sourceType: 'drive' | 'github' | 'direct' | null;
+  fileId: string | null;
+  normalizedShareUrl?: string;
+  directDownloadUrl?: string;
+  extractedVersion?: ParsedApkReferenceVersion | null;
+  error?: string;
+} {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      sourceType: null,
+      fileId: null,
+      error: 'APK ডাউনলোড লিংক দিন (Google Drive বা GitHub Release HTTPS লিংক)।',
+    };
+  }
+  if (trimmed.length > 512) {
+    return {
+      valid: false,
+      sourceType: null,
+      fileId: null,
+      error: 'ডাউনলোড লিংক ৫১২ অক্ষরের মধ্যে হতে হবে।',
+    };
+  }
+  if (trimmed.length < 12) {
+    return {
+      valid: false,
+      sourceType: null,
+      fileId: null,
+      error: 'সম্পূর্ণ সঠিক https:// ডাউনলোড লিংক দিন।',
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      valid: false,
+      sourceType: null,
+      fileId: null,
+      error: 'ভুল URL ফরম্যাট। অনুগ্রহ করে সঠিক https:// লিংক পেস্ট করুন।',
+    };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return {
+      valid: false,
+      sourceType: null,
+      fileId: null,
+      error: 'নিরাপত্তার জন্য লিংক অবশ্যই https:// দিয়ে শুরু হতে হবে।',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (isDisallowedPrivateHost(host)) {
+    return {
+      valid: false,
+      sourceType: null,
+      fileId: null,
+      error: 'লোকাল বা প্রাইভেট নেটওয়ার্ক URL অনুমোদিত নয়।',
+    };
+  }
+
+  if (
+    host === 'drive.google.com' ||
+    host === 'drive.usercontent.google.com' ||
+    host === 'docs.google.com'
+  ) {
+    const driveRes = validateGoogleDriveUrlClient(trimmed);
+    return {
+      valid: driveRes.valid,
+      sourceType: driveRes.valid ? 'drive' : null,
+      fileId: driveRes.fileId,
+      normalizedShareUrl: driveRes.normalizedShareUrl,
+      directDownloadUrl: driveRes.directDownloadUrl,
+      extractedVersion: null,
+      error: driveRes.error,
+    };
+  }
+
+  const extractedVersion = extractVersionFromApkReference(trimmed);
+  const isGitHubHost =
+    host === 'github.com' ||
+    host.endsWith('.github.com') ||
+    host.endsWith('.githubusercontent.com');
+
+  return {
+    valid: true,
+    sourceType: isGitHubHost ? 'github' : 'direct',
+    fileId: null,
+    normalizedShareUrl: trimmed,
+    directDownloadUrl: trimmed,
+    extractedVersion,
+  };
 }
 
 export function validateGoogleDriveUrlClient(rawUrl: string): {
@@ -591,8 +754,11 @@ function buildPublicPayload(stored: StoredAppUpdateDocument): PublicAppUpdatePay
   if (!pub) return null;
 
   const driveFileId = pub.apkDriveUrl ? extractGoogleDriveFileId(pub.apkDriveUrl) : null;
+  const trimmedApkUrl = (pub.apkDriveUrl || '').trim();
   const directDownloadUrl = driveFileId
     ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveFileId)}&export=download&confirm=t`
+    : trimmedApkUrl.startsWith('https://')
+    ? trimmedApkUrl
     : null;
   const rawTutorial = (pub.tutorialVideoUrl || stored.tutorialYoutubeUrl || '').trim();
   const validTutorial = validateYouTubeTutorialUrl(rawTutorial);
@@ -821,6 +987,23 @@ export async function recheckInstalledVersionAgainstUpdate(): Promise<AppUpdateC
   const installed = await getInstalledAndroidVersion({ forceRefresh: true });
   if (!installed.isNativeAndroid) return null;
 
+  // If startup check failed due to transient offline/timeout (and not quota exhaustion),
+  // perform one clean server re-check now that the app resumed or came back online.
+  if (
+    !sessionUpdateCheckResult ||
+    (sessionUpdateCheckResult.ok === false &&
+      sessionUpdateCheckResult.networkError &&
+      !sessionUpdateCheckResult.quotaExceeded &&
+      typeof navigator !== 'undefined' &&
+      navigator.onLine !== false)
+  ) {
+    const fresh = await checkForAppUpdate({ bypassSessionCache: true });
+    if (fresh.ok) {
+      sessionUpdateCheckResult = fresh;
+    }
+    return fresh;
+  }
+
   const sourceDoc = readLocalUpdateCache()?.doc;
   const baseUpdate = sessionUpdateCheckResult?.update;
 
@@ -936,7 +1119,7 @@ export async function checkForAppUpdate(options?: {
     try {
       const ref = doc(db, APP_UPDATE_COLLECTION, APP_UPDATE_DOC_ID);
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('Update check timed out')), 6000);
+        setTimeout(() => reject(new Error('Update check timed out')), 12000);
       });
 
       const snap = await Promise.race([getDocFromServer(ref), timeoutPromise]);
@@ -966,8 +1149,10 @@ export async function checkForAppUpdate(options?: {
 
   const promise = runSingleCheck().then((res) => {
     if (!options?.bypassSessionCache) {
-      // Cache BOTH ok and failed responses for this launch session so we never loop/retry
-      sessionUpdateCheckResult = res;
+      // Cache ok or quota-backoff responses for this session; allow resume retry after transient offline/timeout
+      if (res.ok || res.quotaExceeded) {
+        sessionUpdateCheckResult = res;
+      }
     }
     sessionUpdateCheckPromise = null;
     return res;
@@ -1048,11 +1233,20 @@ async function assertVerifiedAdminSession() {
 
   let isVerified = Boolean(user.emailVerified);
   try {
-    const tokenResult = await user.getIdTokenResult(false);
-    const claims = tokenResult?.claims as Record<string, any> | undefined;
+    let tokenResult = await user.getIdTokenResult(false);
+    let claims = tokenResult?.claims as Record<string, any> | undefined;
     isVerified =
+      Boolean(user.emailVerified) ||
       claims?.email_verified === true ||
       String(claims?.firebase?.sign_in_provider || '') === 'google.com';
+
+    if (!isVerified) {
+      tokenResult = await user.getIdTokenResult(true);
+      claims = tokenResult?.claims as Record<string, any> | undefined;
+      isVerified =
+        claims?.email_verified === true ||
+        String(claims?.firebase?.sign_in_provider || '') === 'google.com';
+    }
   } catch {
     // Fall back to user.emailVerified if token refresh fails transiently
   }
@@ -1116,19 +1310,26 @@ export async function publishDirectAppUpdate(
 ): Promise<StoredAppUpdateDocument> {
   const user = await assertVerifiedAdminSession();
 
+  const cleanVersionCode = Math.floor(Number(input.versionCode));
+  const cleanVersionName = (input.versionName || '').trim().slice(0, 40);
+
   if (input.packageName !== EXPECTED_NEXORA_PACKAGE) {
     throw new Error(`শুধুমাত্র ${EXPECTED_NEXORA_PACKAGE} প্যাকেজ অনুমোদিত।`);
   }
-  if (!Number.isInteger(input.versionCode) || input.versionCode < 1) {
-    throw new Error('সঠিক versionCode পাওয়া যায়নি।');
+  if (!Number.isInteger(cleanVersionCode) || cleanVersionCode < 1 || cleanVersionCode > 10000000) {
+    throw new Error('সঠিক Version Code (১ বা তার বেশি পূর্ণসংখ্যা) দিন।');
   }
-  if (!input.versionName.trim()) {
-    throw new Error('সঠিক versionName পাওয়া যায়নি।');
+  if (!cleanVersionName) {
+    throw new Error('সঠিক Version Name দিন (যেমন: 1.0.15)।');
   }
 
-  const driveCheck = validateGoogleDriveUrlClient(input.apkUrl);
-  if (!driveCheck.valid) {
-    throw new Error(driveCheck.error || 'সঠিক Google Drive APK শেয়ার লিংক দিন।');
+  let normalizedUrl = (input.apkUrl || '').trim().slice(0, 512);
+  if (input.enabled || normalizedUrl.length > 0) {
+    const urlCheck = validateApkDownloadUrlClient(normalizedUrl);
+    if (!urlCheck.valid) {
+      throw new Error(urlCheck.error || 'সঠিক HTTPS APK ডাউনলোড লিংক দিন।');
+    }
+    normalizedUrl = (urlCheck.normalizedShareUrl || normalizedUrl).slice(0, 512);
   }
 
   const tutorialCheck = validateYouTubeTutorialUrl(input.tutorialVideoUrl);
@@ -1136,18 +1337,25 @@ export async function publishDirectAppUpdate(
     throw new Error(tutorialCheck.error || 'সঠিক YouTube টিউটোরিয়াল লিংক দিন।');
   }
 
-  const adminIdentity = user.email || user.uid;
+  const adminIdentity = (user.email || user.uid || 'admin').slice(0, 160);
   const nowIso = new Date().toISOString();
-  const normalizedUrl = driveCheck.normalizedShareUrl || input.apkUrl.trim();
-  const cleanTitle = (input.updateTitle || DEFAULT_UPDATE_TITLE).trim().slice(0, 160);
+  const cleanTitle = (input.updateTitle || DEFAULT_UPDATE_TITLE).trim().slice(0, 160) || DEFAULT_UPDATE_TITLE;
   const cleanMessage = (input.updateMessage || DEFAULT_UPDATE_MESSAGE).trim().slice(0, 2000);
   const cleanChangelog = (input.changelog || '').trim().slice(0, 4000);
   const cleanTutorialUrl = tutorialCheck.isEmpty ? '' : tutorialCheck.watchUrl.slice(0, 512);
   const isForceUpdate = Boolean(input.forceUpdate);
+  const cleanFileName = (input.apkFileName || '').trim().slice(0, 200) || null;
+  const cleanFileSize =
+    typeof input.apkFileSizeBytes === 'number' &&
+    Number.isFinite(input.apkFileSizeBytes) &&
+    input.apkFileSizeBytes > 0 &&
+    input.apkFileSizeBytes <= 2147483647
+      ? Math.floor(input.apkFileSizeBytes)
+      : null;
 
   const snapshotFields: AppUpdateConfigFields = {
-    latestVersionName: input.versionName.trim(),
-    latestVersionCode: input.versionCode,
+    latestVersionName: cleanVersionName,
+    latestVersionCode: cleanVersionCode,
     minSupportedVersionCode: 1,
     apkDriveUrl: normalizedUrl,
     tutorialVideoUrl: cleanTutorialUrl,
@@ -1164,19 +1372,16 @@ export async function publishDirectAppUpdate(
 
   // Strictly matches deployed firestore.rules hasOnly allowlist on settings/appUpdate
   const payload = {
-    versionCode: input.versionCode,
-    versionName: input.versionName.trim(),
+    versionCode: cleanVersionCode,
+    versionName: cleanVersionName,
     packageName: EXPECTED_NEXORA_PACKAGE,
     apkUrl: normalizedUrl,
     updateTitle: cleanTitle,
     updateMessage: cleanMessage,
     changelog: cleanChangelog,
     enabled: Boolean(input.enabled),
-    apkFileName: input.apkFileName ? input.apkFileName.slice(0, 200) : null,
-    apkFileSizeBytes:
-      typeof input.apkFileSizeBytes === 'number' && input.apkFileSizeBytes > 0
-        ? Math.floor(input.apkFileSizeBytes)
-        : null,
+    apkFileName: cleanFileName,
+    apkFileSizeBytes: cleanFileSize,
     tutorialVideoUrl: cleanTutorialUrl || null,
     isPublished: Boolean(input.enabled),
     status: input.enabled ? ('active' as const) : ('disabled' as const),
@@ -1192,10 +1397,13 @@ export async function publishDirectAppUpdate(
   const ref = doc(db, APP_UPDATE_COLLECTION, APP_UPDATE_DOC_ID);
 
   try {
-    await setDoc(ref, payload, { merge: false });
-    const verifiedSnap = await confirmFirestoreWrite({
-      verifyDocRef: ref,
-      requireServerSnapExists: true,
+    const verifiedSnap = await runWithFirebaseNetworkEnabled(async () => {
+      await setDoc(ref, payload, { merge: false });
+      return await confirmFirestoreWrite({
+        verifyDocRef: ref,
+        requireServerSnapExists: true,
+        timeoutMs: 15000,
+      });
     });
     const normalizedResult = normalizeAppUpdateDocument(
       verifiedSnap?.exists()

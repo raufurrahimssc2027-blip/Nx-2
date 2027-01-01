@@ -93,8 +93,8 @@ export const ComboDiscoveryCard: React.FC<ComboDiscoveryCardProps> = React.memo(
 
   return (
     <AnimatedView
-      glow="blue"
-      glowSecondary="indigo"
+      glow="brand"
+      glowSecondary="brand"
       glowColor={thumbRgb}
       glowIntensity="subtle"
       glowSize="sm"
@@ -158,7 +158,7 @@ export const ComboDiscoveryCard: React.FC<ComboDiscoveryCardProps> = React.memo(
               </div>
             </div>
 
-            <h3 className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-white line-clamp-2 group-hover:text-blue-600 dark:group-hover:text-[#58a6ff] transition-colors leading-snug">
+            <h3 className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-white line-clamp-2 group-hover:text-[var(--brand-text-emphasis)] transition-colors leading-snug">
               {combo.name}
             </h3>
 
@@ -216,7 +216,7 @@ export const ComboDiscoveryCard: React.FC<ComboDiscoveryCardProps> = React.memo(
                 e.stopPropagation();
                 onOpen(combo);
               }}
-              className="w-10 h-10 rounded-full bg-[#2589ff] hover:bg-[#1a78e8] text-white flex items-center justify-center shrink-0 transition-transform duration-200 [@media(hover:hover)]:group-hover:translate-x-0.5 cursor-pointer"
+              className="w-10 h-10 rounded-full bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)] flex items-center justify-center shrink-0 transition-transform duration-200 [@media(hover:hover)]:group-hover:translate-x-0.5 cursor-pointer"
             >
               <ArrowRight className="w-4 h-4" />
             </button>

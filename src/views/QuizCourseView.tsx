@@ -174,7 +174,13 @@ export const QuizCourseView: React.FC = () => {
     clearQuizTarget();
   }, [selectedQuizTarget, currentCourse, clearQuizTarget, language]);
 
-  const subjects = useMemo(() => getSortedSubjects(currentCourse), [currentCourse]);
+  const subjects = useMemo(
+    () =>
+      getSortedSubjects(currentCourse).filter(
+        (sub) => getSubjectChapters(sub, language).length > 0 || (sub.classes?.length || 0) > 0
+      ),
+    [currentCourse, language]
+  );
   const currentSubject = subjects.find((s) => s.id === selectedSubjectId) || null;
 
   const chapters: Chapter[] = useMemo(
@@ -713,7 +719,7 @@ export const QuizCourseView: React.FC = () => {
                             setSelectedChapterId(null);
                             window.scrollTo({ top: 0, behavior: 'auto' });
                           }}
-                          className="group w-full text-left rounded-2xl glass-panel border border-[var(--border-color)] hover:border-[var(--brand-primary)]/50 shadow-card overflow-hidden flex flex-col transition-[border-color,transform] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                          className="group w-full text-left rounded-2xl colorful-learn-card border overflow-hidden flex flex-col active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                         >
                           <LearnGraphicBanner
                             id={sub.id}
@@ -738,7 +744,9 @@ export const QuizCourseView: React.FC = () => {
                                   : 'chapters'}
                               </p>
                             </div>
-                            <ChevronRight className="w-5 h-5 text-[var(--text-muted)] group-hover:text-[var(--brand-primary)] group-hover:translate-x-0.5 transition-all shrink-0 mt-0.5" />
+                            <span className="w-7 h-7 rounded-full colorful-learn-chevron flex items-center justify-center shrink-0 mt-0.5 group-hover:translate-x-0.5">
+                              <ChevronRight className="w-4 h-4" />
+                            </span>
                           </div>
                         </button>
                       </AnimatedView>
@@ -804,7 +812,7 @@ export const QuizCourseView: React.FC = () => {
                         setSelectedChapterId(chap.id);
                         window.scrollTo({ top: 0, behavior: 'auto' });
                       }}
-                      className="group w-full text-left rounded-2xl glass-panel border border-[var(--border-color)] hover:border-[var(--brand-primary)]/50 shadow-card overflow-hidden flex flex-col transition-[border-color,transform] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                      className="group w-full text-left rounded-2xl colorful-learn-card border overflow-hidden flex flex-col active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                     >
                       <LearnGraphicBanner
                         id={chap.id}
@@ -824,7 +832,9 @@ export const QuizCourseView: React.FC = () => {
                             {subjectTitle}
                           </p>
                         </div>
-                        <ChevronRight className="w-5 h-5 text-[var(--text-muted)] group-hover:text-[var(--brand-primary)] group-hover:translate-x-0.5 transition-all shrink-0 mt-0.5" />
+                        <span className="w-7 h-7 rounded-full colorful-learn-chevron flex items-center justify-center shrink-0 mt-0.5 group-hover:translate-x-0.5">
+                          <ChevronRight className="w-4 h-4" />
+                        </span>
                       </div>
                     </button>
                   </AnimatedView>
@@ -836,7 +846,7 @@ export const QuizCourseView: React.FC = () => {
 
         {/* STAGE 3: QUIZ SETTINGS & ACTION MENU ONLY */}
         {viewStage === 'menu' && (hasChapters ? currentChapter : currentSubject) && (
-          <AnimatedView glow="blue" glowIntensity="subtle">
+          <AnimatedView glow="brand" glowIntensity="subtle">
             <div className="glass-panel rounded-2xl border border-[#E4E8EF] dark:border-[var(--border-color)] p-6 md:p-8 shadow-sm card-ambient-glow">
               <div className="mb-6">
                 <h2 className="nx-h1 text-[#172033] dark:text-[var(--text-heading)] mb-2 glow-heading">
@@ -854,7 +864,7 @@ export const QuizCourseView: React.FC = () => {
                     : currentSubject?.title}{' '}
                   • {courseTitle}
                   {availableQuestionsCount !== null && (
-                    <span className="ml-2 font-semibold text-[#2563EB] dark:text-sky-400 glow-stat">
+                    <span className="ml-2 font-semibold text-[var(--brand-text-emphasis)] glow-stat">
                       • {availableQuestionsCount} {language === 'bn' ? 'টি প্রশ্ন উপলব্ধ' : 'MCQs ready'}
                     </span>
                   )}
@@ -865,7 +875,7 @@ export const QuizCourseView: React.FC = () => {
                 {/* Quiz Mode Selection: Exam Mode vs Practice Mode */}
                 <div className="space-y-3">
                   <label className="text-sm font-semibold text-[#172033] dark:text-[var(--text-primary)] flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#2563EB] dark:text-[var(--brand-primary)]" />
+                    <Sparkles className="w-4 h-4 text-[var(--brand-primary)]" />
                     <span>{language === 'bn' ? 'কুইজ মোড নির্বাচন করুন' : 'Select Quiz Mode'}</span>
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -874,14 +884,14 @@ export const QuizCourseView: React.FC = () => {
                       onClick={() => setQuizMode('exam')}
                       className={`min-h-[44px] p-3.5 rounded-xl border text-left transition-all active:scale-[0.98] cursor-pointer ${
                         quizMode === 'exam'
-                          ? 'bg-[#EFF4FE] dark:bg-[var(--brand-soft)] border-[#2563EB] dark:border-[var(--brand-primary)] text-[#172033] dark:text-[var(--text-heading)] shadow-xs'
-                          : 'bg-white dark:bg-[var(--surface-primary)] border-[#E4E8EF] dark:border-[var(--border-color)] text-[#667085] dark:text-[var(--text-secondary)] hover:border-[#2563EB]'
+                          ? 'bg-[var(--brand-soft)] border-[var(--brand-primary)] text-[#172033] dark:text-[var(--text-heading)] shadow-xs'
+                          : 'bg-white dark:bg-[var(--surface-primary)] border-[#E4E8EF] dark:border-[var(--border-color)] text-[#667085] dark:text-[var(--text-secondary)] hover:border-[var(--brand-primary)]'
                       }`}
                     >
                       <div className="text-xs sm:text-sm font-bold flex items-center justify-between">
                         <span>{language === 'bn' ? 'এক্সাম মোড (Exam Mode)' : 'Exam Mode'}</span>
                         {quizMode === 'exam' && (
-                          <CheckCircle2 className="w-4 h-4 text-[#2563EB] dark:text-[var(--brand-primary)]" />
+                          <CheckCircle2 className="w-4 h-4 text-[var(--brand-primary)]" />
                         )}
                       </div>
                       <p className="text-[11px] opacity-80 mt-1">
@@ -896,8 +906,8 @@ export const QuizCourseView: React.FC = () => {
                       onClick={() => setQuizMode('practice')}
                       className={`min-h-[44px] p-3.5 rounded-xl border text-left transition-all active:scale-[0.98] cursor-pointer ${
                         quizMode === 'practice'
-                          ? 'bg-[#EFF4FE] dark:bg-[var(--brand-soft)] border-[#2563EB] dark:border-[var(--brand-primary)] text-[#172033] dark:text-[var(--text-heading)] shadow-xs'
-                          : 'bg-white dark:bg-[var(--surface-primary)] border-[#E4E8EF] dark:border-[var(--border-color)] text-[#667085] dark:text-[var(--text-secondary)] hover:border-[#2563EB]'
+                          ? 'bg-[var(--brand-soft)] border-[var(--brand-primary)] text-[#172033] dark:text-[var(--text-heading)] shadow-xs'
+                          : 'bg-white dark:bg-[var(--surface-primary)] border-[#E4E8EF] dark:border-[var(--border-color)] text-[#667085] dark:text-[var(--text-secondary)] hover:border-[var(--brand-primary)]'
                       }`}
                     >
                       <div className="text-xs sm:text-sm font-bold flex items-center justify-between">
@@ -905,7 +915,7 @@ export const QuizCourseView: React.FC = () => {
                           {language === 'bn' ? 'প্র্যাকটিস মোড (Practice Mode)' : 'Practice Mode'}
                         </span>
                         {quizMode === 'practice' && (
-                          <CheckCircle2 className="w-4 h-4 text-[#2563EB] dark:text-[var(--brand-primary)]" />
+                          <CheckCircle2 className="w-4 h-4 text-[var(--brand-primary)]" />
                         )}
                       </div>
                       <p className="text-[11px] opacity-80 mt-1">
@@ -931,7 +941,7 @@ export const QuizCourseView: React.FC = () => {
                         id="student-quiz-board-filter"
                         value={boardFilter}
                         onChange={(e) => setBoardFilter(e.target.value)}
-                        className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E4E8EF] dark:border-[var(--border-color)] bg-white dark:bg-[var(--surface-primary)] text-xs font-semibold text-[#172033] dark:text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                        className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E4E8EF] dark:border-[var(--border-color)] bg-white dark:bg-[var(--surface-primary)] text-xs font-semibold text-[#172033] dark:text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20"
                       >
                         <option value="all">
                           {language === 'bn' ? 'সকল বোর্ড / সাধারণ' : 'All Boards'}
@@ -955,7 +965,7 @@ export const QuizCourseView: React.FC = () => {
                         id="student-quiz-year-filter"
                         value={yearFilter}
                         onChange={(e) => setYearFilter(e.target.value)}
-                        className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E4E8EF] dark:border-[var(--border-color)] bg-white dark:bg-[var(--surface-primary)] text-xs font-semibold text-[#172033] dark:text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                        className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E4E8EF] dark:border-[var(--border-color)] bg-white dark:bg-[var(--surface-primary)] text-xs font-semibold text-[#172033] dark:text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20"
                       >
                         <option value="all">{language === 'bn' ? 'সকল সাল' : 'All Years'}</option>
                         {availableYears.map((yr) => (
@@ -971,7 +981,7 @@ export const QuizCourseView: React.FC = () => {
                 {/* Number of Questions */}
                 <div className="space-y-3">
                   <label className="text-sm font-semibold text-[#172033] dark:text-[var(--text-primary)] flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-[#2563EB] dark:text-[var(--brand-primary)]" />
+                    <FileText className="w-4 h-4 text-[var(--brand-primary)]" />
                     <span>{language === 'bn' ? 'প্রশ্নের সংখ্যা' : 'Number of Questions'}</span>
                   </label>
 
@@ -986,7 +996,7 @@ export const QuizCourseView: React.FC = () => {
                         onChange={handleQuestionCountInputChange}
                         placeholder="10"
                         disabled={isGeneratingQuiz || availableQuestionsCount === 0}
-                        className="w-full px-4 py-2.5 rounded-xl border border-[#E4E8EF] dark:border-[var(--border-color)] bg-white dark:bg-[var(--surface-primary)] text-[#172033] dark:text-[var(--text-heading)] font-semibold text-base focus:outline-none focus:border-[#2563EB] dark:focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[#2563EB]/20 transition-all pr-12"
+                        className="w-full px-4 py-2.5 rounded-xl border border-[#E4E8EF] dark:border-[var(--border-color)] bg-white dark:bg-[var(--surface-primary)] text-[#172033] dark:text-[var(--text-heading)] font-semibold text-base focus:outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 transition-all pr-12"
                       />
                       <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#667085] dark:text-[var(--text-secondary)] pointer-events-none">
                         {language === 'bn' ? 'টি' : 'Qty'}
@@ -1017,10 +1027,10 @@ export const QuizCourseView: React.FC = () => {
                           onClick={() => handleSelectQuestionPreset(preset)}
                           className={`px-3 py-1.5 rounded-lg font-semibold text-xs transition-colors border ${
                             isSelected
-                              ? 'bg-[#2563EB] dark:bg-[var(--brand-primary)] text-white border-[#2563EB] dark:border-[var(--brand-primary)] shadow-sm'
+                              ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-[var(--btn-primary-bg)] shadow-sm'
                               : isExceeded
                               ? 'opacity-40 cursor-not-allowed bg-white dark:bg-[var(--surface-primary)] text-[#98A2B3] dark:text-[var(--text-muted)] border-[#E4E8EF] dark:border-[var(--border-color)]'
-                              : 'bg-white dark:bg-[var(--surface-primary)] text-[#172033] dark:text-[var(--text-primary)] border-[#E4E8EF] dark:border-[var(--border-color)] hover:border-[#2563EB] dark:hover:border-[var(--brand-primary)] cursor-pointer'
+                              : 'bg-white dark:bg-[var(--surface-primary)] text-[#172033] dark:text-[var(--text-primary)] border-[#E4E8EF] dark:border-[var(--border-color)] hover:border-[var(--brand-primary)] cursor-pointer'
                           }`}
                         >
                           {preset}
@@ -1036,8 +1046,8 @@ export const QuizCourseView: React.FC = () => {
                         className={`px-3 py-1.5 rounded-lg font-semibold text-xs transition-colors border cursor-pointer ${
                           selectedQuestionCount === availableQuestionsCount &&
                           questionCountInput === String(availableQuestionsCount)
-                            ? 'bg-[#2563EB] dark:bg-[var(--brand-primary)] text-white border-[#2563EB] dark:border-[var(--brand-primary)] shadow-sm'
-                            : 'bg-white dark:bg-[var(--surface-primary)] text-[#2563EB] dark:text-blue-400 border-[#E4E8EF] dark:border-[var(--border-color)] hover:border-[#2563EB] dark:hover:border-[var(--brand-primary)] hover:bg-[#F0F5FF] dark:hover:bg-[var(--brand-soft)]'
+                            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-[var(--btn-primary-bg)] shadow-sm'
+                            : 'bg-white dark:bg-[var(--surface-primary)] text-[var(--brand-text-emphasis)] border-[#E4E8EF] dark:border-[var(--border-color)] hover:border-[var(--brand-primary)] hover:bg-[var(--brand-soft)]'
                         }`}
                       >
                         {language === 'bn'
@@ -1065,7 +1075,7 @@ export const QuizCourseView: React.FC = () => {
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-sm font-semibold text-[#172033] dark:text-[var(--text-primary)] flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-[#2563EB] dark:text-[var(--brand-primary)]" />
+                      <Clock className="w-4 h-4 text-[var(--brand-primary)]" />
                       <span>
                         {language === 'bn' ? 'কুইজের সময়সীমা (মিনিট)' : 'Time Limit (Minutes)'}
                       </span>
@@ -1086,7 +1096,7 @@ export const QuizCourseView: React.FC = () => {
                         onChange={handleTimeMinutesInputChange}
                         placeholder="30"
                         disabled={isGeneratingQuiz || availableQuestionsCount === 0}
-                        className="w-full px-4 py-2.5 rounded-xl border border-[#E4E8EF] dark:border-[var(--border-color)] bg-white dark:bg-[var(--surface-primary)] text-[#172033] dark:text-[var(--text-heading)] font-semibold text-base focus:outline-none focus:border-[#2563EB] dark:focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[#2563EB]/20 transition-all pr-16"
+                        className="w-full px-4 py-2.5 rounded-xl border border-[#E4E8EF] dark:border-[var(--border-color)] bg-white dark:bg-[var(--surface-primary)] text-[#172033] dark:text-[var(--text-heading)] font-semibold text-base focus:outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 transition-all pr-16"
                       />
                       <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#667085] dark:text-[var(--text-secondary)] pointer-events-none">
                         {language === 'bn' ? 'মিনিট' : 'Mins'}
@@ -1114,8 +1124,8 @@ export const QuizCourseView: React.FC = () => {
                           onClick={() => handleSelectTimePreset(mins)}
                           className={`px-3 py-1.5 rounded-lg font-semibold text-xs transition-colors border cursor-pointer ${
                             isSelected
-                              ? 'bg-[#2563EB] dark:bg-[var(--brand-primary)] text-white border-[#2563EB] dark:border-[var(--brand-primary)] shadow-sm'
-                              : 'bg-white dark:bg-[var(--surface-primary)] text-[#172033] dark:text-[var(--text-primary)] border-[#E4E8EF] dark:border-[var(--border-color)] hover:border-[#2563EB] dark:hover:border-[var(--brand-primary)]'
+                              ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-[var(--btn-primary-bg)] shadow-sm'
+                              : 'bg-white dark:bg-[var(--surface-primary)] text-[#172033] dark:text-[var(--text-primary)] border-[#E4E8EF] dark:border-[var(--border-color)] hover:border-[var(--brand-primary)]'
                           }`}
                         >
                           {mins} {language === 'bn' ? 'মিনিট' : 'min'}

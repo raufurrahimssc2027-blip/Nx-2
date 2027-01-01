@@ -112,7 +112,7 @@ export const LearnView: React.FC = React.memo(() => {
         <AnimatedView yOffset={16}>
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-blue-500/10 dark:bg-indigo-500/15 text-[var(--brand-primary)] dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-primary)] flex items-center justify-center shrink-0">
                 <GraduationCap className="w-4.5 h-4.5" />
               </div>
               <h2
@@ -150,8 +150,8 @@ export const LearnView: React.FC = React.memo(() => {
               <AnimatedView
                 key={c.id}
                 className="smooth-thumbnail-card"
-                glow={stats.total > 0 && stats.percentage === 100 ? 'emerald' : 'blue'}
-                glowSecondary={stats.total > 0 && stats.percentage === 100 ? 'teal' : stats.total > 0 ? 'violet' : 'emerald'}
+                glow={stats.total > 0 && stats.percentage === 100 ? 'emerald' : 'brand'}
+                glowSecondary={stats.total > 0 && stats.percentage === 100 ? 'teal' : stats.total > 0 ? 'brand' : 'emerald'}
                 glowColor={thumbRgb}
                 glowIntensity="soft"
               >
@@ -159,7 +159,7 @@ export const LearnView: React.FC = React.memo(() => {
                   type="button"
                   id={`learn-course-card-${c.id}`}
                   onClick={() => openLearnCourse(c.id)}
-                  className="group w-full text-left rounded-3xl glass-panel hover:border-[var(--brand-primary)]/50 interactive-card nexora-soft-card nexora-soft-sheen transition-[border-color,transform] duration-200 cursor-pointer overflow-hidden flex flex-col active:scale-[0.99] shadow-card min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="group w-full text-left rounded-3xl glass-panel hover:border-[var(--brand-primary)]/50 interactive-card nexora-soft-card nexora-soft-sheen transition-[border-color,transform] duration-200 cursor-pointer overflow-hidden flex flex-col active:scale-[0.99] shadow-card min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 >
                   {/* Large Full-Width 16:9 Thumbnail Cover Image */}
                   <div className="relative aspect-video w-full shrink-0 overflow-hidden bg-[var(--bg-secondary)]">
@@ -178,7 +178,7 @@ export const LearnView: React.FC = React.memo(() => {
                   <div className="p-4 flex flex-col gap-2.5 w-full">
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1.5 min-w-0 flex-1">
-                        <div className="flex items-center flex-wrap gap-1.5 text-xs font-medium text-blue-600 dark:text-indigo-300">
+                        <div className="flex items-center flex-wrap gap-1.5 text-xs font-medium text-[var(--brand-text-emphasis)]">
                           <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                             {t('statusEnrolled')}
                           </span>
@@ -225,10 +225,10 @@ export const LearnView: React.FC = React.memo(() => {
                         </div>
                         <div className="w-full h-1.5 rounded-full bg-[var(--surface-secondary)] overflow-visible">
                           <div
-                            data-glow={stats.percentage > 0 ? 'blue' : undefined}
-                            data-glow-2={stats.percentage > 0 ? 'violet' : undefined}
+                            data-glow={stats.percentage > 0 ? 'brand' : undefined}
+                            data-glow-2={stats.percentage > 0 ? 'brand' : undefined}
                             data-glow-level={stats.percentage > 0 ? 2 : undefined}
-                            className={`h-full rounded-full bg-gradient-to-r from-blue-600 to-violet-600 transition-[width] duration-300 ${stats.percentage > 0 ? 'glow-bar' : ''}`}
+                            className={`h-full rounded-full [background:linear-gradient(to_right,var(--hero-accent-2),var(--hero-accent-3))] transition-[width] duration-300 ${stats.percentage > 0 ? 'glow-bar' : ''}`}
                             style={{ width: `${stats.percentage}%` }}
                           />
                         </div>

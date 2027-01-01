@@ -11,9 +11,14 @@ import { resolveCourseCategoryDisplay } from '../lib/categoryService';
 import { getCourseAssignedInstructors } from '../lib/platformService';
 import { CircularDriveAvatar } from '../components/common/CircularDriveAvatar';
 import { getChapterSerialNumber, sortChaptersByOrder } from '../lib/chapterOrderUtils';
-import { resolveCoursePricing, resolvePreBookingState } from '../lib/coursePricing';
+import { resolveCoursePricing, resolvePreBookingState, formatCurrencyAmount } from '../lib/coursePricing';
 import { CoursePreBookingBanner } from '../components/common/CoursePreBookingBanner';
-import { ClassItem } from '../types';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { validateCouponForCourse, calculateDiscount } from '../lib/firestoreUtils';
+import { getCachedViewDataSync, setCachedViewData } from '../lib/appViewCache';
+import { ClassItem, Coupon } from '../types';
+import { buildCourseShareUrl, shareCatalogLink } from '../lib/courseShareLinks';
 
 import {
   BookOpen,
@@ -36,6 +41,10 @@ import {
   Sparkles,
   Info,
   ExternalLink,
+  Tag,
+  Copy,
+  Check,
+  Ticket,
 } from 'lucide-react';
 import { RoutineViewerModal } from '../components/routine/RoutineViewerModal';
 
@@ -80,6 +89,13 @@ export const CourseDetailsView: React.FC = () => {
     sub_web_core: true,
   });
   const [isRoutineModalOpen, setIsRoutineModalOpen] = useState(false);
+
+  // Active coupons for course offer banner
+  const [activeCoupons, setActiveCoupons] = useState<Coupon[]>(
+    () => getCachedViewDataSync<Coupon[]>('pub:activeCoupons') ?? []
+  );
+  const [copiedCouponCode, setCopiedCouponCode] = useState<string | null>(null);
+  const copyFeedbackTimerRef = useRef<number | null>(null);
 
   // Dynamically extract and scope Demo Chapters and Lectures strictly belonging to this Course
   const demoData = useMemo(() => {
@@ -166,10 +182,74 @@ export const CourseDetailsView: React.FC = () => {
         : (selectedCourse.description || selectedCourse.descriptionBn))
     : '';
 
-  // Reset expansion when course selection changes
+  // Reset expansion and copy state when course selection changes
   useEffect(() => {
     setIsDescriptionExpanded(false);
+    setCopiedCouponCode(null);
   }, [selectedCourse?.id]);
+
+  // Cleanup copy feedback timer on unmount
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Fetch active coupons for the selected paid course (cached + resilient on quota/offline)
+  useEffect(() => {
+    if (!selectedCourse?.id || selectedCourse.isFree || selectedCourse.isDemo) return;
+    let cancelled = false;
+
+    const loadCoupons = async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'coupons'), where('active', '==', true)));
+        if (cancelled) return;
+        const parsed: Coupon[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data();
+          parsed.push({
+            id: docSnap.id,
+            code: String(data.code || docSnap.id).trim().toUpperCase(),
+            discountType: 'percentage',
+            discountValue: typeof data.discountValue === 'number' ? data.discountValue : 0,
+            applicableCourseIds: Array.isArray(data.applicableCourseIds) ? data.applicableCourseIds : [],
+            appliesToAllCourses:
+              data.appliesToAllCourses !== undefined ? Boolean(data.appliesToAllCourses) : true,
+            active: data.active !== undefined ? Boolean(data.active) : true,
+            usageLimit: typeof data.usageLimit === 'number' ? data.usageLimit : null,
+            usedCount: typeof data.usedCount === 'number' ? data.usedCount : 0,
+            expiresAt: data.expiresAt || null,
+            createdAt: data.createdAt?.toDate
+              ? data.createdAt.toDate().toISOString()
+              : data.createdAt || undefined,
+            updatedAt: data.updatedAt?.toDate
+              ? data.updatedAt.toDate().toISOString()
+              : data.updatedAt || undefined,
+            createdBy: data.createdBy || undefined,
+          });
+        });
+        setActiveCoupons(parsed);
+        setCachedViewData('pub:activeCoupons', parsed);
+      } catch (err) {
+        console.warn('[CourseDetailsView coupons fetch skipped]:', err);
+      }
+    };
+
+    void loadCoupons();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCourse?.id, selectedCourse?.isFree, selectedCourse?.isDemo]);
+
+  // Coupons valid specifically for the current course, highest discount first
+  const applicableCoupons = useMemo(() => {
+    if (!selectedCourse?.id) return [];
+    return activeCoupons
+      .filter((c) => c.discountValue > 0 && validateCouponForCourse(c, selectedCourse.id).isValid)
+      .sort((a, b) => b.discountValue - a.discountValue);
+  }, [activeCoupons, selectedCourse?.id]);
 
   // Deep Link Auto-expansion & Scroll for target chapter
   useEffect(() => {
@@ -225,14 +305,19 @@ export const CourseDetailsView: React.FC = () => {
 
   if (!selectedCourse) {
     return (
-      <div className="p-6 text-center">
-        <p className="text-sm text-slate-500">Course not found.</p>
-        <button
-          onClick={goBack}
-          className="mt-3 px-4 py-2 rounded-2xl bg-blue-600 text-white text-xs font-bold"
-        >
-          Go Back
-        </button>
+      <div className="min-h-screen app-canvas pb-28">
+        <TopBar
+          title={language === 'bn' ? 'কোর্স বিস্তারিত' : 'Course Details'}
+          showBack
+          onBack={goBack}
+          showSearch={false}
+        />
+        <div className="max-w-md mx-auto px-4 pt-20 text-center space-y-3">
+          <div className="w-10 h-10 border-2 border-[var(--brand-primary)] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-medium text-[var(--text-secondary)]">
+            {language === 'bn' ? 'কোর্সের তথ্য লোড হচ্ছে...' : 'Loading course details...'}
+          </p>
+        </div>
       </div>
     );
   }
@@ -270,17 +355,68 @@ export const CourseDetailsView: React.FC = () => {
     setExpandedSubjects((prev) => ({ ...prev, [subId]: !prev[subId] }));
   };
 
-  const handleShare = () => {
-    if (navigator.share) {
-      navigator.share({
-        title: title,
-        text: `Nexora Education: ${title}`,
-        url: window.location.href,
-      }).catch(() => {});
-    } else {
-      navigator.clipboard.writeText(window.location.href);
-      showToast('কোর্স লিঙ্ক কপি করা হয়েছে', 'info');
+  const handleShare = async () => {
+    if (!selectedCourse) return;
+    const shareUrl = buildCourseShareUrl(selectedCourse.id);
+    const titleText = language === 'bn' ? selectedCourse.titleBn || selectedCourse.title : selectedCourse.title;
+    await shareCatalogLink({
+      title: titleText,
+      text: `Nexora Education: ${titleText}`,
+      url: shareUrl,
+      onResult: (status) => {
+        if (status === 'copied') {
+          showToast(language === 'bn' ? 'কোর্সের ডাইরেক্ট লিংক কপি করা হয়েছে' : 'Course direct link copied', 'success');
+        } else if (status === 'shared') {
+          showToast(language === 'bn' ? 'কোর্সটি সফলভাবে শেয়ার করা হয়েছে' : 'Course shared successfully', 'success');
+        }
+      },
+    });
+  };
+
+  const handleCopyCoupon = async (code: string) => {
+    const cleanCode = code.trim().toUpperCase();
+    if (!cleanCode) return;
+
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(cleanCode);
+        copied = true;
+      }
+    } catch {
+      copied = false;
     }
+
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = cleanCode;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    setCopiedCouponCode(cleanCode);
+    if (copyFeedbackTimerRef.current !== null) {
+      window.clearTimeout(copyFeedbackTimerRef.current);
+    }
+    copyFeedbackTimerRef.current = window.setTimeout(() => {
+      setCopiedCouponCode((prev) => (prev === cleanCode ? null : prev));
+    }, 2200);
+
+    showToast(
+      language === 'bn'
+        ? `${cleanCode} কুপন কোড কপি করা হয়েছে`
+        : `Coupon ${cleanCode} copied`,
+      copied ? 'success' : 'info'
+    );
   };
 
   return (
@@ -433,7 +569,7 @@ export const CourseDetailsView: React.FC = () => {
                         openClassPlayer(firstDemo.id, selectedCourse.id);
                       }
                     }}
-                    className="px-3.5 py-2.5 rounded-2xl bg-blue-500/15 hover:bg-blue-500/25 text-blue-600 dark:text-blue-400 border border-blue-500/30 font-bold text-xs shadow-xs active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2.5 rounded-2xl bg-[var(--brand-soft)] hover:bg-[var(--brand-soft-hover)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30 font-bold text-xs shadow-xs active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
                   >
                     <PlayCircle className="w-4 h-4" />
                     <span>{language === 'bn' ? 'ফ্রি ডেমো দেখুন' : 'Watch Free Demo'}</span>
@@ -459,6 +595,114 @@ export const CourseDetailsView: React.FC = () => {
 
           {(isUserAdmin || !isEnrolled) && selectedCourse.preBookingEnabled && (
             <CoursePreBookingBanner course={selectedCourse} language={language} showDeadline />
+          )}
+
+          {/* Applicable Course Coupon Offer Banner */}
+          {!isFreeDisplay && (!isEnrolled || isUserAdmin) && applicableCoupons.length > 0 && (
+            <div
+              id="course-coupon-offer-banner"
+              className="rounded-2xl bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-emerald-500/10 dark:from-emerald-950/40 dark:via-[#0B2030] dark:to-emerald-950/40 border border-emerald-500/30 p-3.5 space-y-3 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/30">
+                    <Ticket className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <span>{language === 'bn' ? 'কুপন ডিসকাউন্ট অফার' : 'Coupon Discount Offer'}</span>
+                      <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-inter text-[10px] font-extrabold uppercase">
+                        {language === 'bn' ? 'স্পেশাল' : 'Special'}
+                      </span>
+                    </h4>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {language === 'bn' ? 'কোড কপি করে এনরোল করার সময় ব্যবহার করুন' : 'Copy code and apply during enrollment'}
+                    </p>
+                  </div>
+                </div>
+                {applicableCoupons.length > 1 && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-inter text-[11px] font-bold shrink-0">
+                    {applicableCoupons.length} {language === 'bn' ? 'টি কুপন' : 'available'}
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {applicableCoupons.map((coupon) => {
+                  const isCopied = copiedCouponCode === coupon.code;
+                  const { finalPrice } = calculateDiscount(effectivePrice, coupon.discountValue);
+                  const currency = coursePricing.currency || '৳';
+                  const formattedFinalPrice = formatCurrencyAmount(finalPrice, currency);
+
+                  return (
+                    <div
+                      key={coupon.id}
+                      className="group relative rounded-xl bg-white/90 dark:bg-[#0B1B2B]/90 border border-emerald-500/25 p-3 flex items-center justify-between gap-3 shadow-2xs hover:border-emerald-500/50 transition-all duration-200"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-mono font-bold text-xs border border-emerald-500/30 tracking-wider">
+                            <Ticket className="w-3 h-3 shrink-0 opacity-80" />
+                            <span>{coupon.code}</span>
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-inter text-xs font-extrabold tabular-nums">
+                            {coupon.discountValue}% OFF
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 flex-wrap text-[11px] text-[var(--text-secondary)] font-medium tabular-nums">
+                          <span>
+                            {language === 'bn' ? 'ছাড়ের পর মূল্য:' : 'With coupon:'}{' '}
+                            <strong className="text-[var(--text-heading)] font-inter font-bold">
+                              {formattedFinalPrice}
+                            </strong>
+                          </span>
+                          {coupon.expiresAt && (
+                            <>
+                              <span className="opacity-40">•</span>
+                              <span className="text-amber-600 dark:text-amber-400">
+                                {language === 'bn' ? 'মেয়াদ:' : 'Valid:'}{' '}
+                                {new Date(coupon.expiresAt).toLocaleDateString(
+                                  language === 'bn' ? 'bn-BD' : 'en-US',
+                                  { day: 'numeric', month: 'short' }
+                                )}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyCoupon(coupon.code)}
+                        aria-label={
+                          language === 'bn'
+                            ? `${coupon.code} কুপন কোড কপি করুন`
+                            : `Copy coupon code ${coupon.code}`
+                        }
+                        className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-2xs ${
+                          isCopied
+                            ? 'bg-emerald-600 text-white shadow-emerald-500/20'
+                            : 'bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)]'
+                        }`}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} />
+                            <span>{language === 'bn' ? 'কপি হয়েছে' : 'Copied'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 shrink-0" />
+                            <span>{language === 'bn' ? 'কপি কোড' : 'Copy'}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
         {/* Course Description Section */}
@@ -518,7 +762,7 @@ export const CourseDetailsView: React.FC = () => {
                       setIsDescriptionExpanded(true);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--brand-primary)] hover:text-blue-700 dark:hover:text-blue-400 active:scale-95 transition-all cursor-pointer group py-1 select-none"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--brand-primary)] hover:text-[var(--brand-text-emphasis)] active:scale-95 transition-all cursor-pointer group py-1 select-none"
                 >
                   <span>
                     {isDescriptionExpanded
@@ -540,7 +784,7 @@ export const CourseDetailsView: React.FC = () => {
 
         {/* Course Metrics & Stats Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <AnimatedView staggerIndex={0} className="h-full" glow="blue" glowIntensity="subtle" glowSize="sm">
+          <AnimatedView staggerIndex={0} className="h-full" glow="brand" glowIntensity="subtle" glowSize="sm">
           <div className="h-full p-3 rounded-2xl glass-panel text-center shadow-2xs">
             <BookOpen className="w-4 h-4 text-[var(--brand-primary)] mx-auto mb-1" />
             <span className="text-sm sm:text-base font-bold font-inter text-[var(--text-heading)] block">
@@ -604,7 +848,7 @@ export const CourseDetailsView: React.FC = () => {
                         key={inst.id}
                         type="button"
                         onClick={() => openInstructorProfile(inst.id)}
-                        className="group w-full min-h-[64px] p-3 rounded-2xl bg-[var(--surface-primary)]/75 hover:bg-blue-500/8 border border-[var(--border-color)] hover:border-blue-500/40 flex items-center gap-3 text-left transition-all cursor-pointer"
+                        className="group w-full min-h-[64px] p-3 rounded-2xl bg-[var(--surface-primary)]/75 hover:bg-[var(--brand-soft)] border border-[var(--border-color)] hover:border-[var(--brand-primary)]/40 flex items-center gap-3 text-left transition-all cursor-pointer"
                       >
                         <CircularDriveAvatar
                           src={inst.photoUrl}
@@ -615,14 +859,14 @@ export const CourseDetailsView: React.FC = () => {
                           textSizeClass="text-xs"
                         />
                         <div className="min-w-0 flex-1">
-                          <h4 className="text-sm font-bold text-[var(--text-heading)] truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                          <h4 className="text-sm font-bold text-[var(--text-heading)] truncate group-hover:text-[var(--brand-text-emphasis)] transition-colors">
                             {inst.name}
                           </h4>
                           <p className="text-xs text-[var(--text-secondary)] truncate">
                             {inst.designation}
                           </p>
                         </div>
-                        <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-blue-500 group-hover:translate-x-0.5 transition-all shrink-0" />
+                        <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-[var(--brand-primary)] group-hover:translate-x-0.5 transition-all shrink-0" />
                       </button>
                     ))}
                   </div>
@@ -724,7 +968,7 @@ export const CourseDetailsView: React.FC = () => {
               onClick={() => setActiveContentTab('demo')}
               className={`flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
                 activeContentTab === 'demo'
-                  ? 'bg-blue-600 text-white shadow-xs'
+                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] shadow-xs'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -732,9 +976,9 @@ export const CourseDetailsView: React.FC = () => {
               <span>{language === 'bn' ? 'ডেমো ক্লাস' : 'Demo'}</span>
               <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full font-inter ${
                 activeContentTab === 'demo'
-                  ? 'bg-white/20 text-white'
+                  ? 'bg-white/20 text-[var(--btn-primary-text)]'
                   : demoData.totalCount > 0
-                  ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30'
+                  ? 'bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30'
                   : 'bg-[var(--surface-secondary)] text-[var(--text-muted)]'
               }`}>
                 {demoData.totalCount}
@@ -756,7 +1000,7 @@ export const CourseDetailsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setActiveContentTab('demo')}
-                    className="px-2 py-0.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 text-[10px] font-semibold hover:bg-blue-500/20 transition-all cursor-pointer flex items-center gap-1 font-inter"
+                    className="px-2 py-0.5 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/25 text-[10px] font-semibold hover:bg-[var(--brand-soft-hover)] transition-all cursor-pointer flex items-center gap-1 font-inter"
                   >
                     <span>{demoData.totalCount} {language === 'bn' ? 'টি ডেমো' : 'Demo'}</span>
                     <ChevronRight className="w-3 h-3" />
@@ -863,7 +1107,7 @@ export const CourseDetailsView: React.FC = () => {
                                                   {clsTitle}
                                                 </h5>
                                                 {cls.isDemo && (
-                                                  <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[9px] font-bold font-inter shrink-0 uppercase tracking-wider">
+                                                  <span className="px-1.5 py-0.5 rounded bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30 text-[9px] font-bold font-inter shrink-0 uppercase tracking-wider">
                                                     DEMO
                                                   </span>
                                                 )}
@@ -925,7 +1169,7 @@ export const CourseDetailsView: React.FC = () => {
                                               className={`p-1.5 rounded-lg active:scale-95 transition-all flex-shrink-0 cursor-pointer shadow-2xs ${
                                                 isLectureLive
                                                   ? 'bg-red-600 hover:bg-red-700 text-white animate-pulse'
-                                                  : 'bg-[var(--brand-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white'
+                                                  : 'bg-[var(--brand-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-[var(--brand-on-primary)]'
                                               }`}
                                               title={isLectureLive ? (language === 'bn' ? 'লাইভ ক্লাসে জয়েন করুন' : 'Join Live Lecture') : (cls.isDemo ? 'Watch Demo' : 'Play Lecture')}
                                             >
@@ -977,7 +1221,7 @@ export const CourseDetailsView: React.FC = () => {
                                             {clsTitle}
                                           </h5>
                                           {cls.isDemo && (
-                                            <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[9px] font-bold font-inter shrink-0 uppercase tracking-wider">
+                                            <span className="px-1.5 py-0.5 rounded bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30 text-[9px] font-bold font-inter shrink-0 uppercase tracking-wider">
                                               DEMO
                                             </span>
                                           )}
@@ -1023,7 +1267,7 @@ export const CourseDetailsView: React.FC = () => {
                                         className={`p-2 rounded-xl active:scale-95 transition-all flex-shrink-0 cursor-pointer shadow-2xs ${
                                           isLectureLive
                                             ? 'bg-red-600 hover:bg-red-700 text-white animate-pulse'
-                                            : 'bg-[var(--brand-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white'
+                                            : 'bg-[var(--brand-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-[var(--brand-on-primary)]'
                                         }`}
                                         title={isLectureLive ? (language === 'bn' ? 'লাইভ ক্লাসে জয়েন করুন' : 'Join Live Lecture') : (cls.isDemo ? 'Watch Demo' : 'Play Lecture')}
                                       >
@@ -1055,23 +1299,23 @@ export const CourseDetailsView: React.FC = () => {
           <div id="course-demo-section" className="space-y-4 pt-1">
             {/* Demo Header Card */}
             <AnimatedView>
-            <div className="p-4 sm:p-5 rounded-3xl glass-panel border border-blue-500/20 bg-gradient-to-br from-blue-500/5 via-[var(--surface-primary)] to-[var(--surface-primary)] space-y-2">
+            <div className="p-4 sm:p-5 rounded-3xl glass-panel border border-[var(--brand-primary)]/25 bg-[var(--brand-soft)]/50 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center border border-blue-500/25">
+                  <div className="w-8 h-8 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-primary)] flex items-center justify-center border border-[var(--brand-primary)]/25">
                     <PlayCircle className="w-4 h-4" />
                   </div>
                   <div>
                     <h3 className="text-sm sm:text-base font-bold text-[var(--text-heading)]">
                       {language === 'bn' ? 'ডেমো ক্লাস (Demo)' : 'Demo'}
                     </h3>
-                    <p className="text-[10px] sm:text-xs text-blue-600 dark:text-blue-400 font-semibold">
+                    <p className="text-[10px] sm:text-xs text-[var(--brand-text-emphasis)] font-semibold">
                       {language === 'bn' ? 'অ্যাডমিন কর্তৃক নির্ধারিত ডেমো কনটেন্ট (Admin-marked demo content only)' : 'Admin-marked demo content only'}
                     </p>
                   </div>
                 </div>
 
-                <span className="px-2.5 py-1 rounded-xl bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold font-inter shrink-0">
+                <span className="px-2.5 py-1 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30 text-xs font-bold font-inter shrink-0">
                   {demoData.totalCount} {language === 'bn' ? 'টি ডেমো' : 'Demo'}
                 </span>
               </div>
@@ -1088,7 +1332,7 @@ export const CourseDetailsView: React.FC = () => {
             {demoData.chapters.length === 0 ? (
               <AnimatedView>
               <div className="p-8 sm:p-10 rounded-3xl glass-panel text-center space-y-3 border border-dashed border-[var(--border-color)]">
-                <div className="w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto shadow-sm">
+                <div className="w-14 h-14 rounded-2xl bg-[var(--brand-soft)] border border-[var(--brand-primary)]/25 text-[var(--brand-primary)] flex items-center justify-center mx-auto shadow-sm">
                   <PlayCircle className="w-7 h-7" />
                 </div>
                 <div className="space-y-1">
@@ -1121,7 +1365,7 @@ export const CourseDetailsView: React.FC = () => {
                   return (
                     <AnimatedView key={chap.id || `demo_chap_${chapIdx}`} staggerIndex={chapIdx}>
                     <div
-                      className="rounded-3xl glass-panel overflow-hidden border border-blue-500/20 shadow-xs"
+                      className="rounded-3xl glass-panel overflow-hidden border border-[var(--brand-primary)]/20 shadow-xs"
                     >
                       {/* Chapter / Subject Header */}
                       <div className="p-3.5 sm:p-4 bg-[var(--surface-secondary)]/70 border-b border-[var(--border-color)] flex items-center justify-between gap-2">
@@ -1135,7 +1379,7 @@ export const CourseDetailsView: React.FC = () => {
                             {chapTitle}
                           </h4>
                         </div>
-                        <span className="px-2 py-0.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 text-[10px] font-bold font-inter shrink-0">
+                        <span className="px-2 py-0.5 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/25 text-[10px] font-bold font-inter shrink-0">
                           {chap.lectures.length} {language === 'bn' ? 'টি ডেমো ক্লাস' : 'Demo Class'}
                         </span>
                       </div>
@@ -1154,7 +1398,7 @@ export const CourseDetailsView: React.FC = () => {
                               className="py-3 px-2 sm:px-3 flex items-center justify-between gap-3 group rounded-2xl hover:bg-[var(--surface-secondary)]/50 transition-all"
                             >
                               <div className="flex items-start gap-3 min-w-0">
-                                <div className="w-8 h-8 rounded-xl bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 flex items-center justify-center flex-shrink-0 text-xs font-bold font-inter mt-0.5">
+                                <div className="w-8 h-8 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/30 flex items-center justify-center flex-shrink-0 text-xs font-bold font-inter mt-0.5">
                                   {isLectureLive ? '●' : isCompleted ? '✓' : lIdx + 1}
                                 </div>
 
@@ -1163,7 +1407,7 @@ export const CourseDetailsView: React.FC = () => {
                                     <h5 className="text-xs sm:text-sm font-semibold text-[var(--text-heading)] line-clamp-1 leading-snug">
                                       {clsTitle}
                                     </h5>
-                                    <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[9px] font-bold font-inter shrink-0 uppercase tracking-wider">
+                                    <span className="px-1.5 py-0.5 rounded bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] border border-[var(--brand-primary)]/30 text-[9px] font-bold font-inter shrink-0 uppercase tracking-wider">
                                       DEMO
                                     </span>
                                     {isLectureLive && (
@@ -1204,7 +1448,7 @@ export const CourseDetailsView: React.FC = () => {
                               <button
                                 id={`play-demo-btn-${cls.id}`}
                                 onClick={() => openClassPlayer(cls.id, selectedCourse.id)}
-                                className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold active:scale-95 transition-all flex items-center gap-1.5 shadow-xs cursor-pointer flex-shrink-0"
+                                className="px-3 py-2 rounded-xl bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)] text-xs font-bold active:scale-95 transition-all flex items-center gap-1.5 shadow-xs cursor-pointer flex-shrink-0"
                                 title={language === 'bn' ? 'ডেমো ক্লাস দেখুন' : 'Watch Demo'}
                               >
                                 <Play className="w-3.5 h-3.5 fill-current" />

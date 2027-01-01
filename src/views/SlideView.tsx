@@ -139,7 +139,7 @@ export const SlideView: React.FC = () => {
                 if (targetCourseId) setSelectedCourseId(targetCourseId);
                 navigateTo('course_details');
               }}
-              className="w-full py-3 rounded-2xl btn-nexora-primary text-white text-xs font-bold shadow-md cursor-pointer"
+              className="w-full py-3 rounded-2xl btn-nexora-primary text-xs font-bold shadow-md cursor-pointer"
             >
               {language === 'bn' ? 'কোর্স বিবরণীতে ফিরে যান' : 'Back to Course Details'}
             </button>
@@ -162,7 +162,7 @@ export const SlideView: React.FC = () => {
         <p className="text-sm text-slate-500">Slide not selected.</p>
         <button
           onClick={goBack}
-          className="mt-3 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold"
+          className="mt-3 px-4 py-2 rounded-xl btn-nexora-primary text-xs font-semibold cursor-pointer"
         >
           Go Back
         </button>

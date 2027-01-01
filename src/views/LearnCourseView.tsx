@@ -200,6 +200,16 @@ export const LearnCourseView: React.FC = () => {
     return map;
   }, [sortedSubjects, completedClassIdSet, language]);
 
+  // Only show subjects that actually have classes/materials added in the admin panel
+  const populatedSubjects = useMemo(
+    () =>
+      sortedSubjects.filter((sub) => {
+        const stats = subjectStatsMap.get(sub.id);
+        return Boolean(stats && stats.total > 0);
+      }),
+    [sortedSubjects, subjectStatsMap]
+  );
+
   const enabledResources = useMemo(() => {
     if (!selectedCourse?.resources) return [];
     return selectedCourse.resources
@@ -291,7 +301,7 @@ export const LearnCourseView: React.FC = () => {
 
       <main className="flex-1 w-full max-w-2xl mx-auto px-4 pt-4 pb-24 space-y-5">
         {/* Course Progress Overview */}
-        <AnimatedView yOffset={12} glow={courseStats.total > 0 && courseStats.percentage === 100 ? 'emerald' : 'blue'} glowIntensity="subtle">
+        <AnimatedView yOffset={12} glow={courseStats.total > 0 && courseStats.percentage === 100 ? 'emerald' : 'brand'} glowIntensity="subtle">
           <section className="rounded-2xl glass-panel border border-[var(--border-color)] p-4 sm:p-5 shadow-card space-y-3.5">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1 space-y-1">
@@ -708,7 +718,7 @@ export const LearnCourseView: React.FC = () => {
 
         {/* Continue Learning */}
         {continueLearningItem && (
-          <AnimatedView yOffset={12} delay={25} glow="blue" glowIntensity="soft">
+          <AnimatedView yOffset={12} delay={25} glow="brand" glowIntensity="soft">
             <button
               type="button"
               id="btn-learn-continue-learning"
@@ -735,7 +745,7 @@ export const LearnCourseView: React.FC = () => {
                     .join(' · ')}
                 </p>
               </div>
-              <span className="w-10 h-10 rounded-full bg-[var(--brand-primary)] text-white flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 [@media(hover:hover)]:group-hover:scale-105">
+              <span className="w-10 h-10 rounded-full bg-[var(--brand-primary)] text-[var(--brand-on-primary)] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 [@media(hover:hover)]:group-hover:scale-105">
                 <Play className="w-4 h-4 fill-current ml-0.5" />
               </span>
             </button>
@@ -791,7 +801,7 @@ export const LearnCourseView: React.FC = () => {
                           href={res.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                          className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)] hover:bg-[var(--brand-primary)] hover:text-[var(--brand-on-primary)] text-xs font-semibold transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                         >
                           <span>{language === 'bn' ? 'খুলুন' : 'Open'}</span>
                           <ExternalLink className="w-3 h-3" />
@@ -815,16 +825,16 @@ export const LearnCourseView: React.FC = () => {
               {language === 'bn' ? 'বিষয়সমূহ' : 'Subjects'}
             </h3>
             <span className="text-xs font-semibold text-[var(--text-secondary)] tabular-nums">
-              {sortedSubjects.length}{' '}
+              {populatedSubjects.length}{' '}
               {language === 'bn'
                 ? 'টি বিষয়'
-                : sortedSubjects.length === 1
+                : populatedSubjects.length === 1
                 ? 'subject'
                 : 'subjects'}
             </span>
           </div>
 
-          {sortedSubjects.length === 0 ? (
+          {populatedSubjects.length === 0 ? (
             <EmptyState
               icon={BookOpen}
               title={
@@ -838,7 +848,7 @@ export const LearnCourseView: React.FC = () => {
             />
           ) : (
             <div id="learn-subjects-list" className="flex flex-col gap-4 w-full">
-              {sortedSubjects.map((subject, subIdx) => {
+              {populatedSubjects.map((subject, subIdx) => {
                 const subTitle = getLocalizedTitle(subject, language);
                 const stats = subjectStatsMap.get(subject.id) || {
                   total: 0,
@@ -871,7 +881,7 @@ export const LearnCourseView: React.FC = () => {
                       type="button"
                       id={`learn-subject-card-${subject.id}`}
                       onClick={() => openLearnSubject(subject.id, selectedCourse.id)}
-                      className="group w-full text-left rounded-2xl glass-panel border border-[var(--border-color)] hover:border-[var(--brand-primary)]/50 shadow-card overflow-hidden flex flex-col transition-[border-color,transform] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                      className="group w-full text-left rounded-2xl colorful-learn-card border overflow-hidden flex flex-col active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                     >
                       <LearnGraphicBanner
                         id={subject.id}
@@ -925,11 +935,13 @@ export const LearnCourseView: React.FC = () => {
                             </div>
                           </div>
 
-                          <ChevronRight className="w-5 h-5 text-[var(--text-muted)] group-hover:text-[var(--brand-primary)] group-hover:translate-x-0.5 transition-all shrink-0 mt-0.5" />
+                          <span className="w-7 h-7 rounded-full colorful-learn-chevron flex items-center justify-center shrink-0 mt-0.5 group-hover:translate-x-0.5">
+                            <ChevronRight className="w-4 h-4" />
+                          </span>
                         </div>
 
                         {stats.total > 0 && stats.completed > 0 && (
-                          <div className="space-y-1 pt-2 border-t border-[var(--border-subtle)] w-full">
+                          <div className="space-y-1 pt-2 border-t border-black/5 dark:border-white/10 w-full">
                             <div className="flex items-center justify-between text-xs tabular-nums">
                               <span className="text-[var(--text-secondary)]">
                                 {stats.completed}/{stats.total}{' '}
@@ -945,14 +957,14 @@ export const LearnCourseView: React.FC = () => {
                                 {stats.percentage}%
                               </span>
                             </div>
-                            <div className="w-full h-1.5 rounded-full bg-[var(--surface-secondary)] overflow-visible">
+                            <div className="w-full h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-visible">
                               <div
                                 data-glow={stats.percentage > 0 ? (isDone ? 'emerald' : 'brand') : undefined}
                                 data-glow-level={stats.percentage > 0 ? 2 : undefined}
                                 className={`h-full rounded-full transition-[width] duration-300 ${
                                   isDone
                                     ? 'bg-emerald-500'
-                                    : 'bg-[var(--brand-primary)]'
+                                    : 'colorful-learn-progress'
                                 } ${stats.percentage > 0 ? 'glow-bar' : ''}`}
                                 style={{ width: `${stats.percentage}%` }}
                               />

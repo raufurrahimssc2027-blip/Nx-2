@@ -116,8 +116,10 @@ import {
   Award,
   Database,
   Library,
+  Share2,
 } from 'lucide-react';
 import { CourseResource } from '../../types';
+import { buildCourseShareUrl, shareCatalogLink } from '../../lib/courseShareLinks';
 
 const RESOURCE_ICONS = [
   { name: 'Link', label: 'Link' },
@@ -3373,6 +3375,30 @@ export const AdminCourseManagerTab: React.FC<AdminCourseManagerTabProps> = ({
                             ) : (
                               <Sparkles className={`w-3.5 h-3.5 ${course.isFeatured ? 'fill-current' : ''}`} />
                             )}
+                          </button>
+                          <button
+                            id={`btn-share-course-${course.id}`}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              const shareUrl = buildCourseShareUrl(course.id);
+                              const titleText = language === 'bn' ? course.titleBn || course.title : course.title;
+                              await shareCatalogLink({
+                                title: titleText,
+                                text: `Nexora Education: ${titleText}`,
+                                url: shareUrl,
+                                onResult: (status) => {
+                                  if (status === 'copied') {
+                                    showToast(language === 'bn' ? 'কোর্সের ডাইরেক্ট লিংক কপি করা হয়েছে' : 'Course direct link copied', 'success');
+                                  } else if (status === 'shared') {
+                                    showToast(language === 'bn' ? 'কোর্সটি সফলভাবে শেয়ার করা হয়েছে' : 'Course shared successfully', 'success');
+                                  }
+                                },
+                              });
+                            }}
+                            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--brand-primary)] hover:bg-[var(--brand-soft)] rounded-lg transition-colors cursor-pointer"
+                            title={language === 'bn' ? 'কোর্স শেয়ার বা লিংক কপি করুন' : 'Share course / Copy link'}
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             id={`btn-edit-course-${course.id}`}

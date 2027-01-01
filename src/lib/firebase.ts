@@ -48,7 +48,13 @@ if (typeof window !== 'undefined' && window.localStorage) {
     const ACTIVE_PROJECT_KEY = 'nexora_active_firebase_project';
     const prevProject = window.localStorage.getItem(ACTIVE_PROJECT_KEY);
     if (prevProject !== firebaseConfig.projectId) {
-      const keysToPreserve = new Set(['nexora_theme', 'nexora_language']);
+      const keysToPreserve = new Set([
+        'nexora_theme',
+        'nexora_language',
+        'nexora_accent_preset',
+        'nexora_accent_custom_hex',
+        'nexora_accent_tokens_cache',
+      ]);
       const keysToRemove: string[] = [];
       for (let i = 0; i < window.localStorage.length; i++) {
         const k = window.localStorage.key(i);
@@ -142,86 +148,74 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Firestore Database:
-// Use experimentalAutoDetectLongPolling so healthy WebChannel streams connect immediately
-// and restrictive proxies/mobile WebViews automatically fall back to long-polling without
-// stalling handshakes for 10+ seconds or desyncing PersistentWriteStream responses.
+// Use experimentalForceLongPolling in browser & native WebView runtimes so embedded iframes,
+// buffering proxies, and mobile WebViews connect directly via HTTP long-polling without
+// triggering a failing WebChannel streaming probe (Connection failed 1 times / unavailable).
+const rawDatabaseId = (firebaseConfig.firestoreDatabaseId || '').trim();
 const databaseId =
-  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId.trim().length > 0
-    ? firebaseConfig.firestoreDatabaseId
-    : '(default)';
+  rawDatabaseId.length > 0 && rawDatabaseId !== '(default)' ? rawDatabaseId : undefined;
 
 const isBrowserRuntime = typeof window !== 'undefined';
 const isNativeRuntime = isBrowserRuntime && Capacitor.isNativePlatform();
+const isEmbeddedIframe = (() => {
+  if (!isBrowserRuntime) return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+})();
+
+const initFirestoreWithSettings = (
+  settings: Parameters<typeof initializeFirestore>[1]
+): Firestore =>
+  databaseId ? initializeFirestore(app, settings, databaseId) : initializeFirestore(app, settings);
 
 let firestoreDb: Firestore;
 try {
-  if (isNativeRuntime) {
+  if (isNativeRuntime || isEmbeddedIframe) {
     try {
-      firestoreDb = initializeFirestore(
-        app,
-        {
-          experimentalAutoDetectLongPolling: true,
-          localCache: persistentLocalCache({ tabManager: persistentSingleTabManager({}) }),
-          ignoreUndefinedProperties: true,
-        },
-        databaseId
-      );
+      firestoreDb = initFirestoreWithSettings({
+        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({ tabManager: persistentSingleTabManager({}) }),
+        ignoreUndefinedProperties: true,
+      });
     } catch {
-      firestoreDb = initializeFirestore(
-        app,
-        {
-          experimentalAutoDetectLongPolling: true,
-          localCache: memoryLocalCache(),
-          ignoreUndefinedProperties: true,
-        },
-        databaseId
-      );
+      firestoreDb = initFirestoreWithSettings({
+        experimentalForceLongPolling: true,
+        localCache: memoryLocalCache(),
+        ignoreUndefinedProperties: true,
+      });
     }
   } else if (isBrowserRuntime) {
     try {
-      firestoreDb = initializeFirestore(
-        app,
-        {
-          experimentalAutoDetectLongPolling: true,
-          localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
-          ignoreUndefinedProperties: true,
-        },
-        databaseId
-      );
+      firestoreDb = initFirestoreWithSettings({
+        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+        ignoreUndefinedProperties: true,
+      });
     } catch {
       try {
-        firestoreDb = initializeFirestore(
-          app,
-          {
-            experimentalAutoDetectLongPolling: true,
-            localCache: persistentLocalCache({ tabManager: persistentSingleTabManager({}) }),
-            ignoreUndefinedProperties: true,
-          },
-          databaseId
-        );
+        firestoreDb = initFirestoreWithSettings({
+          experimentalForceLongPolling: true,
+          localCache: persistentLocalCache({ tabManager: persistentSingleTabManager({}) }),
+          ignoreUndefinedProperties: true,
+        });
       } catch {
-        firestoreDb = initializeFirestore(
-          app,
-          {
-            experimentalAutoDetectLongPolling: true,
-            localCache: memoryLocalCache(),
-            ignoreUndefinedProperties: true,
-          },
-          databaseId
-        );
+        firestoreDb = initFirestoreWithSettings({
+          experimentalForceLongPolling: true,
+          localCache: memoryLocalCache(),
+          ignoreUndefinedProperties: true,
+        });
       }
     }
   } else {
-    firestoreDb = initializeFirestore(
-      app,
-      {
-        ignoreUndefinedProperties: true,
-      },
-      databaseId
-    );
+    firestoreDb = initFirestoreWithSettings({
+      ignoreUndefinedProperties: true,
+    });
   }
 } catch {
-  firestoreDb = getFirestore(app, databaseId);
+  firestoreDb = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
 }
 export const db = firestoreDb;
 
@@ -404,7 +398,7 @@ async function testConnection() {
   };
 
   const checkServer = () => getDocFromServer(doc(db, 'test', 'connection'));
-  const retryDelaysMs = [2500, 4500];
+  const retryDelaysMs = [2500, 5000, 7500];
 
   try {
     if (isFirebasePausedForReading()) return;

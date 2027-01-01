@@ -1223,7 +1223,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
           <div className="relative z-10 flex flex-col items-center gap-3 px-6 text-center max-w-xs">
             {showReaderSpinner && (
               <>
-                <Loader2 className={`h-7 w-7 animate-spin ${isDark ? 'text-indigo-400' : 'text-blue-600'}`} />
+                <Loader2 className="h-7 w-7 animate-spin text-[var(--brand-primary)]" />
                 <p className={`text-xs sm:text-sm font-medium ${isDark ? 'text-zinc-300' : 'text-zinc-700'}`}>
                   {language === 'bn' ? 'মূল PDF বই খোলা হচ্ছে...' : 'Loading original PDF...'}
                 </p>
@@ -1232,7 +1232,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                     {downloadPct !== null && (
                       <div className={`h-1.5 w-full rounded-full overflow-hidden ${isDark ? 'bg-white/10' : 'bg-black/10'}`}>
                         <div
-                          className="h-full bg-blue-500 transition-all duration-150"
+                          className="h-full bg-[var(--brand-primary)] transition-all duration-150"
                           style={{ width: `${downloadPct}%` }}
                         />
                       </div>
@@ -1284,7 +1284,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
               <div className={`absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 px-6 text-center ${isDark ? 'bg-[#101115]' : 'bg-[#F4F4F6]'}`}>
                 {showReaderSpinner && (
                   <>
-                    <Loader2 className={`h-7 w-7 animate-spin ${isDark ? 'text-indigo-400' : 'text-blue-600'}`} />
+                    <Loader2 className="h-7 w-7 animate-spin text-[var(--brand-primary)]" />
                     <p className={`text-xs sm:text-sm font-medium ${isDark ? 'text-zinc-400' : 'text-zinc-600'}`}>
                       {language === 'bn' ? 'বই খোলা হচ্ছে...' : 'Opening book...'}
                     </p>
@@ -1520,9 +1520,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                       onClick={() => handleFitModeChange('screen')}
                       className={`min-h-9 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer border ${
                         fitMode === 'screen'
-                          ? isDark
-                            ? 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200'
-                            : 'bg-blue-50 border-blue-200 text-blue-700'
+                          ? 'bg-[var(--brand-soft)] border-[var(--brand-primary)]/40 text-[var(--brand-text-emphasis)]'
                           : isDark
                           ? 'bg-white/[0.04] border-white/10'
                           : 'bg-black/[0.03] border-black/10'
@@ -1536,9 +1534,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                       onClick={() => handleFitModeChange('width')}
                       className={`min-h-9 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer border ${
                         fitMode === 'width'
-                          ? isDark
-                            ? 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200'
-                            : 'bg-blue-50 border-blue-200 text-blue-700'
+                          ? 'bg-[var(--brand-soft)] border-[var(--brand-primary)]/40 text-[var(--brand-text-emphasis)]'
                           : isDark
                           ? 'bg-white/[0.04] border-white/10'
                           : 'bg-black/[0.03] border-black/10'
@@ -1610,9 +1606,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                       onClick={handleToggleSound}
                       className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium cursor-pointer ${
                         soundEnabled
-                          ? isDark
-                            ? 'bg-indigo-500/20 text-indigo-300'
-                            : 'bg-blue-50 text-blue-700'
+                          ? 'bg-[var(--brand-soft)] text-[var(--brand-text-emphasis)]'
                           : isDark
                           ? 'bg-white/[0.06] text-zinc-400'
                           : 'bg-black/[0.05] text-zinc-600'
@@ -1696,11 +1690,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                     type="button"
                     disabled={downloadingOriginal || loadingPdf}
                     onClick={() => void handleDownloadOriginalPdf()}
-                    className={`w-full min-h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 ${
-                      isDark
-                        ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200'
-                        : 'bg-blue-600 hover:bg-blue-500 text-white'
-                    }`}
+                    className="w-full min-h-10 rounded-xl btn-nexora-primary text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
                   >
                     {downloadingOriginal ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -1771,7 +1761,7 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
           {/* Reading progress hairline */}
           <div className="h-[2px] w-full bg-transparent">
             <div
-              className={`h-full transition-all duration-300 ${isDark ? 'bg-indigo-400/90' : isPaper ? 'bg-amber-700/75' : 'bg-blue-600/85'}`}
+              className={`h-full transition-all duration-300 ${isPaper ? 'bg-amber-700/75' : 'bg-[var(--brand-primary)]'}`}
               style={{ width: `${progressPct}%` }}
             />
           </div>
@@ -1795,10 +1785,10 @@ export const NexoraEbookReader: React.FC<NexoraEbookReaderProps> = ({
                   value={jumpInput}
                   onChange={(e) => setJumpInput(e.target.value)}
                   onBlur={() => setJumpOpen(false)}
-                  className={`w-16 h-8 rounded-lg px-2 text-center text-xs font-semibold tabular-nums border outline-none ${
+                  className={`w-16 h-8 rounded-lg px-2 text-center text-xs font-semibold tabular-nums border border-[var(--brand-primary)]/60 outline-none ${
                     isDark
-                      ? 'bg-[#101115] border-indigo-400/50 text-white'
-                      : 'bg-white border-blue-500/60 text-zinc-900'
+                      ? 'bg-[#101115] text-white'
+                      : 'bg-white text-zinc-900'
                   }`}
                 />
                 <span className="text-xs tabular-nums opacity-60">/ {totalPages}</span>
